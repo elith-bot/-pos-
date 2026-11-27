@@ -1,10 +1,11 @@
-"""Peer-to-peer network forwarding gateway.
-Enables full-stack cashier nodes to synchronize operations with the primary shop server
-while operating as independent full-featured cashier instances.
+"""Peer-to-peer network forwarding gateway with change-triggered local database synchronization.
+Forward requests to primary server and syncs local shadow database on every successful modification.
 """
 import urllib.request
 import urllib.error
 import urllib.parse
+import json
+import threading
 from flask import request, Response, jsonify
 
 
@@ -33,8 +34,22 @@ def install_peer_gateway(app):
     edition_id = app.config.get('EDITION_ID', '')
 
     if mode != 'terminal' or not server_address:
-        # Standalone or Server nodes handle all requests locally
         return
+
+    from db_replication import apply_snapshot_locally
+
+    def sync_after_modification():
+        """Background trigger: fetches latest state after any mutation (sale, expense, product)."""
+        try:
+            target_url = f"{server_address}/api/sync/snapshot"
+            req = urllib.request.Request(target_url, headers={'X-POS-Group-ID': group_id}, method='GET')
+            with urllib.request.urlopen(req, timeout=4) as response:
+                if response.status == 200:
+                    data = json.loads(response.read().decode('utf-8'))
+                    if data.get('status') == 'success':
+                        apply_snapshot_locally(app, data)
+        except Exception:
+            pass
 
     @app.before_request
     def peer_forwarder():
@@ -42,13 +57,11 @@ def install_peer_gateway(app):
         if request.method == 'OPTIONS':
             return None
 
-        # Local licensing and health check are always resolved locally on this device
-        if path in {'/api/license', '/api/license/activate', '/health'}:
+        # Local licensing and sync endpoints resolved locally
+        if path in {'/api/license', '/api/license/activate', '/health'} or path.startswith('/api/sync/'):
             return None
 
-        # Check if the requested path belongs to shared business operations
         if any(path == prefix or path.startswith(prefix + '/') for prefix in SHARED_API_PREFIXES):
-            # Forward to primary shop server
             target_url = f"{server_address}{path}"
             if request.query_string:
                 target_url += f"?{request.query_string.decode('utf-8')}"
@@ -67,8 +80,14 @@ def install_peer_gateway(app):
 
             try:
                 with urllib.request.urlopen(req, timeout=8) as response:
+                    raw_data = response.read()
                     resp_headers = [(k, v) for k, v in response.getheaders() if k.lower() not in {'transfer-encoding', 'content-length', 'content-encoding'}]
-                    return Response(response.read(), status=response.status, headers=resp_headers)
+
+                    # On successful data modification, trigger instant local shadow DB update!
+                    if response.status in {200, 201} and request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+                        threading.Thread(target=sync_after_modification, daemon=True).start()
+
+                    return Response(raw_data, status=response.status, headers=resp_headers)
             except urllib.error.HTTPError as error:
                 err_headers = [(k, v) for k, v in error.headers.items() if k.lower() not in {'transfer-encoding', 'content-length', 'content-encoding'}]
                 return Response(error.read(), status=error.code, headers=err_headers)

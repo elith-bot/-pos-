@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
-  "step": 9,
-  "slug": "symmetric-full-stack-nodes",
-  "description_ar": "توحيد بنية جميع نسخ الكاشير كعقد كاملة متطابقة مع توجيه ومزامنة العمليات المشتركة"
+  "version": "1.5.0",
+  "step": 14,
+  "slug": "push-based-sync",
+  "description_ar": "مزامنة فورية باستخدام إشعارات push بين الخادم الرئيسي والكاشيرات"
 }

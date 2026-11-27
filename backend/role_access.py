@@ -80,6 +80,8 @@ ENDPOINTS = {
 }
 
 def allowed_endpoint(endpoint, method):
+    if endpoint and endpoint.startswith('replication.'):
+        return True
     if endpoint == 'system_settings': return method == 'GET' or has_permission('settings.manage')
     if endpoint and endpoint.startswith('remote_support.'):
         return has_permission('settings.manage')

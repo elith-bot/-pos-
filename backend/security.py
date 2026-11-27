@@ -52,7 +52,7 @@ def revoke(user_id):
 def install_security(app):
     @app.before_request
     def authenticate():
-        if request.method == 'OPTIONS' or request.endpoint in {'health_check', 'login', 'license_status', 'activate_license'}:
+        if request.method == 'OPTIONS' or request.endpoint in {'health_check', 'login', 'license_status', 'activate_license', 'replication.get_snapshot'}:
             return None
         if not request.path.startswith('/api/') or request.endpoint is None:
             return None

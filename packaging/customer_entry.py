@@ -1,4 +1,4 @@
-"""Start the full-stack local backend, peer sync gateway, and launch native Flutter window."""
+"""Start the full-stack local backend, enforce startup sync gate, and launch native Flutter window."""
 import ctypes
 import json
 import os
@@ -42,6 +42,24 @@ def main():
         ))
         if not app.extensions.get('pos_license'):
             raise RuntimeError('ملفات هذه النسخة غير صحيحة. أعد التنصيب من النسخة الأصلية.')
+
+        # If terminal node: enforce startup sync gate before allowing POS to open
+        if mode == 'terminal' and topology.get('server_address'):
+            from db_replication import perform_startup_sync
+            server_addr = topology['server_address']
+            group_id = topology.get('group_id', '')
+
+            synced, msg = perform_startup_sync(app, server_addr, group_id)
+            if not synced:
+                # Primary server is unreachable - prevent split-brain transactions
+                err_text = (
+                    f"⚠️ تنبيه إداري: تعذر الاتصال بسيرفر المحل الرئيسي ({server_addr}).\n\n"
+                    "لضمان دقة الحسابات ومنع تضارب المخزون، لا يُسمح بفتح الكاشير أثناء انقطاع السيرفر.\n"
+                    "يرجى تشغيل جهاز السيرفر الرئيسي والتأكد من اتصاله بالشبكة، أو تعيين كاشير بديل من قبل الإدارة.\n\n"
+                    f"تفاصيل الخطأ: {msg}"
+                )
+                ctypes.windll.user32.MessageBoxW(None, err_text, 'حماية الكاشير — السيرفر الرئيسي غير متصل', 0x30)
+                return 1
 
         # Primary server listens on LAN (0.0.0.0), terminals listen locally (127.0.0.1)
         bind_host = '0.0.0.0' if mode == 'server' else '127.0.0.1'

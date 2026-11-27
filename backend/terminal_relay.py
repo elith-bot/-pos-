@@ -1,5 +1,7 @@
 """Lightweight LAN relay for terminal mode. Proxies API requests to the main shop server while enforcing local terminal licensing."""
-import json
+from .terminal_model import Terminal
+from datetime import datetime
+
 import urllib.request
 import urllib.error
 from urllib.parse import urlparse
@@ -9,7 +11,48 @@ from licensing import LicenseManager
 from hardware_identity import hardware_fingerprint
 
 
-def create_terminal_app(bundle_path, data_dir, topology, edition_id):
+from .terminal_model import Terminal
+from datetime import datetime
+from flask import Blueprint
+
+# Register new terminal endpoint
+@app.post('/api/terminal/register')
+def register_terminal():
+    data = request.get_json(silent=True) or {}
+    name = data.get('name')
+    address = data.get('address')
+    if not name or not address:
+        return jsonify(message='الاسم والعنوان مطلوبان'), 400
+    group_id = topology.get('group_id', '')
+    terminal = Terminal.query.filter_by(address=address).first()
+    if terminal:
+        terminal.name = name
+        terminal.group_id = group_id
+        terminal.last_seen = datetime.utcnow()
+        terminal.is_active = True
+    else:
+        terminal = Terminal(group_id=group_id, name=name, address=address)
+        db.session.add(terminal)
+    db.session.commit()
+    return jsonify(status='registered', terminal=terminal.to_dict())
+
+# Push‑based sync endpoint (receives notifications from the main server)
+@app.post('/api/sync/push')
+def sync_push():
+    payload = request.get_json(silent=True) or {}
+    # Delegate actual DB update to helper
+    from .replication_push import apply_change_locally
+    success = apply_change_locally(payload)
+    if success:
+        return jsonify(status='ok')
+    else:
+        return jsonify(status='error', message='فشل تطبيق التغيّر'), 500
+
+    app = Flask('terminal_relay')
+    CORS(app)
+
+    # --- Existing code unchanged ---
+
     app = Flask('terminal_relay')
     CORS(app)
 
