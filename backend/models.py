@@ -1,3 +1,4 @@
+import json
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
 import json
@@ -66,7 +67,11 @@ class Product(db.Model):
     is_weight = db.Column(db.Boolean, default=False)
     weight_unit_grams = db.Column(db.Integer, default=1000)
     weight_increment_step = db.Column(db.Float, default=100.0)
+    has_variants = db.Column(db.Boolean, default=False)
+    shared_stock = db.Column(db.Boolean, default=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    variants = db.relationship('ProductVariant', backref='product', lazy=True, cascade="all, delete-orphan", order_by="ProductVariant.id")
 
     @property
     def unit_profit(self):
@@ -84,9 +89,41 @@ class Product(db.Model):
             'is_weight': self.is_weight,
             'weight_unit_grams': self.weight_unit_grams,
             'weight_increment_step': self.weight_increment_step,
+            'has_variants': bool(self.has_variants),
+            'shared_stock': bool(self.shared_stock),
+            'variants': [v.to_dict() for v in self.variants],
             'category': self.category,
             'barcode': self.barcode or '',
             'created_at': self.created_at.strftime('%Y-%m-%d %H:%M:%S') if self.created_at else ''
+        }
+
+class ProductVariant(db.Model):
+    __tablename__ = 'product_variants'
+
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey('products.id'), nullable=False)
+    name = db.Column(db.String(150), nullable=False)
+    attributes_json = db.Column(db.Text, default='{}')
+    barcode = db.Column(db.String(100), unique=True, nullable=True)
+    purchase_price = db.Column(db.Float, default=0.0)
+    selling_price = db.Column(db.Float, default=0.0)
+    stock_quantity = db.Column(db.Float, default=0.0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        try:
+            attrs = json.loads(self.attributes_json) if self.attributes_json else {}
+        except Exception:
+            attrs = {}
+        return {
+            'id': self.id,
+            'product_id': self.product_id,
+            'name': self.name,
+            'attributes': attrs,
+            'barcode': self.barcode or '',
+            'purchase_price': self.purchase_price,
+            'selling_price': self.selling_price,
+            'stock_quantity': self.stock_quantity,
         }
 
 class Sale(db.Model):
@@ -129,6 +166,8 @@ class SaleItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     sale_id = db.Column(db.Integer, db.ForeignKey('sales.id'), nullable=False)
     product_id = db.Column(db.Integer, db.ForeignKey('products.id'), nullable=True)
+    variant_id = db.Column(db.Integer, db.ForeignKey('product_variants.id'), nullable=True)
+    variant_name = db.Column(db.String(150), nullable=True)
     product_name = db.Column(db.String(150), nullable=False)
     quantity = db.Column(db.Float, default=1.0)
     is_weight = db.Column(db.Boolean, nullable=True)
@@ -148,6 +187,8 @@ class SaleItem(db.Model):
         return {
             'id': self.id,
             'product_id': self.product_id,
+            'variant_id': self.variant_id,
+            'variant_name': self.variant_name,
             'product_name': self.product_name,
             'quantity': self.quantity,
             'is_weight': self.is_weight,
@@ -256,6 +297,8 @@ class ActiveOrderItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     active_order_id = db.Column(db.Integer, db.ForeignKey('active_orders.id'), nullable=False)
     product_id = db.Column(db.Integer, db.ForeignKey('products.id'), nullable=True)
+    variant_id = db.Column(db.Integer, db.ForeignKey('product_variants.id'), nullable=True)
+    variant_name = db.Column(db.String(150), nullable=True)
     product_name = db.Column(db.String(150), nullable=False)
     quantity = db.Column(db.Float, default=1.0)
     unit_price = db.Column(db.Float, default=0.0)
@@ -265,6 +308,8 @@ class ActiveOrderItem(db.Model):
         return {
             'id': self.id,
             'product_id': self.product_id,
+            'variant_id': self.variant_id,
+            'variant_name': self.variant_name,
             'product_name': self.product_name,
             'quantity': self.quantity,
             'unit_price': self.unit_price,

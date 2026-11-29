@@ -175,16 +175,18 @@ def install_exports(app, get_stats):
             items=normalized_items(d)
             if not items: raise ValueError('السلة فارغة.')
             discount=number(d.get('global_discount',0))
-            gross=sum(price*q for _,_,price,_,q in items)
-            before=sum((price-disc)*q for _,_,price,disc,q in items)
-            cost=sum(p.purchase_price*q for p,_,_,_,q in items)
+            gross=sum(price*q for _,_,_,price,_,q in items)
+            before=sum((price-disc)*q for _,_,_,price,disc,q in items)
+            cost=sum((v.purchase_price if v else p.purchase_price)*q for p,v,_,_,_,q in items)
             if before-discount < 0 or (before==0 and discount!=0): raise ValueError('الخصم غير صالح.')
             lines=[]
-            for p,qty,price,disc,q in items:
+            for p,v,qty,price,disc,q in items:
+                display_name=f'{p.name} ({v.name})' if v else p.name
+                purchase_price=v.purchase_price if v else p.purchase_price
                 net=(price-disc)*q
                 net-=discount*net/before if before else 0
-                lines.append(dict(product_name=p.name,quantity=qty,is_weight=p.is_weight,weight_unit_grams=p.weight_unit_grams,
-                    unit_selling_price=price,unit_purchase_price=p.purchase_price,gross_amount=round(price*q,2),discount_amount=round(price*q-net,2),total_price=round(net,2),total_purchase_cost=round(p.purchase_price*q,2),profit=round(net-p.purchase_price*q,2)))
+                lines.append(dict(product_name=display_name,quantity=qty,is_weight=p.is_weight,weight_unit_grams=p.weight_unit_grams,
+                    unit_selling_price=price,unit_purchase_price=purchase_price,gross_amount=round(price*q,2),discount_amount=round(price*q-net,2),total_price=round(net,2),total_purchase_cost=round(purchase_price*q,2),profit=round(net-purchase_price*q,2)))
             sale=dict(id='مسودة',order_type='draft',created_at=datetime.utcnow().isoformat()+'Z',cashier_name=g.current_user.full_name,payment_method='غير مدفوع',
                 total_selling_amount=round(gross,2),total_discount=round(gross-before+discount,2),total_purchase_cost=round(cost,2),net_profit=round(before-discount-cost,2),items=lines)
             return download(dict(title='مسودة سلة / طلب غير مكتمل',notes=['هذه مسودة وليست إثبات دفع. لا تغيّر المخزون أو تسجل مبيعات.','التواريخ بتوقيت UTC.'],sections=sale_sections([sale],has_permission('financial.costs'),has_permission('financial.profit')),orders=order_details([sale],has_permission('financial.costs'),has_permission('financial.profit'))),'cart-draft')

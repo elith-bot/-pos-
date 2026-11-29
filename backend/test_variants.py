@@ -1,0 +1,127 @@
+"""Unit tests for multi-attribute product variants, shared vs separate stock, and variant barcodes."""
+import unittest
+import uuid
+from app import create_app
+from models import db, Product, ProductVariant, User
+from werkzeug.security import generate_password_hash
+
+
+class ProductVariantsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app({
+            'TESTING': True,
+            'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:',
+            'LICENSE_REQUIRED': False,
+        })
+        self.client = self.app.test_client()
+        with self.app.app_context():
+            owner = User(
+                username='owner',
+                password_hash=generate_password_hash('pass1234'),
+                full_name='المالك',
+                role='owner',
+            )
+            db.session.add(owner)
+            db.session.commit()
+        res = self.client.post('/api/auth/login', json={'username': 'owner', 'password': 'pass1234'})
+        token = res.get_json()['token']
+        self.headers = {'Authorization': f'Bearer {token}'}
+
+    def test_create_product_with_separate_stock_variants_and_barcode_lookup(self):
+        res = self.client.post('/api/products', headers=self.headers, json={
+            'name': 'تيشيرت قطن',
+            'purchase_price': 5000,
+            'selling_price': 10000,
+            'has_variants': True,
+            'shared_stock': False,
+            'variants': [
+                {
+                    'name': 'أحمر - XL',
+                    'attributes': {'اللون': 'أحمر', 'القياس': 'XL'},
+                    'barcode': 'TSH-RED-XL',
+                    'purchase_price': 5000,
+                    'selling_price': 10000,
+                    'stock_quantity': 4,
+                },
+                {
+                    'name': 'أزرق - 5XL',
+                    'attributes': {'اللون': 'أزرق', 'القياس': '5XL'},
+                    'barcode': '',
+                    'purchase_price': 6000,
+                    'selling_price': 12000,
+                    'stock_quantity': 3,
+                },
+            ],
+        })
+        self.assertEqual(res.status_code, 201)
+        prod = res.get_json()['product']
+        self.assertTrue(prod['has_variants'])
+        self.assertFalse(prod['shared_stock'])
+        self.assertEqual(prod['stock_quantity'], 7)
+        self.assertEqual(len(prod['variants']), 2)
+
+        # Lookup by variant barcode
+        b_res = self.client.get('/api/products/barcode/TSH-RED-XL', headers=self.headers)
+        self.assertEqual(b_res.status_code, 200)
+        b_data = b_res.get_json()
+        self.assertEqual(b_data['product']['id'], prod['id'])
+        self.assertEqual(b_data['variant']['name'], 'أحمر - XL')
+
+        # Sell 2 of أحمر - XL
+        v1_id = prod['variants'][0]['id']
+        s_res = self.client.post('/api/sales', headers=self.headers, json={
+            'checkout_key': uuid.uuid4().hex,
+            'items': [{
+                'product_id': prod['id'],
+                'variant_id': v1_id,
+                'quantity': 2,
+                'unit_selling_price': 10000,
+                'discount': 0,
+            }],
+        })
+        self.assertEqual(s_res.status_code, 201)
+        sale = s_res.get_json()['sale']
+        self.assertEqual(sale['items'][0]['variant_id'], v1_id)
+        self.assertIn('أحمر - XL', sale['items'][0]['product_name'])
+
+        # Verify stock deducted from variant and product total
+        p_after = self.client.get('/api/products', headers=self.headers).get_json()['products'][0]
+        self.assertEqual(p_after['stock_quantity'], 5)
+        self.assertEqual(p_after['variants'][0]['stock_quantity'], 2)
+        self.assertEqual(p_after['variants'][1]['stock_quantity'], 3)
+
+    def test_shared_stock_variants_deduct_from_product_stock(self):
+        res = self.client.post('/api/products', headers=self.headers, json={
+            'name': 'عصير طبيعي',
+            'purchase_price': 1000,
+            'selling_price': 2000,
+            'stock_quantity': 10,
+            'has_variants': True,
+            'shared_stock': True,
+            'variants': [
+                {'name': 'فراولة', 'attributes': {'الطعم': 'فراولة'}, 'barcode': 'J-STR'},
+                {'name': 'مانجو', 'attributes': {'الطعم': 'مانجو'}, 'barcode': ''},
+            ],
+        })
+        self.assertEqual(res.status_code, 201)
+        prod = res.get_json()['product']
+        self.assertTrue(prod['shared_stock'])
+        v2_id = prod['variants'][1]['id']
+
+        s_res = self.client.post('/api/sales', headers=self.headers, json={
+            'checkout_key': uuid.uuid4().hex,
+            'items': [{
+                'product_id': prod['id'],
+                'variant_id': v2_id,
+                'quantity': 3,
+                'unit_selling_price': 2000,
+                'discount': 0,
+            }],
+        })
+        self.assertEqual(s_res.status_code, 201)
+        p_after = self.client.get('/api/products', headers=self.headers).get_json()['products'][0]
+        self.assertEqual(p_after['stock_quantity'], 7)
+
+
+if __name__ == '__main__':
+    unittest.main()

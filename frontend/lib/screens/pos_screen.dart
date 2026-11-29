@@ -13,6 +13,7 @@ import '../services/permissions_service.dart';
 import '../widgets/product_masonry.dart';
 import '../widgets/product_photo_body.dart';
 import '../widgets/export_menu.dart';
+import '../widgets/product_variants_editor.dart';
 
 class PosScreen extends StatefulWidget {
   const PosScreen({super.key});
@@ -197,21 +198,61 @@ class PosScreenState extends State<PosScreen> {
 
   void _handleBarcodeScanned(String barcode) async {
     ProductModel? product;
-    try {
-      product = _products.firstWhere((p) => p.barcode == barcode);
-    } catch (_) {
-      product = await ApiService.getProductByBarcode(barcode);
+    ProductVariantModel? matchedVariant;
+
+    for (final p in _products) {
+      for (final v in p.variants) {
+        if (v.barcode == barcode) {
+          product = p;
+          matchedVariant = v;
+          break;
+        }
+      }
+      if (product != null) break;
+      if (p.barcode == barcode) {
+        product = p;
+        break;
+      }
+    }
+
+    if (product == null) {
+      final res = await ApiService.getProductAndVariantByBarcode(barcode);
+      if (res != null) {
+        product = res['product'] as ProductModel?;
+        matchedVariant = res['variant'] as ProductVariantModel?;
+      }
     }
 
     if (product != null) {
-      double currentQty = _cardQuantities[product.id] ?? 0.0;
+      if (matchedVariant == null &&
+          product.hasVariants &&
+          product.variants.isNotEmpty) {
+        _showVariantPickerDialog(product);
+        return;
+      }
+      double currentQty = _cart
+              .where(
+                (i) =>
+                    i.product.id == product!.id &&
+                    i.variant?.id == matchedVariant?.id,
+              )
+              .firstOrNull
+              ?.quantity ??
+          0.0;
       double increment = product.isWeight ? product.weightIncrementStep : 1.0;
-      _updateProductQuantity(product, currentQty + increment);
+      _updateProductQuantity(
+        product,
+        currentQty + increment,
+        variant: matchedVariant,
+      );
 
       if (mounted) {
+        final label = matchedVariant != null
+            ? '${product.name} (${matchedVariant.name})'
+            : product.name;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('تم إضافة ${product.name} للسلة'),
+            content: Text('تم إضافة $label للسلة'),
             backgroundColor: Colors.green,
             duration: const Duration(seconds: 1),
           ),
@@ -652,15 +693,131 @@ class PosScreenState extends State<PosScreen> {
   }
 
   // Synchronize product card quantity with cart sidebar in real-time
-  void _updateProductQuantity(ProductModel product, double newQty) {
+  void _showVariantPickerDialog(ProductModel product) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          'اختر القياس / الصفة — ${product.name}',
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: AppSizes.fontLarge,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: product.variants.map((v) {
+                final inCart = _cart
+                        .where(
+                          (i) =>
+                              i.product.id == product.id &&
+                              i.variant?.id == v.id,
+                        )
+                        .firstOrNull
+                        ?.quantity ??
+                    0.0;
+                final maxAvail = product.sharedStock
+                    ? product.stockQuantity
+                    : v.stockQuantity;
+                final outOfStock = maxAvail <= 0;
+                return Card(
+                  color: AppColors.background,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    title: Text(
+                      v.name,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    subtitle: Text(
+                      'السعر: ${v.sellingPrice.toStringAsFixed(0)} د.ع'
+                      '${product.sharedStock ? '' : '  |  المتوفر: ${_formatQty(v.stockQuantity)}'}'
+                      '${inCart > 0 ? '  |  بالسلة: ${_formatQty(inCart)}' : ''}',
+                      style: TextStyle(color: AppColors.textGray, fontSize: 12),
+                    ),
+                    trailing: FilledButton.icon(
+                      onPressed: outOfStock
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              final step = product.isWeight
+                                  ? product.weightIncrementStep
+                                  : 1.0;
+                              _updateProductQuantity(
+                                product,
+                                inCart + step,
+                                variant: v,
+                              );
+                            },
+                      icon: const Icon(Icons.add_shopping_cart, size: 16),
+                      label: Text(outOfStock ? 'نفد' : 'إضافة'),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('إغلاق', style: TextStyle(color: AppColors.textGray)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _updateProductQuantity(
+    ProductModel product,
+    double newQty, {
+    ProductVariantModel? variant,
+  }) {
     if (_busy || !newQty.isFinite) return;
+    if (variant == null &&
+        product.hasVariants &&
+        product.variants.isNotEmpty &&
+        newQty > 0) {
+      _showVariantPickerDialog(product);
+      return;
+    }
     if (newQty < 0) newQty = 0.0;
     final current =
-        _cart.where((i) => i.product.id == product.id).firstOrNull?.quantity ??
+        _cart
+            .where(
+              (i) => i.product.id == product.id && i.variant?.id == variant?.id,
+            )
+            .firstOrNull
+            ?.quantity ??
         0;
-    final available =
-        _products.where((p) => p.id == product.id).firstOrNull?.stockQuantity ??
-        product.stockQuantity;
+    final prodLatest =
+        _products.where((p) => p.id == product.id).firstOrNull ?? product;
+    double available;
+    if (variant != null && !prodLatest.sharedStock) {
+      available = prodLatest.variants
+              .where((v) => v.id == variant.id)
+              .firstOrNull
+              ?.stockQuantity ??
+          variant.stockQuantity;
+    } else if (variant != null && prodLatest.sharedStock) {
+      final otherVariantsQty = _cart
+          .where((i) => i.product.id == product.id && i.variant?.id != variant.id)
+          .fold(0.0, (s, i) => s + i.quantity);
+      available = (prodLatest.stockQuantity - otherVariantsQty).clamp(
+        0.0,
+        prodLatest.stockQuantity,
+      );
+    } else {
+      available = prodLatest.stockQuantity;
+    }
     if (newQty > available && newQty > current) {
       _notice(
         available <= 0
@@ -672,11 +829,8 @@ class PosScreenState extends State<PosScreen> {
       return;
     }
 
-    // No setState needed, Notifiers will handle it
-    _cardQuantitiesNotifier.value = Map.from(_cardQuantitiesNotifier.value)
-      ..[product.id] = newQty;
     final existingIndex = _cart.indexWhere(
-      (item) => item.product.id == product.id,
+      (item) => item.product.id == product.id && item.variant?.id == variant?.id,
     );
 
     if (newQty > 0) {
@@ -689,9 +843,10 @@ class PosScreenState extends State<PosScreen> {
           ..add(
             CartItemModel(
               product: product,
+              variant: variant,
               quantity: newQty,
-              unitPurchasePrice: product.purchasePrice,
-              unitSellingPrice: product.sellingPrice,
+              unitPurchasePrice: variant?.purchasePrice ?? product.purchasePrice,
+              unitSellingPrice: variant?.sellingPrice ?? product.sellingPrice,
               discount: 0.0,
             ),
           );
@@ -702,6 +857,12 @@ class PosScreenState extends State<PosScreen> {
           ..removeAt(existingIndex);
       }
     }
+
+    final totalProductQtyInCart = _cartNotifier.value
+        .where((item) => item.product.id == product.id)
+        .fold(0.0, (s, item) => s + item.quantity);
+    _cardQuantitiesNotifier.value = Map.from(_cardQuantitiesNotifier.value)
+      ..[product.id] = totalProductQtyInCart;
 
     if (_cart.isEmpty) {
       _globalDiscount = 0.0;
@@ -762,6 +923,9 @@ class PosScreenState extends State<PosScreen> {
     bool isWeight = false;
     final weightUnitCtrl = TextEditingController(text: '1000');
     final weightIncCtrl = TextEditingController(text: '100');
+    bool hasVariants = false;
+    bool sharedStock = false;
+    final List<VariantDraft> variantDrafts = [];
 
     showDialog(
       context: context,
@@ -1066,6 +1230,18 @@ class PosScreenState extends State<PosScreen> {
                       ],
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  ProductVariantsEditor(
+                    hasVariants: hasVariants,
+                    sharedStock: sharedStock,
+                    drafts: variantDrafts,
+                    basePurchaseCtrl: purchaseCtrl,
+                    baseSellingCtrl: sellingCtrl,
+                    onHasVariantsChanged: (v) =>
+                        setDialogState(() => hasVariants = v),
+                    onSharedStockChanged: (v) =>
+                        setDialogState(() => sharedStock = v),
+                  ),
                 ],
               ),
             ),
@@ -1083,6 +1259,12 @@ class PosScreenState extends State<PosScreen> {
                 ),
                 onPressed: () async {
                   if (nameCtrl.text.trim().isEmpty) return;
+                  final variantsPayload = hasVariants
+                      ? variantDrafts
+                            .where((d) => d.nameCtrl.text.trim().isNotEmpty)
+                            .map((d) => d.toJson(sharedStock))
+                            .toList()
+                      : [];
                   Navigator.pop(ctx);
                   await ApiService.addProduct({
                     'name': nameCtrl.text.trim(),
@@ -1097,6 +1279,9 @@ class PosScreenState extends State<PosScreen> {
                         int.tryParse(weightUnitCtrl.text) ?? 1000,
                     'weight_increment_step':
                         double.tryParse(weightIncCtrl.text) ?? 100.0,
+                    'has_variants': hasVariants,
+                    'shared_stock': sharedStock,
+                    'variants': variantsPayload,
                   });
                   _loadProducts();
                 },
@@ -1131,6 +1316,21 @@ class PosScreenState extends State<PosScreen> {
     final weightIncCtrl = TextEditingController(
       text: '${product.weightIncrementStep}',
     );
+    bool hasVariants = product.hasVariants;
+    bool sharedStock = product.sharedStock;
+    final List<VariantDraft> variantDrafts = product.variants
+        .map(
+          (v) => VariantDraft(
+            id: v.id,
+            name: v.name,
+            barcode: v.barcode,
+            purchasePrice: v.purchasePrice,
+            sellingPrice: v.sellingPrice,
+            stockQuantity: v.stockQuantity,
+            attributes: v.attributes,
+          ),
+        )
+        .toList();
 
     showDialog(
       context: context,
@@ -1426,6 +1626,18 @@ class PosScreenState extends State<PosScreen> {
                       ],
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  ProductVariantsEditor(
+                    hasVariants: hasVariants,
+                    sharedStock: sharedStock,
+                    drafts: variantDrafts,
+                    basePurchaseCtrl: purchaseCtrl,
+                    baseSellingCtrl: sellingCtrl,
+                    onHasVariantsChanged: (v) =>
+                        setDialogState(() => hasVariants = v),
+                    onSharedStockChanged: (v) =>
+                        setDialogState(() => sharedStock = v),
+                  ),
                 ],
               ),
             ),
@@ -1443,6 +1655,12 @@ class PosScreenState extends State<PosScreen> {
                 ),
                 onPressed: () async {
                   if (nameCtrl.text.trim().isEmpty) return;
+                  final variantsPayload = hasVariants
+                      ? variantDrafts
+                            .where((d) => d.nameCtrl.text.trim().isNotEmpty)
+                            .map((d) => d.toJson(sharedStock))
+                            .toList()
+                      : [];
                   Navigator.pop(ctx);
                   await ApiService.updateProduct(product.id, {
                     'name': nameCtrl.text.trim(),
@@ -1457,6 +1675,9 @@ class PosScreenState extends State<PosScreen> {
                         int.tryParse(weightUnitCtrl.text) ?? 1000,
                     'weight_increment_step':
                         double.tryParse(weightIncCtrl.text) ?? 100.0,
+                    'has_variants': hasVariants,
+                    'shared_stock': sharedStock,
+                    'variants': variantsPayload,
                   });
                   _loadProducts();
                 },
@@ -3105,7 +3326,8 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
 class CartItemWidget extends StatefulWidget {
   final CartItemModel item;
   final VoidCallback onUpdate;
-  final void Function(ProductModel, double) onUpdateQuantity;
+  final void Function(ProductModel, double, {ProductVariantModel? variant})
+      onUpdateQuantity;
 
   const CartItemWidget({
     Key? key,
@@ -3201,7 +3423,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
               children: [
                 Expanded(
                   child: Text(
-                    widget.item.product.name,
+                    widget.item.displayName,
                     style: TextStyle(
                       color: AppColors.textPrimary,
                       fontWeight: FontWeight.bold,
@@ -3215,8 +3437,11 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                     color: AppColors.danger,
                     size: 18,
                   ),
-                  onPressed: () =>
-                      widget.onUpdateQuantity(widget.item.product, 0),
+                  onPressed: () => widget.onUpdateQuantity(
+                    widget.item.product,
+                    0,
+                    variant: widget.item.variant,
+                  ),
                 ),
               ],
             ),
@@ -3247,6 +3472,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                         (widget.item.product.isWeight
                             ? widget.item.product.weightIncrementStep
                             : 1.0),
+                    variant: widget.item.variant,
                   ),
                 ),
                 Expanded(
@@ -3269,7 +3495,11 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                       ),
                       onChanged: (val) {
                         final q = double.tryParse(val) ?? 0;
-                        widget.onUpdateQuantity(widget.item.product, q);
+                        widget.onUpdateQuantity(
+                          widget.item.product,
+                          q,
+                          variant: widget.item.variant,
+                        );
                       },
                     ),
                   ),
@@ -3286,6 +3516,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                         (widget.item.product.isWeight
                             ? widget.item.product.weightIncrementStep
                             : 1.0),
+                    variant: widget.item.variant,
                   ),
                 ),
               ],

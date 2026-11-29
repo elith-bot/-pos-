@@ -1,3 +1,57 @@
+class ProductVariantModel {
+  final int? id;
+  final int productId;
+  final String name;
+  final Map<String, String> attributes;
+  final String barcode;
+  final double purchasePrice;
+  final double sellingPrice;
+  final double stockQuantity;
+
+  ProductVariantModel({
+    this.id,
+    this.productId = 0,
+    required this.name,
+    this.attributes = const {},
+    this.barcode = '',
+    this.purchasePrice = 0.0,
+    this.sellingPrice = 0.0,
+    this.stockQuantity = 0.0,
+  });
+
+  factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
+    final rawAttrs = json['attributes'];
+    final Map<String, String> parsedAttrs = {};
+    if (rawAttrs is Map) {
+      rawAttrs.forEach((k, v) {
+        parsedAttrs[k.toString()] = v?.toString() ?? '';
+      });
+    }
+    return ProductVariantModel(
+      id: json['id'],
+      productId: json['product_id'] ?? 0,
+      name: json['name'] ?? '',
+      attributes: parsedAttrs,
+      barcode: json['barcode'] ?? '',
+      purchasePrice: (json['purchase_price'] ?? 0.0).toDouble(),
+      sellingPrice: (json['selling_price'] ?? 0.0).toDouble(),
+      stockQuantity: (json['stock_quantity'] ?? 0.0).toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      if (id != null) 'id': id,
+      'name': name,
+      'attributes': attributes,
+      'barcode': barcode,
+      'purchase_price': purchasePrice,
+      'selling_price': sellingPrice,
+      'stock_quantity': stockQuantity,
+    };
+  }
+}
+
 class ProductModel {
   final int id;
   final String name;
@@ -11,6 +65,9 @@ class ProductModel {
   final bool isWeight;
   final int weightUnitGrams;
   final double weightIncrementStep;
+  final bool hasVariants;
+  final bool sharedStock;
+  final List<ProductVariantModel> variants;
   final String createdAt;
 
   ProductModel({
@@ -26,10 +83,22 @@ class ProductModel {
     required this.isWeight,
     required this.weightUnitGrams,
     required this.weightIncrementStep,
+    this.hasVariants = false,
+    this.sharedStock = false,
+    this.variants = const [],
     required this.createdAt,
   });
 
   factory ProductModel.fromJson(Map<String, dynamic> json) {
+    final rawVariants = json['variants'];
+    final List<ProductVariantModel> parsedVariants = rawVariants is List
+        ? rawVariants
+              .map(
+                (v) =>
+                    ProductVariantModel.fromJson(Map<String, dynamic>.from(v)),
+              )
+              .toList()
+        : [];
     return ProductModel(
       id: json['id'] ?? 0,
       name: json['name'] ?? '',
@@ -43,6 +112,9 @@ class ProductModel {
       isWeight: json['is_weight'] ?? false,
       weightUnitGrams: json['weight_unit_grams'] ?? 1000,
       weightIncrementStep: (json['weight_increment_step'] ?? 100.0).toDouble(),
+      hasVariants: json['has_variants'] ?? false,
+      sharedStock: json['shared_stock'] ?? false,
+      variants: parsedVariants,
       createdAt: json['created_at'] ?? '',
     );
   }

@@ -1,4 +1,5 @@
 import os
+import json
 import random
 from datetime import datetime, timedelta
 from werkzeug.exceptions import BadRequest
@@ -9,7 +10,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy.exc import OperationalError
 from config import Config
 
-from models import db, User, OTPCode, Product, Sale, SaleItem, Expense, RestockHistory, Table, ActiveOrder, ActiveOrderItem
+from models import db, User, OTPCode, Product, ProductVariant, Sale, SaleItem, Expense, RestockHistory, Table, ActiveOrder, ActiveOrderItem
 from core_system import core
 import actions
 from security import install_security, issue_session, manageable, revoke, failure
@@ -58,6 +59,12 @@ def create_app(test_config=None):
                 'ALTER TABLE sales ADD COLUMN table_name VARCHAR(50)',
                 'ALTER TABLE sale_items ADD COLUMN is_weight BOOLEAN',
                 'ALTER TABLE sale_items ADD COLUMN weight_unit_grams INTEGER',
+                'ALTER TABLE products ADD COLUMN has_variants BOOLEAN DEFAULT FALSE',
+                'ALTER TABLE products ADD COLUMN shared_stock BOOLEAN DEFAULT FALSE',
+                'ALTER TABLE sale_items ADD COLUMN variant_id INTEGER REFERENCES product_variants(id)',
+                'ALTER TABLE sale_items ADD COLUMN variant_name VARCHAR(150)',
+                'ALTER TABLE active_order_items ADD COLUMN variant_id INTEGER REFERENCES product_variants(id)',
+                'ALTER TABLE active_order_items ADD COLUMN variant_name VARCHAR(150)',
                 'CREATE UNIQUE INDEX IF NOT EXISTS ix_sales_checkout_key ON sales (checkout_key)',
             ]:
                 try:
@@ -314,6 +321,74 @@ def create_app(test_config=None):
         return jsonify({'status': 'success', 'message': 'تم تغيير حالة الحساب', 'user': user.to_dict()})
 
     # ================= PRODUCTS & INVENTORY APIs =================
+    def _check_unique_barcode(barcode, ignore_product_id=None, ignore_variant_id=None):
+        if not barcode:
+            return
+        prod_match = Product.query.filter_by(barcode=barcode).first()
+        if prod_match and prod_match.id != ignore_product_id:
+            raise ValueError(f'الباركود ({barcode}) مستخدم بالفعل للمنتج: {prod_match.name}')
+        var_match = ProductVariant.query.filter_by(barcode=barcode).first()
+        if var_match and var_match.id != ignore_variant_id:
+            raise ValueError(f'الباركود ({barcode}) مستخدم بالفعل للقياس: {var_match.name}')
+
+    def _sync_product_variants(product, variants_data, shared_stock):
+        if not isinstance(variants_data, list):
+            return
+        existing_by_id = {v.id: v for v in product.variants}
+        keep_ids = set()
+        seen_barcodes = set()
+        if product.barcode:
+            seen_barcodes.add(product.barcode)
+        total_variant_stock = 0.0
+
+        for v_data in variants_data:
+            v_name = str(v_data.get('name') or '').strip()
+            if not v_name:
+                continue
+            v_id = v_data.get('id')
+            v_barcode = str(v_data.get('barcode') or '').strip() or None
+            if v_barcode:
+                if v_barcode in seen_barcodes:
+                    raise ValueError(f'الباركود ({v_barcode}) مكرر ضمن قياسات نفس المنتج.')
+                seen_barcodes.add(v_barcode)
+                _check_unique_barcode(v_barcode, ignore_product_id=product.id, ignore_variant_id=v_id)
+
+            attrs = v_data.get('attributes')
+            attrs_json = json.dumps(attrs if isinstance(attrs, dict) else {}, ensure_ascii=False)
+            p_price = float(v_data.get('purchase_price') if v_data.get('purchase_price') is not None else product.purchase_price)
+            s_price = float(v_data.get('selling_price') if v_data.get('selling_price') is not None else product.selling_price)
+            v_stock = 0.0 if shared_stock else float(v_data.get('stock_quantity') or 0)
+            total_variant_stock += v_stock
+
+            if v_id and v_id in existing_by_id:
+                variant = existing_by_id[v_id]
+                variant.name = v_name
+                variant.attributes_json = attrs_json
+                variant.barcode = v_barcode
+                variant.purchase_price = p_price
+                variant.selling_price = s_price
+                variant.stock_quantity = v_stock
+                keep_ids.add(v_id)
+            else:
+                variant = ProductVariant(
+                    product_id=product.id,
+                    name=v_name,
+                    attributes_json=attrs_json,
+                    barcode=v_barcode,
+                    purchase_price=p_price,
+                    selling_price=s_price,
+                    stock_quantity=v_stock,
+                )
+                db.session.add(variant)
+
+        for v_id, variant in existing_by_id.items():
+            if v_id not in keep_ids:
+                db.session.delete(variant)
+
+        db.session.flush()
+        if not shared_stock and product.has_variants:
+            product.stock_quantity = total_variant_stock
+
     @app.route('/api/products', methods=['GET'])
     def get_products():
         query_str = request.args.get('search', '').strip()
@@ -326,7 +401,12 @@ def create_app(test_config=None):
         if query_str:
             # Smart search ignoring spaces and case
             clean_search = f"%{query_str}%"
-            q = q.filter(Product.name.ilike(clean_search) | Product.category.ilike(clean_search))
+            q = q.filter(
+                Product.name.ilike(clean_search)
+                | Product.category.ilike(clean_search)
+                | Product.barcode.ilike(clean_search)
+                | Product.variants.any(ProductVariant.barcode.ilike(clean_search) | ProductVariant.name.ilike(clean_search))
+            )
 
         if min_price is not None:
             q = q.filter(Product.selling_price >= min_price)
@@ -345,24 +425,35 @@ def create_app(test_config=None):
         if not name:
             return jsonify({'status': 'error', 'message': 'اسم المنتج مطلوب'}), 400
             
-        barcode = data.get('barcode', '').strip()
-        if not barcode:
-            barcode = None
+        barcode = (data.get('barcode') or '').strip() or None
+        has_variants = bool(data.get('has_variants', False))
+        shared_stock = bool(data.get('shared_stock', False))
+        variants_data = data.get('variants') or []
 
-        product = Product(
-            name=name,
-            image_url=data.get('image_url', ''),
-            purchase_price=float(data.get('purchase_price', 0)),
-            selling_price=float(data.get('selling_price', 0)),
-            stock_quantity=float(data.get('stock_quantity', 0)),
-            category=data.get('category', 'عام'),
-            barcode=barcode,
-            is_weight=bool(data.get('is_weight', False)),
-            weight_unit_grams=int(data.get('weight_unit_grams', 1000)),
-            weight_increment_step=float(data.get('weight_increment_step', 100.0))
-        )
-        db.session.add(product)
-        db.session.flush() # To get product.id
+        try:
+            _check_unique_barcode(barcode)
+            product = Product(
+                name=name,
+                image_url=data.get('image_url', ''),
+                purchase_price=float(data.get('purchase_price', 0)),
+                selling_price=float(data.get('selling_price', 0)),
+                stock_quantity=float(data.get('stock_quantity', 0)),
+                category=data.get('category', 'عام'),
+                barcode=barcode,
+                is_weight=bool(data.get('is_weight', False)),
+                weight_unit_grams=int(data.get('weight_unit_grams', 1000)),
+                weight_increment_step=float(data.get('weight_increment_step', 100.0)),
+                has_variants=has_variants,
+                shared_stock=shared_stock,
+            )
+            db.session.add(product)
+            db.session.flush() # To get product.id
+
+            if has_variants and variants_data:
+                _sync_product_variants(product, variants_data, shared_stock)
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
 
         # Always log initial purchase record (سجل أول عملية شراء للمنتج)
         restock_log = RestockHistory(
@@ -395,24 +486,35 @@ def create_app(test_config=None):
             return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
 
         data = request.get_json() or {}
-        product.name = data.get('name', product.name)
-        product.image_url = data.get('image_url', product.image_url)
-        product.purchase_price = float(data.get('purchase_price', product.purchase_price))
-        product.selling_price = float(data.get('selling_price', product.selling_price))
-        product.stock_quantity = float(data.get('stock_quantity', product.stock_quantity))
-        product.category = data.get('category', product.category)
-        if 'is_weight' in data:
-            product.is_weight = bool(data.get('is_weight'))
-        if 'weight_unit_grams' in data:
-            product.weight_unit_grams = int(data.get('weight_unit_grams'))
-        if 'weight_increment_step' in data:
-            product.weight_increment_step = float(data.get('weight_increment_step'))
-        if 'barcode' in data:
-            barcode = data.get('barcode', '').strip()
-            product.barcode = barcode if barcode else None
+        try:
+            product.name = data.get('name', product.name)
+            product.image_url = data.get('image_url', product.image_url)
+            product.purchase_price = float(data.get('purchase_price', product.purchase_price))
+            product.selling_price = float(data.get('selling_price', product.selling_price))
+            product.stock_quantity = float(data.get('stock_quantity', product.stock_quantity))
+            product.category = data.get('category', product.category)
+            if 'is_weight' in data:
+                product.is_weight = bool(data.get('is_weight'))
+            if 'weight_unit_grams' in data:
+                product.weight_unit_grams = int(data.get('weight_unit_grams'))
+            if 'weight_increment_step' in data:
+                product.weight_increment_step = float(data.get('weight_increment_step'))
+            if 'barcode' in data:
+                barcode = (data.get('barcode') or '').strip() or None
+                _check_unique_barcode(barcode, ignore_product_id=product.id)
+                product.barcode = barcode
+            if 'has_variants' in data:
+                product.has_variants = bool(data.get('has_variants'))
+            if 'shared_stock' in data:
+                product.shared_stock = bool(data.get('shared_stock'))
+            if 'variants' in data:
+                _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock))
 
-        db.session.commit()
-        return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product.to_dict()})
+            db.session.commit()
+            return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product.to_dict()})
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
 
     @app.route('/api/products/<int:product_id>/restock', methods=['POST'])
     def restock_product(product_id):
@@ -434,11 +536,24 @@ def create_app(test_config=None):
         if added_qty <= 0:
             return jsonify({'status': 'error', 'message': 'يجب إدخال كمية موجبة للتوريد'}), 400
 
-        product.stock_quantity += added_qty
-        if new_purchase_price is not None:
-            product.purchase_price = float(new_purchase_price)
-        if new_selling_price is not None:
-            product.selling_price = float(new_selling_price)
+        variant_id = data.get('variant_id')
+        variant = db.session.get(ProductVariant, variant_id) if variant_id else None
+        if variant and variant.product_id != product.id:
+            return jsonify({'status': 'error', 'message': 'القياس المحدد لا يتبع هذا المنتج'}), 400
+
+        if variant and not product.shared_stock:
+            variant.stock_quantity += added_qty
+            if new_purchase_price is not None:
+                variant.purchase_price = float(new_purchase_price)
+            if new_selling_price is not None:
+                variant.selling_price = float(new_selling_price)
+            product.stock_quantity = sum(v.stock_quantity for v in product.variants)
+        else:
+            product.stock_quantity += added_qty
+            if new_purchase_price is not None:
+                product.purchase_price = float(new_purchase_price)
+            if new_selling_price is not None:
+                product.selling_price = float(new_selling_price)
 
         restock_log = RestockHistory(
             product_id=product.id,
@@ -495,6 +610,9 @@ def create_app(test_config=None):
 
     @app.route('/api/products/barcode/<path:barcode>', methods=['GET'])
     def get_product_by_barcode(barcode):
+        variant = ProductVariant.query.filter_by(barcode=barcode).first()
+        if variant and variant.product:
+            return jsonify({'status': 'success', 'product': variant.product.to_dict(), 'variant': variant.to_dict()})
         product = Product.query.filter_by(barcode=barcode).first()
         if product:
             return jsonify({'status': 'success', 'product': product.to_dict()})

@@ -297,7 +297,9 @@ class ApiService {
     return [];
   }
 
-  static Future<ProductModel?> getProductByBarcode(String barcode) async {
+  static Future<Map<String, dynamic>?> getProductAndVariantByBarcode(
+    String barcode,
+  ) async {
     try {
       final response = await _get(
         Uri.parse(
@@ -307,11 +309,21 @@ class ApiService {
       if (response.statusCode == 200) {
         final data = json.decode(utf8.decode(response.bodyBytes));
         if (data['product'] != null) {
-          return ProductModel.fromJson(data['product']);
+          return {
+            'product': ProductModel.fromJson(data['product']),
+            'variant': data['variant'] != null
+                ? ProductVariantModel.fromJson(data['variant'])
+                : null,
+          };
         }
       }
     } catch (_) {}
     return null;
+  }
+
+  static Future<ProductModel?> getProductByBarcode(String barcode) async {
+    final result = await getProductAndVariantByBarcode(barcode);
+    return result?['product'] as ProductModel?;
   }
 
   static Future<bool> addProduct(Map<String, dynamic> productData) async {

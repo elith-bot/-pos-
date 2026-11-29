@@ -2,6 +2,7 @@ import 'product_model.dart';
 
 class CartItemModel {
   final ProductModel product;
+  final ProductVariantModel? variant;
   double quantity;
   double unitPurchasePrice;
   double unitSellingPrice;
@@ -9,11 +10,15 @@ class CartItemModel {
 
   CartItemModel({
     required this.product,
+    this.variant,
     this.quantity = 1.0,
     required this.unitPurchasePrice,
     required this.unitSellingPrice,
     this.discount = 0.0,
   });
+
+  String get displayName =>
+      variant != null ? '${product.name} (${variant!.name})' : product.name;
 
   // Dynamic calculations
   // Effective unit selling price after discount (if discount is positive -> price decreases, if negative -> price increases)
@@ -47,7 +52,9 @@ class CartItemModel {
   Map<String, dynamic> toJson() {
     return {
       'product_id': product.id,
-      'product_name': product.name,
+      if (variant?.id != null) 'variant_id': variant!.id,
+      if (variant != null) 'variant_name': variant!.name,
+      'product_name': displayName,
       'quantity': quantity,
       'unit_purchase_price': unitPurchasePrice,
       'unit_selling_price': unitSellingPrice,

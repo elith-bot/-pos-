@@ -1,0 +1,555 @@
+import 'package:flutter/material.dart';
+import '../core/app_theme.dart';
+import '../models/product_model.dart';
+
+class VariantDraft {
+  int? id;
+  final TextEditingController nameCtrl;
+  final TextEditingController barcodeCtrl;
+  final TextEditingController purchaseCtrl;
+  final TextEditingController sellingCtrl;
+  final TextEditingController stockCtrl;
+  Map<String, String> attributes;
+
+  VariantDraft({
+    this.id,
+    String name = '',
+    String barcode = '',
+    double purchasePrice = 0,
+    double sellingPrice = 0,
+    double stockQuantity = 0,
+    this.attributes = const {},
+  }) : nameCtrl = TextEditingController(text: name),
+       barcodeCtrl = TextEditingController(text: barcode),
+       purchaseCtrl = TextEditingController(
+         text: purchasePrice.toStringAsFixed(0),
+       ),
+       sellingCtrl = TextEditingController(
+         text: sellingPrice.toStringAsFixed(0),
+       ),
+       stockCtrl = TextEditingController(
+         text: stockQuantity == stockQuantity.toInt()
+             ? stockQuantity.toInt().toString()
+             : stockQuantity.toString(),
+       );
+
+  void dispose() {
+    nameCtrl.dispose();
+    barcodeCtrl.dispose();
+    purchaseCtrl.dispose();
+    sellingCtrl.dispose();
+    stockCtrl.dispose();
+  }
+
+  Map<String, dynamic> toJson(bool sharedStock) => {
+    if (id != null) 'id': id,
+    'name': nameCtrl.text.trim(),
+    'attributes': attributes,
+    'barcode': barcodeCtrl.text.trim(),
+    'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
+    'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
+    'stock_quantity': sharedStock ? 0.0 : (double.tryParse(stockCtrl.text) ?? 0.0),
+  };
+}
+
+class _AttributeAxis {
+  final TextEditingController keyCtrl;
+  final TextEditingController valuesCtrl;
+
+  _AttributeAxis({String keyName = '', String valuesText = ''})
+    : keyCtrl = TextEditingController(text: keyName),
+      valuesCtrl = TextEditingController(text: valuesText);
+
+  void dispose() {
+    keyCtrl.dispose();
+    valuesCtrl.dispose();
+  }
+}
+
+class ProductVariantsEditor extends StatefulWidget {
+  final bool hasVariants;
+  final bool sharedStock;
+  final List<VariantDraft> drafts;
+  final TextEditingController basePurchaseCtrl;
+  final TextEditingController baseSellingCtrl;
+  final ValueChanged<bool> onHasVariantsChanged;
+  final ValueChanged<bool> onSharedStockChanged;
+
+  const ProductVariantsEditor({
+    super.key,
+    required this.hasVariants,
+    required this.sharedStock,
+    required this.drafts,
+    required this.basePurchaseCtrl,
+    required this.baseSellingCtrl,
+    required this.onHasVariantsChanged,
+    required this.onSharedStockChanged,
+  });
+
+  @override
+  State<ProductVariantsEditor> createState() => _ProductVariantsEditorState();
+}
+
+class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
+  final List<_AttributeAxis> _axes = [
+    _AttributeAxis(keyName: 'القياس', valuesText: ''),
+  ];
+
+  static const _axisPresets = [
+    'القياس',
+    'اللون',
+    'الطعم',
+    'النوع',
+    'الشكل',
+    'الطول × العرض',
+  ];
+
+  static const _clothingSizes = ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
+
+  @override
+  void dispose() {
+    for (final axis in _axes) {
+      axis.dispose();
+    }
+    super.dispose();
+  }
+
+  String _generateAutoBarcode(int index) {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    return '$ts${index + 1}';
+  }
+
+  void _generateCombinations() {
+    final List<MapEntry<String, List<String>>> parsedAxes = [];
+    for (final axis in _axes) {
+      final k = axis.keyCtrl.text.trim();
+      final rawVals = axis.valuesCtrl.text
+          .split(RegExp(r'[,،\n]+'))
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (k.isNotEmpty && rawVals.isNotEmpty) {
+        parsedAxes.add(MapEntry(k, rawVals));
+      }
+    }
+    if (parsedAxes.isEmpty) return;
+
+    List<Map<String, String>> combos = [{}];
+    for (final axis in parsedAxes) {
+      final List<Map<String, String>> next = [];
+      for (final existing in combos) {
+        for (final val in axis.value) {
+          final copy = Map<String, String>.from(existing);
+          copy[axis.key] = val;
+          next.add(copy);
+        }
+      }
+      combos = next;
+    }
+
+    final baseP = double.tryParse(widget.basePurchaseCtrl.text) ?? 0.0;
+    final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
+    final existingNames = widget.drafts.map((d) => d.nameCtrl.text.trim()).toSet();
+
+    setState(() {
+      for (final combo in combos) {
+        final label = combo.values.join(' - ');
+        if (existingNames.contains(label)) continue;
+        widget.drafts.add(
+          VariantDraft(
+            name: label,
+            attributes: combo,
+            purchasePrice: baseP,
+            sellingPrice: baseS,
+            stockQuantity: 0,
+          ),
+        );
+      }
+    });
+  }
+
+  void _addManualVariant() {
+    final baseP = double.tryParse(widget.basePurchaseCtrl.text) ?? 0.0;
+    final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
+    setState(() {
+      widget.drafts.add(
+        VariantDraft(
+          name: '',
+          purchasePrice: baseP,
+          sellingPrice: baseS,
+          stockQuantity: 0,
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              'إضافة قياسات / ألوان / طعم / أنواع متعددة',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.bold,
+                fontSize: AppSizes.fontMedium,
+              ),
+            ),
+            subtitle: Text(
+              'فعّل هذا الخيار إذا كان للمنتج قياسات أو صفات متعددة مع باركود اختياري لكل قياس',
+              style: TextStyle(
+                color: AppColors.textGray,
+                fontSize: AppSizes.fontSmall,
+              ),
+            ),
+            value: widget.hasVariants,
+            activeColor: AppColors.primaryLight,
+            onChanged: widget.onHasVariantsChanged,
+          ),
+          if (widget.hasVariants) ...[
+            const Divider(),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                'كمية مخزن مشتركة بين كل القياسات؟',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: AppSizes.fontMedium,
+                ),
+              ),
+              subtitle: Text(
+                widget.sharedStock
+                    ? 'الكمية مشتركة: كل القياسات تسحب من الكمية الإجمالية للمنتج'
+                    : 'كمية منفصلة: كل قياس له كمية مخزن مستقلة',
+                style: TextStyle(
+                  color: AppColors.textGray,
+                  fontSize: AppSizes.fontSmall,
+                ),
+              ),
+              value: widget.sharedStock,
+              activeColor: AppColors.primaryLight,
+              onChanged: widget.onSharedStockChanged,
+            ),
+            const SizedBox(height: 8),
+            // Multi-attribute generator
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.border.withOpacity(0.7)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'منشئ القياسات المتعددة (يمكنك إضافة أكثر من سمة مثل: اللون + القياس):',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: AppSizes.fontSmall,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ...List.generate(_axes.length, (axisIdx) {
+                    final axis = _axes[axisIdx];
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: _axisPresets.map((preset) {
+                              return ActionChip(
+                                label: Text(
+                                  preset,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onPressed: () {
+                                  setState(() => axis.keyCtrl.text = preset);
+                                },
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              SizedBox(
+                                width: 115,
+                                child: TextField(
+                                  controller: axis.keyCtrl,
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 13,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'السمة (قياس/لون...)',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: TextField(
+                                  controller: axis.valuesCtrl,
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 13,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'القيم مفصولة بفاصلة (أحمر, أزرق)',
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              if (_axes.length > 1)
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.close,
+                                    color: Colors.redAccent,
+                                    size: 18,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _axes[axisIdx].dispose();
+                                      _axes.removeAt(axisIdx);
+                                    });
+                                  },
+                                ),
+                            ],
+                          ),
+                          if (axis.keyCtrl.text.trim() == 'القياس') ...[
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 4,
+                              runSpacing: 4,
+                              children: _clothingSizes.map((sz) {
+                                return ActionChip(
+                                  label: Text(
+                                    '+ $sz',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                  onPressed: () {
+                                    final current = axis.valuesCtrl.text.trim();
+                                    final parts = current
+                                        .split(RegExp(r'[,،]+'))
+                                        .map((e) => e.trim())
+                                        .where((e) => e.isNotEmpty)
+                                        .toList();
+                                    if (!parts.contains(sz)) {
+                                      parts.add(sz);
+                                      axis.valuesCtrl.text = parts.join(', ');
+                                    }
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _axes.add(_AttributeAxis(keyName: 'اللون'));
+                          });
+                        },
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('إضافة سمة أخرى (لون/طعم/طول...)'),
+                      ),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primarySolid,
+                        ),
+                        onPressed: _generateCombinations,
+                        icon: const Icon(
+                          Icons.auto_awesome,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                        label: const Text(
+                          'توليد التركيبات',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _addManualVariant,
+                        icon: const Icon(Icons.playlist_add, size: 16),
+                        label: const Text('إضافة قياس يدوياً'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (widget.drafts.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'لم يتم إضافة قياسات بعد. استخدم المولّد أعلاه أو أضف قياساً يدوياً.',
+                  style: TextStyle(
+                    color: AppColors.textGray,
+                    fontSize: AppSizes.fontSmall,
+                  ),
+                ),
+              )
+            else
+              ...List.generate(widget.drafts.length, (idx) {
+                final d = widget.drafts[idx];
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 2,
+                            child: TextField(
+                              controller: d.nameCtrl,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'اسم القياس / الصفة',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 2,
+                            child: TextField(
+                              controller: d.barcodeCtrl,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'الباركود (اختياري / سكنر)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: 'توليد باركود تلقائي',
+                            icon: Icon(
+                              Icons.qr_code,
+                              color: AppColors.primaryLight,
+                              size: 20,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                d.barcodeCtrl.text = _generateAutoBarcode(idx);
+                              });
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'حذف هذا القياس',
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: Colors.redAccent,
+                              size: 20,
+                            ),
+                            onPressed: () {
+                              setState(() {
+                                widget.drafts[idx].dispose();
+                                widget.drafts.removeAt(idx);
+                              });
+                            },
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: d.sellingCtrl,
+                              keyboardType: TextInputType.number,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'سعر البيع',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: TextField(
+                              controller: d.purchaseCtrl,
+                              keyboardType: TextInputType.number,
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 13,
+                              ),
+                              decoration: const InputDecoration(
+                                labelText: 'سعر الشراء',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          if (!widget.sharedStock) ...[
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: TextField(
+                                controller: d.stockCtrl,
+                                keyboardType: TextInputType.number,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 13,
+                                ),
+                                decoration: const InputDecoration(
+                                  labelText: 'الكمية',
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ],
+      ),
+    );
+  }
+}

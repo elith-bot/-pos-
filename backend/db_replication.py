@@ -7,7 +7,7 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, current_app
-from models import db, Product, Table, Sale, Expense
+from models import db, Product, ProductVariant, Table, Sale, Expense
 from system_settings import SystemSettings
 
 replication_bp = Blueprint('replication', __name__)
@@ -79,6 +79,23 @@ def apply_snapshot_locally(app, data):
                 prod.stock_quantity = p_data.get('stock_quantity', prod.stock_quantity)
                 prod.barcode = p_data.get('barcode', prod.barcode)
                 prod.category = p_data.get('category', prod.category)
+                prod.has_variants = bool(p_data.get('has_variants', prod.has_variants))
+                prod.shared_stock = bool(p_data.get('shared_stock', prod.shared_stock))
+
+                for v_data in p_data.get('variants', []):
+                    v_id = v_data.get('id')
+                    if not v_id:
+                        continue
+                    var = db.session.get(ProductVariant, v_id)
+                    if not var:
+                        var = ProductVariant(id=v_id, product_id=prod_id, name=v_data.get('name', ''))
+                        db.session.add(var)
+                    var.name = v_data.get('name', var.name)
+                    var.attributes_json = json.dumps(v_data.get('attributes') or {}, ensure_ascii=False)
+                    var.barcode = v_data.get('barcode') or None
+                    var.purchase_price = v_data.get('purchase_price', var.purchase_price)
+                    var.selling_price = v_data.get('selling_price', var.selling_price)
+                    var.stock_quantity = v_data.get('stock_quantity', var.stock_quantity)
 
             # Sync Tables
             for t_data in data.get('tables', []):
