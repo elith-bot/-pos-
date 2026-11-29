@@ -137,7 +137,7 @@ class AdminApp(tk.Tk):
         sec_network = ttk.LabelFrame(self.main_content, text='  4. ربط أجهزة المحل على الشبكة المحلية  ')
         sec_network.pack(fill='x', pady=8)
         network_row = tk.Frame(sec_network, bg='#FFFFFF')
-        network_row.pack(fill='x', padx=10, pady=6)
+        network_row.grid(row=0, column=0, columnspan=2, sticky='ew', padx=10, pady=6)
         ttk.Label(network_row, text='نوع هذه النسخة:').pack(side='right', padx=(0, 8))
         self.topology_combo = ttk.Combobox(network_row, state='readonly', width=30,
             values=['كاشير رئيسي / سيرفر المحل', 'كاشير فرعي يتصل بالرئيسي', 'كاشير مستقل', 'إدارة فقط'])

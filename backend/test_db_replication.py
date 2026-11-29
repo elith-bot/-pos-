@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch, MagicMock
 from app import create_app
 from models import db, Product, Table, User
-from db_replication import apply_snapshot_locally, BackgroundReplicationWorker
+from db_replication import apply_snapshot_locally
 
 
 class DatabaseReplicationTestCase(unittest.TestCase):

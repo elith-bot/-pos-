@@ -23,7 +23,7 @@ from licensing import install_licensing
 from system_settings import install_settings
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
-from db_replication import replication_bp, BackgroundReplicationWorker
+from db_replication import replication_bp
 
 def create_app(test_config=None):
     app = Flask(__name__)
@@ -41,19 +41,6 @@ def create_app(test_config=None):
     install_hr_finance(app)
     app.register_blueprint(support_bp)
     app.register_blueprint(replication_bp)
-
-    # If this full-stack node is a terminal, launch the live shadow database replication worker
-    topology = app.config.get('TOPOLOGY') or {}
-    if topology.get('mode') == 'terminal' and topology.get('server_address'):
-        worker = BackgroundReplicationWorker(
-            app=app,
-            server_address=topology['server_address'],
-            group_id=topology.get('group_id', ''),
-            interval=1.5
-        )
-        app.extensions['replication_worker'] = worker
-        if not app.config.get('TESTING'):
-            worker.start()
 
     with app.app_context():
         try:

@@ -36,7 +36,7 @@ env = dict(os.environ)
 # tooling directory here because its compatibility copy has the same name and
 # could shadow PyInstaller's dependency during the build.
 env['PYTHONPATH'] = os.pathsep.join([str(root / 'backend'), str(root / 'admin_console')])
-subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed',
+subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--hidden-import=tkinter', '--add-data', "C:\\Users\\Mac-x77\\AppData\\Local\\Programs\\Python\\Python312\\tcl\\tcl8.6;tk", '--add-data', "C:\\Users\\Mac-x77\\AppData\\Local\\Programs\\Python\\Python312\\tcl\\tk8.6;tk",
     '--name', app_name, '--distpath', str(output_root), '--workpath', str(root / 'release-build' / 'admin'),
     '--specpath', str(root / 'release-build'), '--paths', str(root / 'backend'), '--paths', str(root / 'admin_console'),
     str(root / 'admin_console' / 'app.py')], check=True, env=env, cwd=root)
