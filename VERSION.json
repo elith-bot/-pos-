@@ -1,6 +1,6 @@
 {
   "version": "1.6.0",
-  "step": 18,
-  "slug": "clineignore-added",
-  "description_ar": "إضافة ملف .clineignore لاستثناء مجلدات التحزيم والبيئات الافتراضية والمؤقتات"
+  "step": 20,
+  "slug": "clineignore-frontend-paths",
+  "description_ar": "تحديث ملف .clineignore لاستثناء مجلدات اختبارات فلاتر والبناء والأدوات"
 }
