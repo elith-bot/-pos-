@@ -1,0 +1,7 @@
+build/
+dist/
+*.toc
+*.spec
+__pycache__/
+venv/
+.venv/
