@@ -1,6 +1,6 @@
 {
   "version": "1.6.0",
-  "step": 17,
-  "slug": "product-variants",
-  "description_ar": "إضافة نظام القياسات والصفات المتعددة للمنتجات مع باركود اختياري وخيار الكمية المشتركة أو المنفصلة"
+  "step": 18,
+  "slug": "clineignore-added",
+  "description_ar": "إضافة ملف .clineignore لاستثناء مجلدات التحزيم والبيئات الافتراضية والمؤقتات"
 }
