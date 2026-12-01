@@ -1,6 +1,6 @@
 {
-  "version": "1.6.0",
-  "step": 20,
-  "slug": "clineignore-frontend-paths",
-  "description_ar": "تحديث ملف .clineignore لاستثناء مجلدات اختبارات فلاتر والبناء والأدوات"
+  "version": "1.6.1",
+  "step": 18,
+  "slug": "variant-stock-sync",
+  "description_ar": "مزامنة عرض الكمية الإجمالية من القياسات ومنع تعارض إدخال الكمية عند تفعيل القياسات المنفصلة"
 }

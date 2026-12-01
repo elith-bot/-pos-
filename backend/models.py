@@ -78,6 +78,11 @@ class Product(db.Model):
         return self.selling_price - self.purchase_price
 
     def to_dict(self):
+        effective_stock = (
+            sum(v.stock_quantity for v in self.variants)
+            if self.has_variants and not self.shared_stock and self.variants
+            else self.stock_quantity
+        )
         return {
             'id': self.id,
             'name': self.name,
@@ -85,7 +90,7 @@ class Product(db.Model):
             'purchase_price': self.purchase_price,
             'selling_price': self.selling_price,
             'unit_profit': round(self.unit_profit, 2),
-            'stock_quantity': self.stock_quantity,
+            'stock_quantity': effective_stock,
             'is_weight': self.is_weight,
             'weight_unit_grams': self.weight_unit_grams,
             'weight_increment_step': self.weight_increment_step,

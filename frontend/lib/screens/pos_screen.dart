@@ -739,7 +739,7 @@ class PosScreenState extends State<PosScreen> {
                     ),
                     subtitle: Text(
                       'السعر: ${v.sellingPrice.toStringAsFixed(0)} د.ع'
-                      '${product.sharedStock ? '' : '  |  المتوفر: ${_formatQty(v.stockQuantity)}'}'
+                      '${product.sharedStock ? '  |  المتوفر (مشترك): ${_formatQty(product.stockQuantity)}' : '  |  المتوفر: ${_formatQty(v.stockQuantity)}'}'
                       '${inCart > 0 ? '  |  بالسلة: ${_formatQty(inCart)}' : ''}',
                       style: TextStyle(color: AppColors.textGray, fontSize: 12),
                     ),
@@ -1121,13 +1121,18 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
+                            enabled: !(hasVariants && !sharedStock),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(
-                              labelText: isWeight
+                              labelText: (hasVariants && !sharedStock)
+                                  ? 'الكمية (تُحدد لكل قياس أدناه)'
+                                  : isWeight
                                   ? 'الوزن الأولي بالمخزن (غم)'
                                   : 'الكمية الأوليّة',
-                              helperText: isWeight
+                              helperText: (hasVariants && !sharedStock)
+                                  ? 'أدخل كمية كل قياس في الأسفل'
+                                  : isWeight
                                   ? 'مثال: 1 كغم = 1000 غم'
                                   : null,
                               labelStyle: TextStyle(color: AppColors.textGray),
@@ -1520,12 +1525,18 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
+                            enabled: !(hasVariants && !sharedStock),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(
-                              labelText: isWeight
+                              labelText: (hasVariants && !sharedStock)
+                                  ? 'الكمية (تُحدد لكل قياس أدناه)'
+                                  : isWeight
                                   ? 'الوزن في المخزن (غم)'
                                   : 'الكمية في المخزن',
+                              helperText: (hasVariants && !sharedStock)
+                                  ? 'أدخل كمية كل قياس في الأسفل'
+                                  : null,
                               labelStyle: TextStyle(color: AppColors.textGray),
                               filled: true,
                               fillColor: AppColors.background,
