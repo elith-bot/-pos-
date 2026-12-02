@@ -79,8 +79,11 @@ def apply_snapshot_locally(app, data):
                 prod.stock_quantity = p_data.get('stock_quantity', prod.stock_quantity)
                 prod.barcode = p_data.get('barcode', prod.barcode)
                 prod.category = p_data.get('category', prod.category)
+                prod.image_url = p_data.get('image_url', prod.image_url)
+                prod.description = p_data.get('description', prod.description)
                 prod.has_variants = bool(p_data.get('has_variants', prod.has_variants))
                 prod.shared_stock = bool(p_data.get('shared_stock', prod.shared_stock))
+                prod.shared_prices = bool(p_data.get('shared_prices', prod.shared_prices))
 
                 for v_data in p_data.get('variants', []):
                     v_id = v_data.get('id')
@@ -96,6 +99,8 @@ def apply_snapshot_locally(app, data):
                     var.purchase_price = v_data.get('purchase_price', var.purchase_price)
                     var.selling_price = v_data.get('selling_price', var.selling_price)
                     var.stock_quantity = v_data.get('stock_quantity', var.stock_quantity)
+                    var.image_url = v_data.get('image_url') or None
+                    var.description = v_data.get('description', var.description)
 
             # Sync Tables
             for t_data in data.get('tables', []):

@@ -59,6 +59,7 @@ class Product(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(150), nullable=False)
     image_url = db.Column(db.String(500), nullable=True)
+    description = db.Column(db.Text, default='')
     purchase_price = db.Column(db.Float, default=0.0)
     selling_price = db.Column(db.Float, default=0.0)
     stock_quantity = db.Column(db.Float, default=0.0)
@@ -69,6 +70,7 @@ class Product(db.Model):
     weight_increment_step = db.Column(db.Float, default=100.0)
     has_variants = db.Column(db.Boolean, default=False)
     shared_stock = db.Column(db.Boolean, default=False)
+    shared_prices = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     variants = db.relationship('ProductVariant', backref='product', lazy=True, cascade="all, delete-orphan", order_by="ProductVariant.id")
@@ -87,6 +89,7 @@ class Product(db.Model):
             'id': self.id,
             'name': self.name,
             'image_url': self.image_url or '',
+            'description': self.description or '',
             'purchase_price': self.purchase_price,
             'selling_price': self.selling_price,
             'unit_profit': round(self.unit_profit, 2),
@@ -96,6 +99,7 @@ class Product(db.Model):
             'weight_increment_step': self.weight_increment_step,
             'has_variants': bool(self.has_variants),
             'shared_stock': bool(self.shared_stock),
+            'shared_prices': bool(self.shared_prices),
             'variants': [v.to_dict() for v in self.variants],
             'category': self.category,
             'barcode': self.barcode or '',
@@ -113,6 +117,8 @@ class ProductVariant(db.Model):
     purchase_price = db.Column(db.Float, default=0.0)
     selling_price = db.Column(db.Float, default=0.0)
     stock_quantity = db.Column(db.Float, default=0.0)
+    image_url = db.Column(db.String(500), nullable=True)
+    description = db.Column(db.Text, default='')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
@@ -129,6 +135,15 @@ class ProductVariant(db.Model):
             'purchase_price': self.purchase_price,
             'selling_price': self.selling_price,
             'stock_quantity': self.stock_quantity,
+            # A measurement inherits the main product media unless it supplies
+            # its own value, so the cashier always receives usable display data.
+            'image_url': self.image_url or (self.product.image_url if self.product else '') or '',
+            'description': self.description or (self.product.description if self.product else '') or '',
+            # Keep the original values too.  The editor uses these fields so
+            # merely opening and saving a product never turns inherited media
+            # into a per-measurement override.
+            'custom_image_url': self.image_url or '',
+            'custom_description': self.description or '',
         }
 
 class Sale(db.Model):

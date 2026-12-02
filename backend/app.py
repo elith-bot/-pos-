@@ -61,6 +61,10 @@ def create_app(test_config=None):
                 'ALTER TABLE sale_items ADD COLUMN weight_unit_grams INTEGER',
                 'ALTER TABLE products ADD COLUMN has_variants BOOLEAN DEFAULT FALSE',
                 'ALTER TABLE products ADD COLUMN shared_stock BOOLEAN DEFAULT FALSE',
+                'ALTER TABLE products ADD COLUMN shared_prices BOOLEAN DEFAULT TRUE',
+                "ALTER TABLE products ADD COLUMN description TEXT DEFAULT ''",
+                'ALTER TABLE product_variants ADD COLUMN image_url VARCHAR(500)',
+                "ALTER TABLE product_variants ADD COLUMN description TEXT DEFAULT ''",
                 'ALTER TABLE sale_items ADD COLUMN variant_id INTEGER REFERENCES product_variants(id)',
                 'ALTER TABLE sale_items ADD COLUMN variant_name VARCHAR(150)',
                 'ALTER TABLE active_order_items ADD COLUMN variant_id INTEGER REFERENCES product_variants(id)',
@@ -331,7 +335,7 @@ def create_app(test_config=None):
         if var_match and var_match.id != ignore_variant_id:
             raise ValueError(f'الباركود ({barcode}) مستخدم بالفعل للقياس: {var_match.name}')
 
-    def _sync_product_variants(product, variants_data, shared_stock):
+    def _sync_product_variants(product, variants_data, shared_stock, shared_prices=True):
         if not isinstance(variants_data, list):
             return
         existing_by_id = {v.id: v for v in product.variants}
@@ -355,9 +359,11 @@ def create_app(test_config=None):
 
             attrs = v_data.get('attributes')
             attrs_json = json.dumps(attrs if isinstance(attrs, dict) else {}, ensure_ascii=False)
-            p_price = float(v_data.get('purchase_price') if v_data.get('purchase_price') is not None else product.purchase_price)
-            s_price = float(v_data.get('selling_price') if v_data.get('selling_price') is not None else product.selling_price)
+            p_price = float(product.purchase_price if shared_prices else v_data.get('purchase_price', product.purchase_price))
+            s_price = float(product.selling_price if shared_prices else v_data.get('selling_price', product.selling_price))
             v_stock = 0.0 if shared_stock else float(v_data.get('stock_quantity') or 0)
+            v_image = str(v_data.get('image_url') or '').strip()
+            v_description = str(v_data.get('description') or '').strip()
             total_variant_stock += v_stock
 
             if v_id and v_id in existing_by_id:
@@ -368,6 +374,8 @@ def create_app(test_config=None):
                 variant.purchase_price = p_price
                 variant.selling_price = s_price
                 variant.stock_quantity = v_stock
+                variant.image_url = v_image or None
+                variant.description = v_description
                 keep_ids.add(v_id)
             else:
                 variant = ProductVariant(
@@ -378,6 +386,8 @@ def create_app(test_config=None):
                     purchase_price=p_price,
                     selling_price=s_price,
                     stock_quantity=v_stock,
+                    image_url=v_image or None,
+                    description=v_description,
                 )
                 db.session.add(variant)
 
@@ -428,13 +438,66 @@ def create_app(test_config=None):
         barcode = (data.get('barcode') or '').strip() or None
         has_variants = bool(data.get('has_variants', False))
         shared_stock = bool(data.get('shared_stock', False))
+        shared_prices = bool(data.get('shared_prices', True))
         variants_data = data.get('variants') or []
+        create_as_separate = bool(data.get('create_variants_as_products', False))
 
         try:
             _check_unique_barcode(barcode)
+            if create_as_separate and (not has_variants or not variants_data):
+                raise ValueError('أضف قياساً واحداً على الأقل لإنشاء منتجات منفصلة.')
+            if create_as_separate and shared_stock:
+                raise ValueError('المنتجات المنفصلة تحتاج كمية مستقلة لكل قياس.')
+            if create_as_separate:
+                created = []
+                seen_barcodes = set()
+                for variant_data in variants_data:
+                    variant_name = str(variant_data.get('name') or '').strip()
+                    if not variant_name:
+                        continue
+                    variant_barcode = str(variant_data.get('barcode') or '').strip() or None
+                    if variant_barcode and variant_barcode in seen_barcodes:
+                        raise ValueError('الباركود مكرر ضمن القياسات.')
+                    if variant_barcode:
+                        seen_barcodes.add(variant_barcode)
+                    _check_unique_barcode(variant_barcode)
+                    variant_purchase = float(data.get('purchase_price', 0) if shared_prices else variant_data.get('purchase_price', 0))
+                    variant_selling = float(data.get('selling_price', 0) if shared_prices else variant_data.get('selling_price', 0))
+                    item = Product(
+                        name=f"{name} - {variant_name}", category=data.get('category', 'عام'),
+                        barcode=variant_barcode, image_url=str(variant_data.get('image_url') or data.get('image_url', '')),
+                        description=str(variant_data.get('description') or data.get('description', '')),
+                        purchase_price=variant_purchase, selling_price=variant_selling,
+                        stock_quantity=float(variant_data.get('stock_quantity') or 0),
+                        is_weight=bool(data.get('is_weight', False)),
+                        weight_unit_grams=int(data.get('weight_unit_grams', 1000)),
+                        weight_increment_step=float(data.get('weight_increment_step', 100.0)),
+                    )
+                    db.session.add(item)
+                    db.session.flush()
+                    db.session.add(RestockHistory(product_id=item.id, quantity=item.stock_quantity,
+                        purchase_price=item.purchase_price, note=f'رصيد أولي للقياس: {variant_name}',
+                        created_at=item.created_at or datetime.utcnow()))
+                    if item.stock_quantity > 0 and item.purchase_price > 0:
+                        db.session.add(Expense(
+                            title=f'رصيد بضاعة أولي: {item.name}',
+                            amount=round(item.stock_quantity / (item.weight_unit_grams if item.is_weight and item.weight_unit_grams > 0 else 1) * item.purchase_price, 2),
+                            source='inventory',
+                            category='مشتريات/بضاعة',
+                            notes=f'رصيد أولي للقياس: {variant_name}',
+                            created_by='النظام',
+                        ))
+                    created.append(item)
+                if not created:
+                    raise ValueError('أدخل أسماء القياسات قبل الحفظ.')
+                db.session.commit()
+                return jsonify({'status': 'success', 'message': f'تم إنشاء {len(created)} منتج منفصل للقياسات بنجاح',
+                                'products': [item.to_dict() for item in created]}), 201
+
             product = Product(
                 name=name,
                 image_url=data.get('image_url', ''),
+                description=data.get('description', ''),
                 purchase_price=float(data.get('purchase_price', 0)),
                 selling_price=float(data.get('selling_price', 0)),
                 stock_quantity=float(data.get('stock_quantity', 0)),
@@ -445,12 +508,13 @@ def create_app(test_config=None):
                 weight_increment_step=float(data.get('weight_increment_step', 100.0)),
                 has_variants=has_variants,
                 shared_stock=shared_stock,
+                shared_prices=shared_prices,
             )
             db.session.add(product)
             db.session.flush() # To get product.id
 
             if has_variants and variants_data:
-                _sync_product_variants(product, variants_data, shared_stock)
+                _sync_product_variants(product, variants_data, shared_stock, shared_prices)
         except ValueError as error:
             db.session.rollback()
             return failure(str(error), 400)
@@ -489,6 +553,7 @@ def create_app(test_config=None):
         try:
             product.name = data.get('name', product.name)
             product.image_url = data.get('image_url', product.image_url)
+            product.description = data.get('description', product.description)
             product.purchase_price = float(data.get('purchase_price', product.purchase_price))
             product.selling_price = float(data.get('selling_price', product.selling_price))
             product.stock_quantity = float(data.get('stock_quantity', product.stock_quantity))
@@ -507,8 +572,14 @@ def create_app(test_config=None):
                 product.has_variants = bool(data.get('has_variants'))
             if 'shared_stock' in data:
                 product.shared_stock = bool(data.get('shared_stock'))
+            if 'shared_prices' in data:
+                product.shared_prices = bool(data.get('shared_prices'))
+            if product.has_variants and product.shared_prices:
+                for variant in product.variants:
+                    variant.purchase_price = product.purchase_price
+                    variant.selling_price = product.selling_price
             if 'variants' in data:
-                _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock))
+                _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock), bool(product.shared_prices))
 
             db.session.commit()
             return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product.to_dict()})

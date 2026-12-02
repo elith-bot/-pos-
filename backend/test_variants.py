@@ -122,6 +122,72 @@ class ProductVariantsTestCase(unittest.TestCase):
         p_after = self.client.get('/api/products', headers=self.headers).get_json()['products'][0]
         self.assertEqual(p_after['stock_quantity'], 7)
 
+    def test_shared_or_separate_variant_prices_and_media_fallback(self):
+        res = self.client.post('/api/products', headers=self.headers, json={
+            'name': 'قميص رسمي',
+            'image_url': 'main-image',
+            'description': 'الوصف الرئيسي',
+            'purchase_price': 5000,
+            'selling_price': 9000,
+            'has_variants': True,
+            'shared_stock': True,
+            'shared_prices': True,
+            'variants': [
+                {'name': 'M', 'purchase_price': 100, 'selling_price': 200},
+                {'name': 'XL', 'image_url': 'xl-image', 'description': 'وصف XL'},
+            ],
+        })
+        self.assertEqual(res.status_code, 201)
+        product = res.get_json()['product']
+        self.assertTrue(product['shared_prices'])
+        self.assertEqual(product['variants'][0]['purchase_price'], 5000)
+        self.assertEqual(product['variants'][0]['selling_price'], 9000)
+        self.assertEqual(product['variants'][0]['image_url'], 'main-image')
+        self.assertEqual(product['variants'][0]['description'], 'الوصف الرئيسي')
+        self.assertEqual(product['variants'][1]['image_url'], 'xl-image')
+        self.assertEqual(product['variants'][1]['description'], 'وصف XL')
+
+        update = self.client.put(f"/api/products/{product['id']}", headers=self.headers, json={
+            'shared_prices': False,
+            'variants': [
+                {**product['variants'][0], 'purchase_price': 5500, 'selling_price': 10000},
+                {**product['variants'][1], 'purchase_price': 6500, 'selling_price': 12000},
+            ],
+        })
+        self.assertEqual(update.status_code, 200)
+        variants = update.get_json()['product']['variants']
+        self.assertFalse(update.get_json()['product']['shared_prices'])
+        self.assertEqual(variants[0]['selling_price'], 10000)
+        self.assertEqual(variants[1]['selling_price'], 12000)
+
+    def test_creates_separate_products_from_variants(self):
+        res = self.client.post('/api/products', headers=self.headers, json={
+            'name': 'عصير مانجو',
+            'category': 'مشروبات',
+            'image_url': 'main-image',
+            'description': 'الوصف الرئيسي',
+            'purchase_price': 500,
+            'selling_price': 1000,
+            'has_variants': True,
+            'shared_stock': False,
+            'shared_prices': False,
+            'create_variants_as_products': True,
+            'variants': [
+                {'name': 'صغير', 'stock_quantity': 4, 'purchase_price': 500, 'selling_price': 1000},
+                {'name': 'كبير', 'stock_quantity': 2, 'purchase_price': 700, 'selling_price': 1500,
+                 'image_url': 'large-image', 'description': 'الوصف الكبير'},
+            ],
+        })
+        self.assertEqual(res.status_code, 201)
+        products = res.get_json()['products']
+        self.assertEqual(len(products), 2)
+        self.assertEqual(products[0]['name'], 'عصير مانجو - صغير')
+        self.assertEqual(products[0]['image_url'], 'main-image')
+        self.assertEqual(products[0]['description'], 'الوصف الرئيسي')
+        self.assertEqual(products[1]['selling_price'], 1500)
+        self.assertEqual(products[1]['image_url'], 'large-image')
+        self.assertEqual(products[1]['description'], 'الوصف الكبير')
+
 
 if __name__ == '__main__':
     unittest.main()

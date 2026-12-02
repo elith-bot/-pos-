@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
 import '../models/product_model.dart';
+import '../services/file_picker_helper.dart';
 
 class VariantDraft {
   int? id;
@@ -9,6 +10,8 @@ class VariantDraft {
   final TextEditingController purchaseCtrl;
   final TextEditingController sellingCtrl;
   final TextEditingController stockCtrl;
+  final TextEditingController imageCtrl;
+  final TextEditingController descriptionCtrl;
   Map<String, String> attributes;
 
   VariantDraft({
@@ -18,6 +21,8 @@ class VariantDraft {
     double purchasePrice = 0,
     double sellingPrice = 0,
     double stockQuantity = 0,
+    String imageUrl = '',
+    String description = '',
     this.attributes = const {},
   }) : nameCtrl = TextEditingController(text: name),
        barcodeCtrl = TextEditingController(text: barcode),
@@ -31,7 +36,9 @@ class VariantDraft {
          text: stockQuantity == stockQuantity.toInt()
              ? stockQuantity.toInt().toString()
              : stockQuantity.toString(),
-       );
+       ),
+       imageCtrl = TextEditingController(text: imageUrl),
+       descriptionCtrl = TextEditingController(text: description);
 
   void dispose() {
     nameCtrl.dispose();
@@ -39,16 +46,20 @@ class VariantDraft {
     purchaseCtrl.dispose();
     sellingCtrl.dispose();
     stockCtrl.dispose();
+    imageCtrl.dispose();
+    descriptionCtrl.dispose();
   }
 
-  Map<String, dynamic> toJson(bool sharedStock) => {
+  Map<String, dynamic> toJson(bool sharedStock, bool sharedPrices) => {
     if (id != null) 'id': id,
     'name': nameCtrl.text.trim(),
     'attributes': attributes,
     'barcode': barcodeCtrl.text.trim(),
-    'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
-    'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
+    if (!sharedPrices) 'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
+    if (!sharedPrices) 'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
     'stock_quantity': sharedStock ? 0.0 : (double.tryParse(stockCtrl.text) ?? 0.0),
+    'image_url': imageCtrl.text.trim(),
+    'description': descriptionCtrl.text.trim(),
   };
 }
 
@@ -69,21 +80,31 @@ class _AttributeAxis {
 class ProductVariantsEditor extends StatefulWidget {
   final bool hasVariants;
   final bool sharedStock;
+  final bool sharedPrices;
+  final bool createAsSeparateProducts;
+  final bool allowSplitProducts;
   final List<VariantDraft> drafts;
   final TextEditingController basePurchaseCtrl;
   final TextEditingController baseSellingCtrl;
   final ValueChanged<bool> onHasVariantsChanged;
   final ValueChanged<bool> onSharedStockChanged;
+  final ValueChanged<bool> onSharedPricesChanged;
+  final ValueChanged<bool>? onCreateAsSeparateProductsChanged;
 
   const ProductVariantsEditor({
     super.key,
     required this.hasVariants,
     required this.sharedStock,
+    required this.sharedPrices,
+    this.createAsSeparateProducts = false,
+    this.allowSplitProducts = false,
     required this.drafts,
     required this.basePurchaseCtrl,
     required this.baseSellingCtrl,
     required this.onHasVariantsChanged,
     required this.onSharedStockChanged,
+    required this.onSharedPricesChanged,
+    this.onCreateAsSeparateProductsChanged,
   });
 
   @override
@@ -240,6 +261,27 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
               activeColor: AppColors.primaryLight,
               onChanged: widget.onSharedStockChanged,
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('سعر شراء وبيع مشترك بين كل القياسات؟'),
+              subtitle: Text(widget.sharedPrices
+                  ? 'الأسعار الرئيسية تُطبق تلقائياً على كل القياسات.'
+                  : 'يمكن تحديد سعر شراء وبيع مستقلين لكل قياس.'),
+              value: widget.sharedPrices,
+              activeColor: AppColors.primaryLight,
+              onChanged: widget.onSharedPricesChanged,
+            ),
+            if (widget.allowSplitProducts)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('إنشاء كل قياس كمنتج منفصل؟'),
+                subtitle: Text(widget.createAsSeparateProducts
+                    ? 'سيظهر كل قياس كبطاقة مستقلة في الكاشير؛ التصنيف والصورة والوصف تُنسخ تلقائياً عند غياب بيانات القياس.'
+                    : 'يبقى المنتج بطاقة واحدة وتختار القياس منها.'),
+                value: widget.createAsSeparateProducts,
+                activeColor: AppColors.primaryLight,
+                onChanged: widget.onCreateAsSeparateProductsChanged,
+              ),
             const SizedBox(height: 8),
             // Multi-attribute generator
             Container(
@@ -490,8 +532,9 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Row(
+                      if (!widget.sharedPrices || !widget.sharedStock) Row(
                         children: [
+                          if (!widget.sharedPrices) ...[
                           Expanded(
                             child: TextField(
                               controller: d.sellingCtrl,
@@ -523,6 +566,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                               ),
                             ),
                           ),
+                          ],
                           if (!widget.sharedStock) ...[
                             const SizedBox(width: 6),
                             Expanded(
@@ -541,6 +585,40 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                               ),
                             ),
                           ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: d.descriptionCtrl,
+                              maxLines: 2,
+                              style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                              decoration: const InputDecoration(
+                                labelText: 'وصف خاص لهذا القياس (اختياري)',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'إضافة صورة خاصة للقياس',
+                            icon: Icon(d.imageCtrl.text.trim().isEmpty ? Icons.add_photo_alternate_outlined : Icons.photo, color: AppColors.primaryLight),
+                            onPressed: () async {
+                              final image = await FilePickerHelper.pickImageAsBase64();
+                              if (image != null && image.isNotEmpty && mounted) {
+                                setState(() => d.imageCtrl.text = image);
+                              }
+                            },
+                          ),
+                          if (d.imageCtrl.text.trim().isNotEmpty)
+                            IconButton(
+                              tooltip: 'حذف صورة القياس',
+                              icon: const Icon(Icons.hide_image_outlined, color: Colors.redAccent),
+                              onPressed: () => setState(() => d.imageCtrl.clear()),
+                            ),
                         ],
                       ),
                     ],

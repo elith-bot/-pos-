@@ -7,6 +7,10 @@ class ProductVariantModel {
   final double purchasePrice;
   final double sellingPrice;
   final double stockQuantity;
+  final String imageUrl;
+  final String description;
+  final String customImageUrl;
+  final String customDescription;
 
   ProductVariantModel({
     this.id,
@@ -17,6 +21,10 @@ class ProductVariantModel {
     this.purchasePrice = 0.0,
     this.sellingPrice = 0.0,
     this.stockQuantity = 0.0,
+    this.imageUrl = '',
+    this.description = '',
+    this.customImageUrl = '',
+    this.customDescription = '',
   });
 
   factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
@@ -36,6 +44,10 @@ class ProductVariantModel {
       purchasePrice: (json['purchase_price'] ?? 0.0).toDouble(),
       sellingPrice: (json['selling_price'] ?? 0.0).toDouble(),
       stockQuantity: (json['stock_quantity'] ?? 0.0).toDouble(),
+      imageUrl: json['image_url'] ?? '',
+      description: json['description'] ?? '',
+      customImageUrl: json['custom_image_url'] ?? '',
+      customDescription: json['custom_description'] ?? '',
     );
   }
 
@@ -48,6 +60,8 @@ class ProductVariantModel {
       'purchase_price': purchasePrice,
       'selling_price': sellingPrice,
       'stock_quantity': stockQuantity,
+      'image_url': imageUrl,
+      'description': description,
     };
   }
 }
@@ -56,6 +70,7 @@ class ProductModel {
   final int id;
   final String name;
   final String imageUrl;
+  final String description;
   final double purchasePrice;
   final double sellingPrice;
   final double unitProfit;
@@ -67,6 +82,7 @@ class ProductModel {
   final double weightIncrementStep;
   final bool hasVariants;
   final bool sharedStock;
+  final bool sharedPrices;
   final List<ProductVariantModel> variants;
   final String createdAt;
 
@@ -74,6 +90,7 @@ class ProductModel {
     required this.id,
     required this.name,
     required this.imageUrl,
+    this.description = '',
     required this.purchasePrice,
     required this.sellingPrice,
     required this.unitProfit,
@@ -85,6 +102,7 @@ class ProductModel {
     required this.weightIncrementStep,
     this.hasVariants = false,
     this.sharedStock = false,
+    this.sharedPrices = true,
     this.variants = const [],
     required this.createdAt,
   });
@@ -103,6 +121,7 @@ class ProductModel {
       id: json['id'] ?? 0,
       name: json['name'] ?? '',
       imageUrl: json['image_url'] ?? '',
+      description: json['description'] ?? '',
       purchasePrice: (json['purchase_price'] ?? 0.0).toDouble(),
       sellingPrice: (json['selling_price'] ?? 0.0).toDouble(),
       unitProfit: (json['unit_profit'] ?? 0.0).toDouble(),
@@ -114,6 +133,7 @@ class ProductModel {
       weightIncrementStep: (json['weight_increment_step'] ?? 100.0).toDouble(),
       hasVariants: json['has_variants'] ?? false,
       sharedStock: json['shared_stock'] ?? false,
+      sharedPrices: json['shared_prices'] ?? true,
       variants: parsedVariants,
       createdAt: json['created_at'] ?? '',
     );

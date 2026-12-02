@@ -916,6 +916,7 @@ class PosScreenState extends State<PosScreen> {
     final nameCtrl = TextEditingController();
     final barcodeCtrl = TextEditingController(text: initialBarcode ?? '');
     final imageCtrl = TextEditingController();
+    final descriptionCtrl = TextEditingController();
     final purchaseCtrl = TextEditingController();
     final sellingCtrl = TextEditingController();
     final stockCtrl = TextEditingController();
@@ -924,7 +925,10 @@ class PosScreenState extends State<PosScreen> {
     final weightUnitCtrl = TextEditingController(text: '1000');
     final weightIncCtrl = TextEditingController(text: '100');
     bool hasVariants = false;
-    bool sharedStock = false;
+    // المقاس يرث الكمية والسعر من المنتج افتراضياً؛ يمكن تعطيل أي منهما عند الحاجة.
+    bool sharedStock = true;
+    bool sharedPrices = true;
+    bool createVariantsAsProducts = false;
     final List<VariantDraft> variantDrafts = [];
 
     showDialog(
@@ -965,6 +969,20 @@ class PosScreenState extends State<PosScreen> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  TextField(
+                    controller: descriptionCtrl,
+                    maxLines: 2,
+                    style: TextStyle(color: AppColors.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'وصف المنتج (اختياري)',
+                      labelStyle: TextStyle(color: AppColors.textGray),
+                      filled: true,
+                      fillColor: AppColors.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1239,13 +1257,23 @@ class PosScreenState extends State<PosScreen> {
                   ProductVariantsEditor(
                     hasVariants: hasVariants,
                     sharedStock: sharedStock,
+                    sharedPrices: sharedPrices,
+                    createAsSeparateProducts: createVariantsAsProducts,
+                    allowSplitProducts: true,
                     drafts: variantDrafts,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
                     onHasVariantsChanged: (v) =>
                         setDialogState(() => hasVariants = v),
-                    onSharedStockChanged: (v) =>
-                        setDialogState(() => sharedStock = v),
+                    onSharedStockChanged: (v) => setDialogState(
+                      () => sharedStock = createVariantsAsProducts ? false : v,
+                    ),
+                    onSharedPricesChanged: (v) =>
+                        setDialogState(() => sharedPrices = v),
+                    onCreateAsSeparateProductsChanged: (v) => setDialogState(() {
+                      createVariantsAsProducts = v;
+                      if (v) sharedStock = false;
+                    }),
                   ),
                 ],
               ),
@@ -1267,7 +1295,7 @@ class PosScreenState extends State<PosScreen> {
                   final variantsPayload = hasVariants
                       ? variantDrafts
                             .where((d) => d.nameCtrl.text.trim().isNotEmpty)
-                            .map((d) => d.toJson(sharedStock))
+                            .map((d) => d.toJson(sharedStock, sharedPrices))
                             .toList()
                       : [];
                   Navigator.pop(ctx);
@@ -1275,6 +1303,7 @@ class PosScreenState extends State<PosScreen> {
                     'name': nameCtrl.text.trim(),
                     'barcode': barcodeCtrl.text.trim(),
                     'image_url': imageCtrl.text.trim(),
+                    'description': descriptionCtrl.text.trim(),
                     'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
                     'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
                     'stock_quantity': double.tryParse(stockCtrl.text) ?? 0,
@@ -1286,6 +1315,8 @@ class PosScreenState extends State<PosScreen> {
                         double.tryParse(weightIncCtrl.text) ?? 100.0,
                     'has_variants': hasVariants,
                     'shared_stock': sharedStock,
+                    'shared_prices': sharedPrices,
+                    'create_variants_as_products': createVariantsAsProducts,
                     'variants': variantsPayload,
                   });
                   _loadProducts();
@@ -1306,6 +1337,7 @@ class PosScreenState extends State<PosScreen> {
     final nameCtrl = TextEditingController(text: product.name);
     final barcodeCtrl = TextEditingController(text: product.barcode);
     final imageCtrl = TextEditingController(text: product.imageUrl);
+    final descriptionCtrl = TextEditingController(text: product.description);
     final purchaseCtrl = TextEditingController(
       text: product.purchasePrice.toStringAsFixed(0),
     );
@@ -1323,6 +1355,7 @@ class PosScreenState extends State<PosScreen> {
     );
     bool hasVariants = product.hasVariants;
     bool sharedStock = product.sharedStock;
+    bool sharedPrices = product.sharedPrices;
     final List<VariantDraft> variantDrafts = product.variants
         .map(
           (v) => VariantDraft(
@@ -1332,6 +1365,8 @@ class PosScreenState extends State<PosScreen> {
             purchasePrice: v.purchasePrice,
             sellingPrice: v.sellingPrice,
             stockQuantity: v.stockQuantity,
+            imageUrl: v.customImageUrl,
+            description: v.customDescription,
             attributes: v.attributes,
           ),
         )
@@ -1375,6 +1410,20 @@ class PosScreenState extends State<PosScreen> {
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  TextField(
+                    controller: descriptionCtrl,
+                    maxLines: 2,
+                    style: TextStyle(color: AppColors.textPrimary),
+                    decoration: InputDecoration(
+                      labelText: 'وصف المنتج (اختياري)',
+                      labelStyle: TextStyle(color: AppColors.textGray),
+                      filled: true,
+                      fillColor: AppColors.background,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1641,6 +1690,7 @@ class PosScreenState extends State<PosScreen> {
                   ProductVariantsEditor(
                     hasVariants: hasVariants,
                     sharedStock: sharedStock,
+                    sharedPrices: sharedPrices,
                     drafts: variantDrafts,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
@@ -1648,6 +1698,8 @@ class PosScreenState extends State<PosScreen> {
                         setDialogState(() => hasVariants = v),
                     onSharedStockChanged: (v) =>
                         setDialogState(() => sharedStock = v),
+                    onSharedPricesChanged: (v) =>
+                        setDialogState(() => sharedPrices = v),
                   ),
                 ],
               ),
@@ -1669,7 +1721,7 @@ class PosScreenState extends State<PosScreen> {
                   final variantsPayload = hasVariants
                       ? variantDrafts
                             .where((d) => d.nameCtrl.text.trim().isNotEmpty)
-                            .map((d) => d.toJson(sharedStock))
+                            .map((d) => d.toJson(sharedStock, sharedPrices))
                             .toList()
                       : [];
                   Navigator.pop(ctx);
@@ -1677,6 +1729,7 @@ class PosScreenState extends State<PosScreen> {
                     'name': nameCtrl.text.trim(),
                     'barcode': barcodeCtrl.text.trim(),
                     'image_url': imageCtrl.text.trim(),
+                    'description': descriptionCtrl.text.trim(),
                     'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
                     'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
                     'stock_quantity': double.tryParse(stockCtrl.text) ?? 0,
@@ -1688,6 +1741,7 @@ class PosScreenState extends State<PosScreen> {
                         double.tryParse(weightIncCtrl.text) ?? 100.0,
                     'has_variants': hasVariants,
                     'shared_stock': sharedStock,
+                    'shared_prices': sharedPrices,
                     'variants': variantsPayload,
                   });
                   _loadProducts();
