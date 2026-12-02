@@ -1930,6 +1930,134 @@ class PosScreenState extends State<PosScreen> {
     );
   }
 
+  Future<void> _showStickerPrintDialog(ProductModel product) async {
+    final printerData = await ApiService.getLabelPrinters();
+    final previewData = await ApiService.getStickerPreview(product.id);
+    if (!mounted) return;
+
+    final printers = List<String>.from(printerData['printers'] ?? const []);
+    final preferred = printerData['default_printer']?.toString();
+    String? selectedPrinter = printers.contains(preferred)
+        ? preferred
+        : (printers.isNotEmpty ? printers.first : null);
+    final copiesCtrl = TextEditingController(text: '1');
+    final previewUrl = previewData['preview']?.toString() ?? '';
+    Uint8List? previewBytes;
+    if (previewUrl.startsWith('data:image')) {
+      try {
+        previewBytes = base64Decode(previewUrl.split(',').last);
+      } catch (_) {}
+    }
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.local_offer_outlined, color: AppColors.primaryLight),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('طباعة ستيكرات الباركود')),
+            ],
+          ),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (previewBytes != null)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.memory(previewBytes!, fit: BoxFit.contain),
+                    ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${product.name}\nالباركود: ${previewData['barcode'] ?? product.barcode}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedPrinter,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'طابعة الستيكرات',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: printers
+                        .map((printer) => DropdownMenuItem(
+                              value: printer,
+                              child: Text(printer, overflow: TextOverflow.ellipsis),
+                            ))
+                        .toList(),
+                    onChanged: printers.isEmpty
+                        ? null
+                        : (value) => setDialogState(() => selectedPrinter = value),
+                  ),
+                  if (printers.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'لا توجد طابعة ويندوز متصلة حالياً. ثبّت تعريف الطابعة ثم أعد فتح النافذة.',
+                        style: TextStyle(color: AppColors.warning, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: copiesCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'عدد الستيكرات',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton.icon(
+              onPressed: selectedPrinter == null
+                  ? null
+                  : () async {
+                      final copies = int.tryParse(copiesCtrl.text) ?? 0;
+                      if (copies < 1) {
+                        _notice('أدخل عدد ستيكرات صحيحاً.');
+                        return;
+                      }
+                      final ok = await ApiService.printProductStickers(
+                        product.id,
+                        printerName: selectedPrinter!,
+                        copies: copies,
+                      );
+                      if (!context.mounted) return;
+                      if (ok) {
+                        Navigator.pop(dialogContext);
+                        _notice('تم إرسال الستيكرات إلى الطابعة.');
+                        _loadProducts();
+                      } else {
+                        _notice(ApiService.lastError);
+                      }
+                    },
+              icon: const Icon(Icons.print_outlined),
+              label: const Text('طباعة الآن'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showRestockHistoryDialog(ProductModel product) async {
     final history = await ApiService.getRestockHistory(product.id);
     if (!mounted) return;
@@ -2317,6 +2445,8 @@ class PosScreenState extends State<PosScreen> {
                             _showRestockDialog(product);
                           case 'history':
                             _showRestockHistoryDialog(product);
+                          case 'print_labels':
+                            _showStickerPrintDialog(product);
                           case 'delete':
                             _confirmDeleteProduct(product);
                         }
@@ -2333,6 +2463,10 @@ class PosScreenState extends State<PosScreen> {
                         if(appPermissions.has('stock.history')) const PopupMenuItem(
                           value: 'history',
                           child: Text('سجل التوريد'),
+                        ),
+                        if(appPermissions.has('products.print_labels')) const PopupMenuItem(
+                          value: 'print_labels',
+                          child: Text('طباعة ستيكرات الباركود'),
                         ),
                         if(appPermissions.has('products.delete')) const PopupMenuItem(
                           value: 'delete',

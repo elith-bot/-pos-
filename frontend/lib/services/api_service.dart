@@ -408,6 +408,49 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>> getLabelPrinters() async {
+    try {
+      final response = await _get(Uri.parse('$baseUrl/api/label-printers'));
+      if (response.statusCode == 200) {
+        return Map<String, dynamic>.from(
+          jsonDecode(utf8.decode(response.bodyBytes)),
+        );
+      }
+    } catch (_) {}
+    return {'status': 'error', 'printers': <String>[]};
+  }
+
+  static Future<Map<String, dynamic>> getStickerPreview(int productId) async {
+    try {
+      final response = await _get(
+        Uri.parse('$baseUrl/api/products/$productId/sticker-preview'),
+      );
+      if (response.statusCode == 200) {
+        return Map<String, dynamic>.from(
+          jsonDecode(utf8.decode(response.bodyBytes)),
+        );
+      }
+    } catch (_) {}
+    return {'status': 'error', 'message': lastError};
+  }
+
+  static Future<bool> printProductStickers(
+    int productId, {
+    required String printerName,
+    required int copies,
+  }) async {
+    try {
+      final response = await _post(
+        Uri.parse('$baseUrl/api/products/$productId/print-stickers'),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({'printer_name': printerName, 'copies': copies}),
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // --- TABLES ---
   static Future<List<Map<String, dynamic>>> getTables() async {
     try {

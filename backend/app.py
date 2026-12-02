@@ -21,7 +21,8 @@ from report_exports import install_exports
 from roles_api import install_roles
 from role_access import role_exists, permissions_for, role_rank
 from licensing import install_licensing
-from system_settings import install_settings
+from system_settings import install_settings, get_settings
+from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
 from db_replication import replication_bp
@@ -688,6 +689,54 @@ def create_app(test_config=None):
         if product:
             return jsonify({'status': 'success', 'product': product.to_dict()})
         return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
+
+    def _sticker_product(product_id):
+        product = db.session.get(Product, product_id)
+        if not product:
+            return None, None
+        if not product.barcode:
+            product.barcode = make_barcode(
+                lambda value: Product.query.filter_by(barcode=value).first() is not None
+                or ProductVariant.query.filter_by(barcode=value).first() is not None
+            )
+            db.session.commit()
+        return product, get_settings().get('business_name') or 'نظام الكاشير والمبيعات'
+
+    @app.route('/api/label-printers', methods=['GET'])
+    def label_printers():
+        printers, default = available_printers()
+        return jsonify({'status': 'success', 'printers': printers, 'default_printer': default})
+
+    @app.route('/api/products/<int:product_id>/sticker-preview', methods=['GET'])
+    def preview_product_sticker(product_id):
+        product, business_name = _sticker_product(product_id)
+        if not product:
+            return failure('المنتج غير موجود', 404)
+        return jsonify({
+            'status': 'success',
+            'barcode': product.barcode,
+            'preview': preview_data_url(business_name, product.name, product.selling_price, product.barcode),
+        })
+
+    @app.route('/api/products/<int:product_id>/print-stickers', methods=['POST'])
+    def print_product_stickers(product_id):
+        product, business_name = _sticker_product(product_id)
+        if not product:
+            return failure('المنتج غير موجود', 404)
+        data = request.get_json() or {}
+        try:
+            copies = int(data.get('copies', 1))
+            if not 1 <= copies <= 1000:
+                raise ValueError
+        except (TypeError, ValueError):
+            return failure('عدد الستيكرات يجب أن يكون من 1 إلى 1000.', 400)
+        ok, message = print_stickers(
+            str(data.get('printer_name') or '').strip(), business_name,
+            product.name, product.selling_price, product.barcode, copies,
+        )
+        if not ok:
+            return failure(message, 503)
+        return jsonify({'status': 'success', 'message': message, 'barcode': product.barcode})
 
     # ================= SALES & POS APIs =================
     @app.route('/api/sales', methods=['POST'])

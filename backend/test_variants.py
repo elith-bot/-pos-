@@ -188,6 +188,23 @@ class ProductVariantsTestCase(unittest.TestCase):
         self.assertEqual(products[1]['image_url'], 'large-image')
         self.assertEqual(products[1]['description'], 'الوصف الكبير')
 
+    def test_sticker_preview_assigns_a_barcode_without_printing(self):
+        product = Product(name='منتج للستيكر', selling_price=1500, category='عام')
+        with self.app.app_context():
+            db.session.add(product)
+            db.session.commit()
+            product_id = product.id
+
+        printers = self.client.get('/api/label-printers', headers=self.headers)
+        self.assertEqual(printers.status_code, 200)
+        preview = self.client.get(
+            f'/api/products/{product_id}/sticker-preview', headers=self.headers,
+        )
+        self.assertEqual(preview.status_code, 200)
+        data = preview.get_json()
+        self.assertTrue(data['barcode'].startswith('201386'))
+        self.assertTrue(data['preview'].startswith('data:image/png;base64,'))
+
 
 if __name__ == '__main__':
     unittest.main()
