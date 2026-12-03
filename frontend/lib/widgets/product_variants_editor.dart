@@ -219,6 +219,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     final availableTypes = _availableTypeNames;
     var selectedType = availableTypes.first;
     final valueCtrl = TextEditingController();
+    final newTypeCtrl = TextEditingController();
     final selected = await showDialog<Map<String, String>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -232,12 +233,23 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                 decoration: const InputDecoration(labelText: 'نوع القياس'),
                 items: availableTypes
                     .map((type) => DropdownMenuItem(value: type, child: Text(type)))
-                    .toList(),
+                    .followedBy([const DropdownMenuItem(value: '__new__', child: Text('إنشاء نوع جديد'))]).toList(),
                 onChanged: (value) => setDialogState(
                   () => selectedType = value ?? selectedType,
                 ),
               ),
               const SizedBox(height: 10),
+              if (selectedType == '__new__')
+                TextField(controller: newTypeCtrl, decoration: const InputDecoration(labelText: 'اسم النوع الجديد')),
+              if (selectedType != '__new__')
+                Wrap(
+                  spacing: 6,
+                  children: widget.variantTypes
+                      .where((type) => type['name'] == selectedType)
+                      .expand((type) => (type['values'] as List? ?? const []))
+                      .map((value) => ActionChip(label: Text('$value'), onPressed: () => valueCtrl.text = '$value'))
+                      .toList(),
+                ),
               TextField(
                 controller: valueCtrl,
                 autofocus: true,
@@ -245,7 +257,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                   labelText: 'القيمة (مثال: XL أو أحمر)',
                 ),
                 onSubmitted: (value) => Navigator.pop(dialogContext, {
-                  'type': selectedType,
+                  'type': selectedType == '__new__' ? newTypeCtrl.text.trim() : selectedType,
                   'value': value.trim(),
                 }),
               ),
@@ -258,7 +270,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, {
-                'type': selectedType,
+                'type': selectedType == '__new__' ? newTypeCtrl.text.trim() : selectedType,
                 'value': valueCtrl.text.trim(),
               }),
               child: const Text('إضافة'),
@@ -268,7 +280,14 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
       ),
     );
     valueCtrl.dispose();
-    if (selected == null || (selected['value'] ?? '').isEmpty) return;
+    newTypeCtrl.dispose();
+    if (selected == null || (selected['value'] ?? '').isEmpty || (selected['type'] ?? '').isEmpty || !mounted) return;
+    final saved = await widget.onSaveVariantType?.call(selected['type']!, [selected['value']!]) ?? false;
+    if (!mounted) return;
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر حفظ نوع القياس أو قيمته')));
+      return;
+    }
     final baseP = double.tryParse(widget.basePurchaseCtrl.text) ?? 0.0;
     final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
     setState(() {
@@ -363,8 +382,13 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                 onChanged: widget.onCreateAsSeparateProductsChanged,
               ),
             const SizedBox(height: 8),
-            // Multi-attribute generator
-            Container(
+            OutlinedButton.icon(
+              onPressed: _addManualVariant,
+              icon: const Icon(Icons.playlist_add),
+              label: const Text('إضافة قياس'),
+            ),
+            // Retained for compatibility while the simplified editor is used.
+            Visibility(visible: false, child: Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: AppColors.surface,
@@ -530,13 +554,13 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                   ),
                 ],
               ),
-            ),
+            )),
             const SizedBox(height: 10),
             if (widget.drafts.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
-                  'لم يتم إضافة قياسات بعد. استخدم المولّد أعلاه أو أضف قياساً يدوياً.',
+                  'لم تتم إضافة قياسات بعد.',
                   style: TextStyle(
                     color: AppColors.textGray,
                     fontSize: AppSizes.fontSmall,

@@ -406,10 +406,15 @@ def create_app(test_config=None):
             return jsonify({'status': 'success', 'variant_types': [row.to_dict() for row in rows]})
         try:
             name = _catalog_name(request.get_json())
-            if VariantType.query.filter_by(name=name).first():
-                raise ValueError('نوع القياس موجود مسبقاً.')
-            row = VariantType(name=name, values_json=json.dumps(_catalog_values(request.get_json()), ensure_ascii=False))
-            db.session.add(row)
+            row = VariantType.query.filter_by(name=name).first()
+            values = _catalog_values(request.get_json())
+            if row:
+                existing = row.to_dict()['values']
+                values = existing + [value for value in values if value not in existing]
+            else:
+                row = VariantType(name=name)
+                db.session.add(row)
+            row.values_json = json.dumps(values, ensure_ascii=False)
             db.session.commit()
             return jsonify({'status': 'success', 'variant_type': row.to_dict()}), 201
         except ValueError as error:

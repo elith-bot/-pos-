@@ -66,9 +66,9 @@ def sticker_image(store_name, product_name, price, barcode):
     draw.text((300, 58), _arabic(str(product_name)[:30]), fill='black', font=_font(30, True), anchor='mm')
 
     try:
-        import barcode
+        import barcode as barcode_library
         from barcode.writer import ImageWriter
-        code = barcode.get_barcode_class('code128')(str(barcode), writer=ImageWriter())
+        code = barcode_library.get_barcode_class('code128')(str(barcode), writer=ImageWriter())
         barcode_image = code.render(writer_options={
             'write_text': False, 'module_height': 12.0, 'quiet_zone': 2.0,
         }).convert('RGB').resize((500, 105))

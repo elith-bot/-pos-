@@ -1338,9 +1338,8 @@ class PosScreenState extends State<PosScreen> {
                       final created = await ApiService.createVariantType(name, values);
                       if (created == null || !mounted) return false;
                       setDialogState(() {
-                        if (!variantTypes.any((row) => row['name'] == created['name'])) {
-                          variantTypes.add(created);
-                        }
+                        variantTypes.removeWhere((row) => row['name'] == created['name']);
+                        variantTypes.add(created);
                       });
                       return true;
                     },
@@ -1812,9 +1811,8 @@ class PosScreenState extends State<PosScreen> {
                       final created = await ApiService.createVariantType(name, values);
                       if (created == null || !mounted) return false;
                       setDialogState(() {
-                        if (!variantTypes.any((row) => row['name'] == created['name'])) {
-                          variantTypes.add(created);
-                        }
+                        variantTypes.removeWhere((row) => row['name'] == created['name']);
+                        variantTypes.add(created);
                       });
                       return true;
                     },
