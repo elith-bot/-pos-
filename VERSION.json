@@ -1,6 +1,6 @@
 {
-  "version": "1.9.0",
-  "step": 21,
-  "slug": "direct-product-sticker-printing",
-  "description_ar": "طباعة ستيكرات الباركود مباشرة من قائمة المنتج مع معاينة واختيار الطابعة وعدد النسخ"
+  "version": "1.10.0",
+  "step": 22,
+  "slug": "catalog-variant-card-and-fields",
+  "description_ar": "فئات وقياسات محفوظة وتبسيط عرض أسعار وكميات القياسات وإصلاح معاينة الباركود"
 }

@@ -1128,7 +1128,7 @@ class PosScreenState extends State<PosScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  Row(
+                  if (!hasVariants || sharedPrices) Row(
                     children: [
                       Expanded(
                         child: TextField(
@@ -1168,7 +1168,7 @@ class PosScreenState extends State<PosScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      ...[
+                      if (!hasVariants || sharedStock) ...[
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
@@ -1610,7 +1610,7 @@ class PosScreenState extends State<PosScreen> {
                   ),
                   const SizedBox(height: 10),
 
-                  Row(
+                  if (!hasVariants || sharedPrices) Row(
                     children: [
                       Expanded(
                         child: TextField(
@@ -1650,7 +1650,7 @@ class PosScreenState extends State<PosScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      ...[
+                      if (!hasVariants || sharedStock) ...[
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
@@ -2601,10 +2601,11 @@ class PosScreenState extends State<PosScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              Wrap(
+              if (!product.hasVariants || product.variants.isEmpty || product.sharedPrices || product.sharedStock) Wrap(
                 spacing: 10,
                 runSpacing: 4,
                 children: [
+                  if (!product.hasVariants || product.variants.isEmpty || product.sharedPrices)
                   Text(
                     '${product.sellingPrice.toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''}',
                     style: TextStyle(
@@ -2613,6 +2614,7 @@ class PosScreenState extends State<PosScreen> {
                       fontSize: 18,
                     ),
                   ),
+                  if (!product.hasVariants || product.variants.isEmpty || product.sharedStock)
                   Text(
                     'المخزون: ${_formatQty(product.stockQuantity)}${product.isWeight ? ' غم' : ''}',
                     style: TextStyle(
@@ -2624,8 +2626,16 @@ class PosScreenState extends State<PosScreen> {
                   ),
                 ],
               ),
-              if (appPermissions.canViewPurchasePrice ||
-                  appPermissions.canViewProfit)
+              if (product.hasVariants && product.variants.isNotEmpty)
+                ...product.variants.map((variant) => Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${variant.name} • ${ (product.sharedPrices ? product.sellingPrice : variant.sellingPrice).toStringAsFixed(0)} د.ع • المخزون: ${_formatQty(product.sharedStock ? product.stockQuantity : variant.stockQuantity)}',
+                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                  ),
+                )),
+              if ((!product.hasVariants || product.sharedPrices) &&
+                  (appPermissions.canViewPurchasePrice || appPermissions.canViewProfit))
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Wrap(
