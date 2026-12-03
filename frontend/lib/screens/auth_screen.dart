@@ -22,6 +22,18 @@ class _AuthScreenState extends State<AuthScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _fullNameController = TextEditingController();
+  final _usernameFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _fullNameController.dispose();
+    _usernameFocus.dispose();
+    _passwordFocus.dispose();
+    super.dispose();
+  }
 
   Future<void> _submit() async {
     final username = _usernameController.text.trim();
@@ -248,7 +260,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         TextField(
                           controller: _fullNameController,
                           textInputAction: TextInputAction.next,
-                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+                          onSubmitted: (_) => _usernameFocus.requestFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'الاسم الكامل',
@@ -269,8 +281,9 @@ class _AuthScreenState extends State<AuthScreen> {
 
                       TextField(
                         controller: _usernameController,
+                        focusNode: _usernameFocus,
                         textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+                        onSubmitted: (_) => _passwordFocus.requestFocus(),
                         style: TextStyle(color: AppColors.textPrimary),
                         decoration: InputDecoration(
                           labelText: 'اسم المستخدم',
@@ -290,6 +303,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
                       TextField(
                         controller: _passwordController,
+                        focusNode: _passwordFocus,
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) {
                           if (!_isLoading) _submit();
