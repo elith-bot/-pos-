@@ -912,7 +912,40 @@ class PosScreenState extends State<PosScreen> {
     _globalDiscount = targetGlobalDiscount;
   }
 
-  void _showAddProductDialog({String? initialBarcode}) {
+  Future<String?> _askCatalogName({
+    required String title,
+    required String label,
+  }) async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(labelText: label),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showAddProductDialog({String? initialBarcode}) async {
+    final categoryRows = await ApiService.getCatalogCategories();
+    final variantTypes = await ApiService.getVariantTypes();
+    if (!mounted) return;
+    final categories = <String>[
+      'عام',
+      ...categoryRows.map((row) => '${row['name']}').where((name) => name != 'عام'),
+    ];
     final nameCtrl = TextEditingController();
     final barcodeCtrl = TextEditingController(text: initialBarcode ?? '');
     final imageCtrl = TextEditingController();
@@ -1165,11 +1198,13 @@ class PosScreenState extends State<PosScreen> {
                         const SizedBox(width: 8),
                       ],
                       Expanded(
-                        child: TextField(
-                          controller: categoryCtrl,
-                          style: TextStyle(color: AppColors.textPrimary),
+                        child: DropdownButtonFormField<String>(
+                          value: categories.contains(categoryCtrl.text)
+                              ? categoryCtrl.text
+                              : 'عام',
+                          isExpanded: true,
                           decoration: InputDecoration(
-                            labelText: 'التصنيف (القسم)',
+                            labelText: 'الفئة',
                             labelStyle: TextStyle(color: AppColors.textGray),
                             filled: true,
                             fillColor: AppColors.background,
@@ -1177,7 +1212,31 @@ class PosScreenState extends State<PosScreen> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
+                          items: categories
+                              .map((name) => DropdownMenuItem(value: name, child: Text(name)))
+                              .toList(),
+                          onChanged: (value) => setDialogState(
+                            () => categoryCtrl.text = value ?? 'عام',
+                          ),
                         ),
+                      ),
+                      IconButton(
+                        tooltip: 'إنشاء فئة جديدة',
+                        icon: Icon(Icons.add_circle_outline, color: AppColors.primaryLight),
+                        onPressed: () async {
+                          final name = await _askCatalogName(
+                            title: 'إنشاء فئة جديدة',
+                            label: 'اسم الفئة',
+                          );
+                          if (name == null || name.trim().isEmpty) return;
+                          final created = await ApiService.createCatalogCategory(name);
+                          if (created == null || !mounted) return;
+                          setDialogState(() {
+                            final value = '${created['name']}';
+                            if (!categories.contains(value)) categories.add(value);
+                            categoryCtrl.text = value;
+                          });
+                        },
                       ),
                     ],
                   ),
@@ -1260,6 +1319,7 @@ class PosScreenState extends State<PosScreen> {
                     sharedPrices: sharedPrices,
                     createAsSeparateProducts: createVariantsAsProducts,
                     allowSplitProducts: true,
+                    variantTypes: variantTypes,
                     drafts: variantDrafts,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
@@ -1274,6 +1334,16 @@ class PosScreenState extends State<PosScreen> {
                       createVariantsAsProducts = v;
                       if (v) sharedStock = false;
                     }),
+                    onSaveVariantType: (name, values) async {
+                      final created = await ApiService.createVariantType(name, values);
+                      if (created == null || !mounted) return false;
+                      setDialogState(() {
+                        if (!variantTypes.any((row) => row['name'] == created['name'])) {
+                          variantTypes.add(created);
+                        }
+                      });
+                      return true;
+                    },
                   ),
                 ],
               ),
@@ -1333,7 +1403,18 @@ class PosScreenState extends State<PosScreen> {
     );
   }
 
-  void _showEditProductDialog(ProductModel product) {
+  Future<void> _showEditProductDialog(ProductModel product) async {
+    final categoryRows = await ApiService.getCatalogCategories();
+    final variantTypes = await ApiService.getVariantTypes();
+    if (!mounted) return;
+    final categories = <String>[
+      'عام',
+      ...categoryRows.map((row) => '${row['name']}').where((name) => name != 'عام'),
+    ];
+    if (product.category.trim().isNotEmpty &&
+        !categories.contains(product.category)) {
+      categories.add(product.category);
+    }
     final nameCtrl = TextEditingController(text: product.name);
     final barcodeCtrl = TextEditingController(text: product.barcode);
     final imageCtrl = TextEditingController(text: product.imageUrl);
@@ -1598,11 +1679,13 @@ class PosScreenState extends State<PosScreen> {
                         const SizedBox(width: 8),
                       ],
                       Expanded(
-                        child: TextField(
-                          controller: categoryCtrl,
-                          style: TextStyle(color: AppColors.textPrimary),
+                        child: DropdownButtonFormField<String>(
+                          value: categories.contains(categoryCtrl.text)
+                              ? categoryCtrl.text
+                              : 'عام',
+                          isExpanded: true,
                           decoration: InputDecoration(
-                            labelText: 'التصنيف (القسم)',
+                            labelText: 'الفئة',
                             labelStyle: TextStyle(color: AppColors.textGray),
                             filled: true,
                             fillColor: AppColors.background,
@@ -1610,7 +1693,31 @@ class PosScreenState extends State<PosScreen> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
+                          items: categories
+                              .map((name) => DropdownMenuItem(value: name, child: Text(name)))
+                              .toList(),
+                          onChanged: (value) => setDialogState(
+                            () => categoryCtrl.text = value ?? 'عام',
+                          ),
                         ),
+                      ),
+                      IconButton(
+                        tooltip: 'إنشاء فئة جديدة',
+                        icon: Icon(Icons.add_circle_outline, color: AppColors.primaryLight),
+                        onPressed: () async {
+                          final name = await _askCatalogName(
+                            title: 'إنشاء فئة جديدة',
+                            label: 'اسم الفئة',
+                          );
+                          if (name == null || name.trim().isEmpty) return;
+                          final created = await ApiService.createCatalogCategory(name);
+                          if (created == null || !mounted) return;
+                          setDialogState(() {
+                            final value = '${created['name']}';
+                            if (!categories.contains(value)) categories.add(value);
+                            categoryCtrl.text = value;
+                          });
+                        },
                       ),
                     ],
                   ),
@@ -1691,6 +1798,7 @@ class PosScreenState extends State<PosScreen> {
                     hasVariants: hasVariants,
                     sharedStock: sharedStock,
                     sharedPrices: sharedPrices,
+                    variantTypes: variantTypes,
                     drafts: variantDrafts,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
@@ -1700,6 +1808,16 @@ class PosScreenState extends State<PosScreen> {
                         setDialogState(() => sharedStock = v),
                     onSharedPricesChanged: (v) =>
                         setDialogState(() => sharedPrices = v),
+                    onSaveVariantType: (name, values) async {
+                      final created = await ApiService.createVariantType(name, values);
+                      if (created == null || !mounted) return false;
+                      setDialogState(() {
+                        if (!variantTypes.any((row) => row['name'] == created['name'])) {
+                          variantTypes.add(created);
+                        }
+                      });
+                      return true;
+                    },
                   ),
                 ],
               ),
@@ -1886,6 +2004,14 @@ class PosScreenState extends State<PosScreen> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showEditProductDialog(product);
+            },
+            icon: const Icon(Icons.tune),
+            label: const Text('تعديل كامل للمنتج'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text('إلغاء', style: TextStyle(color: AppColors.textGray)),

@@ -10,7 +10,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy.exc import OperationalError
 from config import Config
 
-from models import db, User, OTPCode, Product, ProductVariant, Sale, SaleItem, Expense, RestockHistory, Table, ActiveOrder, ActiveOrderItem
+from models import db, User, OTPCode, Product, ProductVariant, ProductCategory, VariantType, Sale, SaleItem, Expense, RestockHistory, Table, ActiveOrder, ActiveOrderItem
 from core_system import core
 import actions
 from security import install_security, issue_session, manageable, revoke, failure
@@ -47,6 +47,17 @@ def create_app(test_config=None):
     with app.app_context():
         try:
             db.create_all()
+            if ProductCategory.query.count() == 0:
+                db.session.add_all(ProductCategory(name=name) for name in ['مشروبات', 'حلويات', 'سناكس', 'ملابس', 'أحذية'])
+            if VariantType.query.count() == 0:
+                db.session.add_all([
+                    VariantType(name='القياس', values_json=json.dumps(['S', 'M', 'L', 'XL', 'XXL'], ensure_ascii=False)),
+                    VariantType(name='اللون', values_json=json.dumps(['أحمر', 'أزرق', 'أسود', 'أبيض'], ensure_ascii=False)),
+                    VariantType(name='الحجم', values_json=json.dumps(['صغير', 'وسط', 'كبير'], ensure_ascii=False)),
+                    VariantType(name='الطعم', values_json='[]'),
+                    VariantType(name='النوع', values_json='[]'),
+                ])
+            db.session.commit()
             for statement in [
                 'ALTER TABLE hr_staff ADD COLUMN user_id INTEGER REFERENCES users(id)',
                 'CREATE UNIQUE INDEX IF NOT EXISTS ix_hr_staff_user ON hr_staff (user_id)',
@@ -324,6 +335,109 @@ def create_app(test_config=None):
         user.is_active = not user.is_active
         db.session.commit()
         return jsonify({'status': 'success', 'message': 'تم تغيير حالة الحساب', 'user': user.to_dict()})
+
+    # ================= PRODUCT CATALOG APIs =================
+    def _catalog_name(data):
+        name = str((data or {}).get('name') or '').strip()
+        if not name or len(name) > 80:
+            raise ValueError('اكتب اسماً للفئة أو لنوع القياس (حتى 80 حرفاً).')
+        return name
+
+    def _catalog_values(data):
+        values = (data or {}).get('values') or []
+        if not isinstance(values, list):
+            raise ValueError('قيم نوع القياس يجب أن تكون قائمة.')
+        cleaned = []
+        for value in values:
+            text = str(value or '').strip()
+            if text and text not in cleaned:
+                cleaned.append(text[:80])
+        return cleaned
+
+    @app.route('/api/catalog/categories', methods=['GET', 'POST'])
+    def catalog_categories():
+        if request.method == 'GET':
+            rows = ProductCategory.query.order_by(ProductCategory.name).all()
+            return jsonify({'status': 'success', 'categories': [row.to_dict() for row in rows]})
+        try:
+            name = _catalog_name(request.get_json())
+            if name == 'عام':
+                raise ValueError('فئة «عام» موجودة تلقائياً ولا تحتاج إلى إنشاء.')
+            if ProductCategory.query.filter_by(name=name).first():
+                raise ValueError('هذه الفئة موجودة مسبقاً.')
+            row = ProductCategory(name=name)
+            db.session.add(row)
+            db.session.commit()
+            return jsonify({'status': 'success', 'category': row.to_dict()}), 201
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
+
+    @app.route('/api/catalog/categories/<int:category_id>', methods=['PUT', 'DELETE'])
+    def catalog_category(category_id):
+        row = db.session.get(ProductCategory, category_id)
+        if not row:
+            return failure('الفئة غير موجودة.', 404)
+        if request.method == 'DELETE':
+            if Product.query.filter_by(category=row.name).first():
+                return failure('لا يمكن حذف فئة مرتبطة بمنتجات. انقل منتجاتها إلى فئة أخرى أولاً.', 400)
+            db.session.delete(row)
+            db.session.commit()
+            return jsonify({'status': 'success', 'message': 'تم حذف الفئة.'})
+        try:
+            name = _catalog_name(request.get_json())
+            if name == 'عام':
+                raise ValueError('فئة «عام» محفوظة تلقائياً.')
+            duplicate = ProductCategory.query.filter_by(name=name).first()
+            if duplicate and duplicate.id != row.id:
+                raise ValueError('هذه الفئة موجودة مسبقاً.')
+            Product.query.filter_by(category=row.name).update({'category': name})
+            row.name = name
+            db.session.commit()
+            return jsonify({'status': 'success', 'category': row.to_dict()})
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
+
+    @app.route('/api/catalog/variant-types', methods=['GET', 'POST'])
+    def catalog_variant_types():
+        if request.method == 'GET':
+            rows = VariantType.query.order_by(VariantType.name).all()
+            return jsonify({'status': 'success', 'variant_types': [row.to_dict() for row in rows]})
+        try:
+            name = _catalog_name(request.get_json())
+            if VariantType.query.filter_by(name=name).first():
+                raise ValueError('نوع القياس موجود مسبقاً.')
+            row = VariantType(name=name, values_json=json.dumps(_catalog_values(request.get_json()), ensure_ascii=False))
+            db.session.add(row)
+            db.session.commit()
+            return jsonify({'status': 'success', 'variant_type': row.to_dict()}), 201
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
+
+    @app.route('/api/catalog/variant-types/<int:type_id>', methods=['PUT', 'DELETE'])
+    def catalog_variant_type(type_id):
+        row = db.session.get(VariantType, type_id)
+        if not row:
+            return failure('نوع القياس غير موجود.', 404)
+        if request.method == 'DELETE':
+            db.session.delete(row)
+            db.session.commit()
+            return jsonify({'status': 'success', 'message': 'تم حذف نوع القياس. القياسات الموجودة لا تتأثر.'})
+        try:
+            data = request.get_json()
+            name = _catalog_name(data)
+            duplicate = VariantType.query.filter_by(name=name).first()
+            if duplicate and duplicate.id != row.id:
+                raise ValueError('نوع القياس موجود مسبقاً.')
+            row.name = name
+            row.values_json = json.dumps(_catalog_values(data), ensure_ascii=False)
+            db.session.commit()
+            return jsonify({'status': 'success', 'variant_type': row.to_dict()})
+        except ValueError as error:
+            db.session.rollback()
+            return failure(str(error), 400)
 
     # ================= PRODUCTS & INVENTORY APIs =================
     def _check_unique_barcode(barcode, ignore_product_id=None, ignore_variant_id=None):

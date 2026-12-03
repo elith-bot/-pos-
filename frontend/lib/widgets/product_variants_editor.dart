@@ -83,6 +83,7 @@ class ProductVariantsEditor extends StatefulWidget {
   final bool sharedPrices;
   final bool createAsSeparateProducts;
   final bool allowSplitProducts;
+  final List<Map<String, dynamic>> variantTypes;
   final List<VariantDraft> drafts;
   final TextEditingController basePurchaseCtrl;
   final TextEditingController baseSellingCtrl;
@@ -90,6 +91,7 @@ class ProductVariantsEditor extends StatefulWidget {
   final ValueChanged<bool> onSharedStockChanged;
   final ValueChanged<bool> onSharedPricesChanged;
   final ValueChanged<bool>? onCreateAsSeparateProductsChanged;
+  final Future<bool> Function(String name, List<String> values)? onSaveVariantType;
 
   const ProductVariantsEditor({
     super.key,
@@ -98,6 +100,7 @@ class ProductVariantsEditor extends StatefulWidget {
     required this.sharedPrices,
     this.createAsSeparateProducts = false,
     this.allowSplitProducts = false,
+    this.variantTypes = const [],
     required this.drafts,
     required this.basePurchaseCtrl,
     required this.baseSellingCtrl,
@@ -105,6 +108,7 @@ class ProductVariantsEditor extends StatefulWidget {
     required this.onSharedStockChanged,
     required this.onSharedPricesChanged,
     this.onCreateAsSeparateProductsChanged,
+    this.onSaveVariantType,
   });
 
   @override
@@ -126,6 +130,13 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
   ];
 
   static const _clothingSizes = ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'];
+
+  List<String> get _availableTypeNames => {
+        ..._axisPresets,
+        ...widget.variantTypes
+            .map((type) => '${type['name'] ?? ''}'.trim())
+            .where((name) => name.isNotEmpty),
+      }.toList();
 
   @override
   void dispose() {
@@ -189,13 +200,82 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     });
   }
 
-  void _addManualVariant() {
+  Future<void> _saveAxisAsType(_AttributeAxis axis) async {
+    final name = axis.keyCtrl.text.trim();
+    final values = axis.valuesCtrl.text
+        .split(RegExp(r'[,،\n]+'))
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .toList();
+    if (name.isEmpty || widget.onSaveVariantType == null) return;
+    final saved = await widget.onSaveVariantType!(name, values);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(saved ? 'تم حفظ نوع القياس «$name»' : 'تعذر حفظ نوع القياس')),
+    );
+  }
+
+  Future<void> _addManualVariant() async {
+    final availableTypes = _availableTypeNames;
+    var selectedType = availableTypes.first;
+    final valueCtrl = TextEditingController();
+    final selected = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('إضافة قياس / متغير'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                value: selectedType,
+                decoration: const InputDecoration(labelText: 'نوع القياس'),
+                items: availableTypes
+                    .map((type) => DropdownMenuItem(value: type, child: Text(type)))
+                    .toList(),
+                onChanged: (value) => setDialogState(
+                  () => selectedType = value ?? selectedType,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: valueCtrl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'القيمة (مثال: XL أو أحمر)',
+                ),
+                onSubmitted: (value) => Navigator.pop(dialogContext, {
+                  'type': selectedType,
+                  'value': value.trim(),
+                }),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, {
+                'type': selectedType,
+                'value': valueCtrl.text.trim(),
+              }),
+              child: const Text('إضافة'),
+            ),
+          ],
+        ),
+      ),
+    );
+    valueCtrl.dispose();
+    if (selected == null || (selected['value'] ?? '').isEmpty) return;
     final baseP = double.tryParse(widget.basePurchaseCtrl.text) ?? 0.0;
     final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
     setState(() {
       widget.drafts.add(
         VariantDraft(
-          name: '',
+          name: selected['value']!,
+          attributes: {selected['type']!: selected['value']!},
           purchasePrice: baseP,
           sellingPrice: baseS,
           stockQuantity: 0,
@@ -313,7 +393,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                           Wrap(
                             spacing: 6,
                             runSpacing: 4,
-                            children: _axisPresets.map((preset) {
+                            children: _availableTypeNames.map((preset) {
                               return ActionChip(
                                 label: Text(
                                   preset,
@@ -357,6 +437,14 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                                     border: OutlineInputBorder(),
                                   ),
                                 ),
+                              ),
+                              IconButton(
+                                tooltip: 'حفظ النوع والقيم للاستخدام لاحقاً',
+                                icon: Icon(
+                                  Icons.bookmark_add_outlined,
+                                  color: AppColors.primaryLight,
+                                ),
+                                onPressed: () => _saveAxisAsType(axis),
                               ),
                               if (_axes.length > 1)
                                 IconButton(
@@ -436,7 +524,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                       OutlinedButton.icon(
                         onPressed: _addManualVariant,
                         icon: const Icon(Icons.playlist_add, size: 16),
-                        label: const Text('إضافة قياس يدوياً'),
+                        label: const Text('إضافة قياس / متغير'),
                       ),
                     ],
                   ),

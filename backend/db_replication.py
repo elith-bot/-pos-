@@ -7,7 +7,7 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, current_app
-from models import db, Product, ProductVariant, Table, Sale, Expense
+from models import db, Product, ProductVariant, ProductCategory, VariantType, Table, Sale, Expense
 from system_settings import SystemSettings
 
 replication_bp = Blueprint('replication', __name__)
@@ -27,6 +27,8 @@ def get_snapshot():
     now_iso = datetime.now(timezone.utc).isoformat()
 
     products = [p.to_dict() for p in Product.query.all()]
+    categories = [row.to_dict() for row in ProductCategory.query.all()]
+    variant_types = [row.to_dict() for row in VariantType.query.all()]
     tables = [t.to_dict() for t in Table.query.all()]
     settings_row = SystemSettings.query.first()
     settings_data = json.loads(settings_row.value) if settings_row else {}
@@ -53,6 +55,8 @@ def get_snapshot():
         'status': 'success',
         'timestamp': now_iso,
         'products': products,
+        'categories': categories,
+        'variant_types': variant_types,
         'tables': tables,
         'sales': sales,
         'expenses': expenses,
@@ -64,6 +68,28 @@ def apply_snapshot_locally(app, data):
     """Applies incoming replication snapshot into the terminal's local SQLite database."""
     with app.app_context():
         try:
+            # Catalog data is shared too, so every cashier offers the same
+            # category and measurement choices as the main server.
+            for category_data in data.get('categories', []):
+                row_id = category_data.get('id')
+                if not row_id:
+                    continue
+                row = db.session.get(ProductCategory, row_id)
+                if not row:
+                    row = ProductCategory(id=row_id, name=category_data.get('name', ''))
+                    db.session.add(row)
+                row.name = category_data.get('name', row.name)
+            for type_data in data.get('variant_types', []):
+                row_id = type_data.get('id')
+                if not row_id:
+                    continue
+                row = db.session.get(VariantType, row_id)
+                if not row:
+                    row = VariantType(id=row_id, name=type_data.get('name', ''))
+                    db.session.add(row)
+                row.name = type_data.get('name', row.name)
+                row.values_json = json.dumps(type_data.get('values') or [], ensure_ascii=False)
+
             # Sync Products
             for p_data in data.get('products', []):
                 prod_id = p_data.get('id')

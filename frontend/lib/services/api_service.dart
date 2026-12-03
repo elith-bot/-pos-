@@ -408,6 +408,63 @@ class ApiService {
     }
   }
 
+  static Future<List<Map<String, dynamic>>> getCatalogCategories() async {
+    try {
+      final response = await _get(Uri.parse('$baseUrl/api/catalog/categories'));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        return List<Map<String, dynamic>>.from(data['categories'] ?? const []);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<List<Map<String, dynamic>>> getVariantTypes() async {
+    try {
+      final response = await _get(Uri.parse('$baseUrl/api/catalog/variant-types'));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        return List<Map<String, dynamic>>.from(data['variant_types'] ?? const []);
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<Map<String, dynamic>?> createCatalogCategory(String name) async {
+    try {
+      final response = await _post(
+        Uri.parse('$baseUrl/api/catalog/categories'),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({'name': name}),
+      );
+      if (response.statusCode == 201) {
+        return Map<String, dynamic>.from(
+          jsonDecode(utf8.decode(response.bodyBytes))['category'],
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> createVariantType(
+    String name,
+    List<String> values,
+  ) async {
+    try {
+      final response = await _post(
+        Uri.parse('$baseUrl/api/catalog/variant-types'),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({'name': name, 'values': values}),
+      );
+      if (response.statusCode == 201) {
+        return Map<String, dynamic>.from(
+          jsonDecode(utf8.decode(response.bodyBytes))['variant_type'],
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<Map<String, dynamic>> getLabelPrinters() async {
     try {
       final response = await _get(Uri.parse('$baseUrl/api/label-printers'));

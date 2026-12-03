@@ -53,6 +53,36 @@ class OTPCode(db.Model):
     expires_at = db.Column(db.DateTime, nullable=False)
     is_used = db.Column(db.Boolean, default=False)
 
+
+class ProductCategory(db.Model):
+    """Reusable product classifications. Products keep their textual category
+    for backwards compatibility with every existing customer database."""
+    __tablename__ = 'product_categories'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {'id': self.id, 'name': self.name}
+
+
+class VariantType(db.Model):
+    """A saved type such as size, colour, flavour, or a customer-defined type."""
+    __tablename__ = 'variant_types'
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), unique=True, nullable=False)
+    values_json = db.Column(db.Text, nullable=False, default='[]')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        try:
+            values = json.loads(self.values_json or '[]')
+        except Exception:
+            values = []
+        return {'id': self.id, 'name': self.name, 'values': values if isinstance(values, list) else []}
+
 class Product(db.Model):
     __tablename__ = 'products'
 
