@@ -48,6 +48,33 @@ def encode_xlsx(document):
         for i,label in enumerate(labels,1):
             width=40 if label in ['المنتج','العنوان','ملاحظات','البند'] else 26 if 'التاريخ' in label or 'الكاشير' in label else 19
             ws.column_dimensions[get_column_letter(i)].width=width
+    # A single overview sheet makes the complete report readable without
+    # switching between the detailed sheets.
+    ws = wb.create_sheet('التقرير الموحد'); setup(ws)
+    report_width = max([2] + [len(section['columns']) for section in document['sections']])
+    title(ws, document['title'], report_width)
+    for note in document.get('notes', []):
+        ws.append([safe_cell(note)]); r = ws.max_row
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=report_width)
+        ws.cell(r, 1).alignment = Alignment(horizontal='right', vertical='center', readingOrder=2, wrap_text=True)
+        ws.cell(r, 1).font = Font(name='Arial', size=11, color='52677B')
+        ws.row_dimensions[r].height = 30
+    for section in document['sections']:
+        ws.append([])
+        title(ws, section['name'], report_width)
+        columns = section['columns']
+        header(ws, columns)
+        rows(ws, columns, section['rows'])
+        if not section['rows']:
+            ws.append(['لا توجد سجلات ضمن الفترة المحددة.'])
+        for i, label in enumerate(columns, 1):
+            letter = get_column_letter(i)
+            desired = 40 if label in ['المنتج', 'العنوان', 'ملاحظات', 'البند'] else 26 if 'التاريخ' in label or 'الكاشير' in label else 19
+            ws.column_dimensions[letter].width = max(ws.column_dimensions[letter].width or 0, desired)
+    ws.freeze_panes = 'A2'
+    ws.print_area = f'A1:{get_column_letter(report_width)}{ws.max_row}'
+    ws.sheet_properties.tabColor = dark
+
     for section in document['sections']:
         ws=wb.create_sheet(section['name'][:31]);setup(ws)
         columns=section['columns'];n=max(2,len(columns))

@@ -1,6 +1,6 @@
 {
-  "version": "1.10.0",
-  "step": 22,
-  "slug": "catalog-variant-card-and-fields",
-  "description_ar": "فئات وقياسات محفوظة وتبسيط عرض أسعار وكميات القياسات وإصلاح معاينة الباركود"
+  "version": "1.11.0",
+  "step": 23,
+  "slug": "unified-excel-report",
+  "description_ar": "ورقة تقرير موحدة للمبيعات والمنتجات والمصاريف مع تحسين تنقل تسجيل الدخول"
 }
