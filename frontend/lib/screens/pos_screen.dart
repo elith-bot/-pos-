@@ -993,6 +993,8 @@ class PosScreenState extends State<PosScreen> {
                 children: [
                   TextField(
                     controller: nameCtrl,
+                    textInputAction: TextInputAction.next,
+                    onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                     style: TextStyle(color: AppColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: 'اسم المنتج',
@@ -1025,6 +1027,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: barcodeCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'الباركود (رقم تسلسلي)',
@@ -1076,6 +1080,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: imageCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'رابط الصورة أو مسارها',
@@ -1133,6 +1139,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: purchaseCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           keyboardType: TextInputType.number,
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
@@ -1150,6 +1158,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: sellingCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           keyboardType: TextInputType.number,
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
@@ -1172,6 +1182,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             enabled: !(hasVariants && !sharedStock),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
@@ -1279,6 +1291,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: weightUnitCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(
@@ -1296,6 +1310,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: weightIncCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(
@@ -1481,6 +1497,8 @@ class PosScreenState extends State<PosScreen> {
                 children: [
                   TextField(
                     controller: nameCtrl,
+                    textInputAction: TextInputAction.next,
+                    onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                     style: TextStyle(color: AppColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: 'اسم المنتج',
@@ -1513,6 +1531,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: barcodeCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'الباركود (رقم تسلسلي)',
@@ -1563,6 +1583,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: imageCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'رابط الصورة أو مسارها',
@@ -1615,6 +1637,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: purchaseCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           keyboardType: TextInputType.number,
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
@@ -1632,6 +1656,8 @@ class PosScreenState extends State<PosScreen> {
                       Expanded(
                         child: TextField(
                           controller: sellingCtrl,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           keyboardType: TextInputType.number,
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
@@ -1654,6 +1680,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             enabled: !(hasVariants && !sharedStock),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
@@ -1759,6 +1787,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: weightUnitCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(
@@ -1776,6 +1806,8 @@ class PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: TextField(
                             controller: weightIncCtrl,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: AppColors.textPrimary),
                             decoration: InputDecoration(

@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'core/app_theme.dart';
 import 'services/api_service.dart';
 import 'services/session_service.dart';
@@ -21,6 +22,48 @@ class StartupApp extends StatefulWidget {
 }
 
 class _StartupAppState extends State<StartupApp> {
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleFieldEnter);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleFieldEnter);
+    super.dispose();
+  }
+
+  bool _handleFieldEnter(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        (event.logicalKey != LogicalKeyboardKey.enter &&
+         event.logicalKey != LogicalKeyboardKey.numpadEnter)) return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isAltPressed || keyboard.isMetaPressed) return false;
+    final focus = FocusManager.instance.primaryFocus;
+    final field = focus?.context?.findAncestorWidgetOfExactType<EditableText>();
+    if (field == null || field.readOnly) return false;
+    final multiline = field.maxLines == null || field.maxLines! > 1;
+    if (keyboard.isShiftPressed) {
+      if (!multiline) return false;
+      final controller = field.controller;
+      final value = controller.value;
+      final selection = value.selection;
+      final start = selection.isValid ? selection.start : value.text.length;
+      final end = selection.isValid ? selection.end : value.text.length;
+      controller.value = value.copyWith(
+        text: value.text.replaceRange(start, end, '\n'),
+        selection: TextSelection.collapsed(offset: start + 1),
+        composing: TextRange.empty,
+      );
+      return true;
+    }
+    // Preserve field-specific submit actions such as barcode and login.
+    if (field.onSubmitted != null) return false;
+    focus?.nextFocus();
+    return true;
+  }
+
   late final Future<bool> session = restoreSession();
   bool activationRequired = false;
   Future<bool> restoreSession() async {

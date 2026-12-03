@@ -247,6 +247,8 @@ class _AuthScreenState extends State<AuthScreen> {
                       if (!_isLogin) ...[
                         TextField(
                           controller: _fullNameController,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                           style: TextStyle(color: AppColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'الاسم الكامل',
@@ -267,6 +269,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
                       TextField(
                         controller: _usernameController,
+                        textInputAction: TextInputAction.next,
+                        onSubmitted: (_) => FocusScope.of(context).nextFocus(),
                         style: TextStyle(color: AppColors.textPrimary),
                         decoration: InputDecoration(
                           labelText: 'اسم المستخدم',
@@ -286,6 +290,10 @@ class _AuthScreenState extends State<AuthScreen> {
 
                       TextField(
                         controller: _passwordController,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) {
+                          if (!_isLoading) _submit();
+                        },
                         obscureText: true,
                         style: TextStyle(color: AppColors.textPrimary),
                         decoration: InputDecoration(
