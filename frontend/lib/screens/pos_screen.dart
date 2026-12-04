@@ -2087,9 +2087,40 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _showStickerPrintDialog(ProductModel product) async {
+    int? variantId;
+    if (product.hasVariants && product.variants.isNotEmpty) {
+      variantId = await showDialog<int>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: const Text('اختر القياس لطباعة الستيكر'),
+          children: [
+            for (final variant in product.variants)
+              if (variant.id != null)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(dialogContext, variant.id),
+                  child: ListTile(
+                    title: Text(variant.name),
+                    subtitle: Text(variant.barcode.isEmpty
+                        ? 'سيُنشأ باركود لهذا القياس'
+                        : variant.barcode),
+                  ),
+                ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+          ],
+        ),
+      );
+      if (variantId == null || !mounted) return;
+    }
     final printerData = await ApiService.getLabelPrinters();
-    final previewData = await ApiService.getStickerPreview(product.id);
+    final previewData = await ApiService.getStickerPreview(product.id, variantId: variantId);
     if (!mounted) return;
+    if (previewData['status'] != 'success') {
+      _notice(previewData['message']?.toString() ?? 'تعذّر عرض الستيكر.');
+      return;
+    }
 
     final printers = List<String>.from(printerData['printers'] ?? const []);
     final preferred = printerData['default_printer']?.toString();
@@ -2133,7 +2164,7 @@ class PosScreenState extends State<PosScreen> {
                     ),
                   const SizedBox(height: 12),
                   Text(
-                    '${product.name}\nالباركود: ${previewData['barcode'] ?? product.barcode}',
+                    '${previewData['label_name'] ?? product.name}\nالباركود: ${previewData['barcode']}',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: AppColors.textSecondary),
                   ),
@@ -2195,6 +2226,7 @@ class PosScreenState extends State<PosScreen> {
                         product.id,
                         printerName: selectedPrinter!,
                         copies: copies,
+                        variantId: variantId,
                       );
                       if (!context.mounted) return;
                       if (ok) {

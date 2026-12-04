@@ -1,6 +1,6 @@
 {
-  "version": "1.12.1",
-  "step": 26,
-  "slug": "centered-labels",
-  "description_ar": "تكبير وتوسيط نصوص الستيكر مع هوامش للطباعة"
+  "version": "1.13.0",
+  "step": 27,
+  "slug": "variant-barcodes",
+  "description_ar": "تكبير الباركود واختيار القياس عند طباعة الستيكرات"
 }

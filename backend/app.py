@@ -809,17 +809,29 @@ def create_app(test_config=None):
             return jsonify({'status': 'success', 'product': product.to_dict()})
         return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
 
-    def _sticker_product(product_id):
+    def _sticker_details(product_id, variant_id):
         product = db.session.get(Product, product_id)
         if not product:
-            return None, None
-        if not product.barcode:
-            product.barcode = make_barcode(
+            return None, failure('المنتج غير موجود', 404)
+        item = product
+        if variant_id is not None:
+            if type(variant_id) is not int or variant_id <= 0:
+                return None, failure('معرّف القياس غير صالح.', 400)
+            item = db.session.get(ProductVariant, variant_id)
+            if not product.has_variants or not item or item.product_id != product.id:
+                return None, failure('القياس غير موجود ضمن هذا المنتج.', 404)
+        elif product.has_variants and product.variants:
+            return None, failure('اختر القياس لطباعة باركوده.', 400)
+        if not item.barcode:
+            item.barcode = make_barcode(
                 lambda value: Product.query.filter_by(barcode=value).first() is not None
                 or ProductVariant.query.filter_by(barcode=value).first() is not None
             )
             db.session.commit()
-        return product, get_settings().get('business_name') or 'نظام الكاشير والمبيعات'
+        business_name = get_settings().get('business_name') or 'نظام الكاشير والمبيعات'
+        name = product.name if item is product else f'{product.name} - {item.name}'
+        price = product.selling_price if item is product or product.shared_prices else item.selling_price
+        return (business_name, name, price, item.barcode), None
 
     @app.route('/api/label-printers', methods=['GET'])
     def label_printers():
@@ -828,20 +840,21 @@ def create_app(test_config=None):
 
     @app.route('/api/products/<int:product_id>/sticker-preview', methods=['GET'])
     def preview_product_sticker(product_id):
-        product, business_name = _sticker_product(product_id)
-        if not product:
-            return failure('المنتج غير موجود', 404)
+        variant_id = request.args.get('variant_id', type=int)
+        if 'variant_id' in request.args and variant_id is None:
+            return failure('معرّف القياس غير صالح.', 400)
+        details, error = _sticker_details(product_id, variant_id)
+        if error is not None:
+            return error
         return jsonify({
             'status': 'success',
-            'barcode': product.barcode,
-            'preview': preview_data_url(business_name, product.name, product.selling_price, product.barcode),
+            'barcode': details[3],
+            'label_name': details[1],
+            'preview': preview_data_url(*details),
         })
 
     @app.route('/api/products/<int:product_id>/print-stickers', methods=['POST'])
     def print_product_stickers(product_id):
-        product, business_name = _sticker_product(product_id)
-        if not product:
-            return failure('المنتج غير موجود', 404)
         data = request.get_json() or {}
         try:
             copies = int(data.get('copies', 1))
@@ -849,13 +862,13 @@ def create_app(test_config=None):
                 raise ValueError
         except (TypeError, ValueError):
             return failure('عدد الستيكرات يجب أن يكون من 1 إلى 1000.', 400)
-        ok, message = print_stickers(
-            str(data.get('printer_name') or '').strip(), business_name,
-            product.name, product.selling_price, product.barcode, copies,
-        )
+        details, error = _sticker_details(product_id, data.get('variant_id'))
+        if error is not None:
+            return error
+        ok, message = print_stickers(str(data.get('printer_name') or '').strip(), *details, copies)
         if not ok:
             return failure(message, 503)
-        return jsonify({'status': 'success', 'message': message, 'barcode': product.barcode})
+        return jsonify({'status': 'success', 'message': message, 'barcode': details[3]})
 
     # ================= SALES & POS APIs =================
     @app.route('/api/sales', methods=['POST'])

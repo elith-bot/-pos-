@@ -477,10 +477,16 @@ class ApiService {
     return {'status': 'error', 'printers': <String>[]};
   }
 
-  static Future<Map<String, dynamic>> getStickerPreview(int productId) async {
+  static Future<Map<String, dynamic>> getStickerPreview(
+    int productId, {
+    int? variantId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/products/$productId/sticker-preview');
     try {
       final response = await _get(
-        Uri.parse('$baseUrl/api/products/$productId/sticker-preview'),
+        variantId == null ? uri : uri.replace(queryParameters: {
+          'variant_id': '$variantId',
+        }),
       );
       if (response.statusCode == 200) {
         return Map<String, dynamic>.from(
@@ -495,12 +501,17 @@ class ApiService {
     int productId, {
     required String printerName,
     required int copies,
+    int? variantId,
   }) async {
     try {
       final response = await _post(
         Uri.parse('$baseUrl/api/products/$productId/print-stickers'),
         headers: {'Content-Type': 'application/json; charset=UTF-8'},
-        body: jsonEncode({'printer_name': printerName, 'copies': copies}),
+        body: jsonEncode({
+          'printer_name': printerName,
+          'copies': copies,
+          if (variantId != null) 'variant_id': variantId,
+        }),
       );
       return response.statusCode == 200;
     } catch (_) {

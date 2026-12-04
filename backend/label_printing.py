@@ -95,16 +95,16 @@ def sticker_image(store_name, product_name, price, barcode):
         code = barcode_library.get_barcode_class('code128')(str(barcode), writer=ImageWriter())
         barcode_image = code.render(writer_options={
             'write_text': False, 'module_height': 12.0, 'quiet_zone': 2.0,
-        }).convert('RGB').resize((500, 74))
-        image.paste(barcode_image, (50, 118))
+        }).convert('RGB').resize((532, 90))
+        image.paste(barcode_image, (34, 113))
     except Exception:
         # A visible fallback lets the user know the optional barcode renderer
         # is absent, instead of silently producing a blank label.
-        draw.rectangle((50, 118, 549, 191), outline='black', width=2)
-        _centered_text(draw, barcode, 124, 186, 30)
+        draw.rectangle((34, 113, 565, 202), outline='black', width=2)
+        _centered_text(draw, barcode, 121, 195, 30)
 
-    _centered_text(draw, barcode, 197, 226, 29)
-    _centered_text(draw, f'{float(price):,.0f} د.ع', 231, 278, 42)
+    _centered_text(draw, barcode, 207, 239, 38)
+    _centered_text(draw, f'{float(price):,.0f} د.ع', 242, 280, 39)
     return image
 
 
