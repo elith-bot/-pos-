@@ -1,6 +1,6 @@
 {
-  "version": "1.11.0",
-  "step": 23,
-  "slug": "unified-excel-report",
-  "description_ar": "ورقة تقرير موحدة للمبيعات والمنتجات والمصاريف مع تحسين تنقل تسجيل الدخول"
+  "version": "1.11.1",
+  "step": 24,
+  "slug": "frontend-launcher",
+  "description_ar": "إصلاح تشغيل واجهة الكاشير في المتصفح الافتراضي"
 }
