@@ -1,6 +1,6 @@
 {
-  "version": "1.11.1",
-  "step": 24,
-  "slug": "frontend-launcher",
-  "description_ar": "إصلاح تشغيل واجهة الكاشير في المتصفح الافتراضي"
+  "version": "1.12.0",
+  "step": 25,
+  "slug": "pt260-labels",
+  "description_ar": "طباعة ستيكرات PT‑260 عبر طابور ويندوز بدون تحديد منفذ داخل الكاشير"
 }

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import io
 import random
+import re
 from datetime import datetime
 
 from PIL import Image, ImageDraw, ImageFont
@@ -21,10 +22,13 @@ def available_printers():
         import win32print
         flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
         names = [row[2] for row in win32print.EnumPrinters(flags)]
-        default = win32print.GetDefaultPrinter()
-        return names, default
     except Exception:
         return [], None
+    try:
+        default = win32print.GetDefaultPrinter()
+    except Exception:
+        default = None
+    return names, default
 
 
 def make_barcode(product_exists):
@@ -90,22 +94,56 @@ def preview_data_url(store_name, product_name, price, barcode):
     return 'data:image/png;base64,' + base64.b64encode(out.getvalue()).decode('ascii')
 
 
+def _tspl_label(image, copies):
+    # 50 x 25 mm at 8 dots/mm. Pillow packs black as 0, white as 1,
+    # matching the bitmap polarity used by the working PT-260 workflow.
+    bitmap = image.resize((400, 200), Image.Resampling.LANCZOS).convert(
+        'L'
+    ).point(lambda pixel: 255 if pixel >= 160 else 0, mode='1')
+    header = b'SIZE 50 mm, 25 mm\r\nGAP 2 mm, 0 mm\r\nDIRECTION 0\r\nCLS\r\nBITMAP 0,0,50,200,0,'
+    return header + bitmap.tobytes() + f'\r\nPRINT {copies},1\r\n'.encode('ascii')
+
+
+def _send_tspl(win32print, printer_name, data):
+    printer = win32print.OpenPrinter(printer_name)
+    try:
+        win32print.StartDocPrinter(printer, 1, ('POS Sticker Label', None, 'RAW'))
+        try:
+            win32print.StartPagePrinter(printer)
+            if win32print.WritePrinter(printer, data) != len(data):
+                raise OSError('طابور الطباعة لم يستلم الستيكر كاملاً.')
+            win32print.EndPagePrinter(printer)
+            win32print.EndDocPrinter(printer)
+        except Exception:
+            win32print.AbortPrinter(printer)
+            raise
+    finally:
+        win32print.ClosePrinter(printer)
+
+
 def print_stickers(printer_name, store_name, product_name, price, barcode, copies):
     """Send a rendered Arabic label to a Windows sticker printer."""
     if not printer_name:
         return False, 'اختر طابعة الستيكرات أولاً.'
     try:
         import win32print
-        import win32ui
-        from PIL import ImageWin
     except Exception:
         return False, 'مكوّن طباعة ويندوز غير متوفر في هذه النسخة. أعد بناء البرنامج بعد تثبيت pywin32.'
 
     try:
+        image = sticker_image(store_name, product_name, price, barcode)
+        # Send via the Windows queue; Windows owns the USB or other port.
+        if re.search(r'\bPT[\s\-‐‑‒–—]*260\b', printer_name, re.IGNORECASE):
+            _send_tspl(win32print, printer_name, _tspl_label(image, copies))
+            return True, f'تم إرسال {copies} ستيكر إلى الطابعة.'
+
+        import win32ui
+        from PIL import ImageWin
+
         printer = win32print.OpenPrinter(printer_name)
         hdc = win32ui.CreateDC()
         hdc.CreatePrinterDC(printer_name)
-        dib = ImageWin.Dib(sticker_image(store_name, product_name, price, barcode))
+        dib = ImageWin.Dib(image)
         try:
             for _ in range(max(1, int(copies))):
                 hdc.StartDoc('POS Sticker Label')
