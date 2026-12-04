@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import shutil
 import sys
+from native_release import validate_native_release
+from refresh_build_kit import refresh_build_kit
 
 root = Path(__file__).resolve().parents[1]
 release = json.loads((root / 'VERSION.json').read_text(encoding='utf-8'))
@@ -20,6 +22,7 @@ output_root = args.output_root.resolve()
 app_name = args.name
 if not app_name or Path(app_name).name != app_name:
     raise ValueError('اسم مجلد الأدمن غير صالح.')
+validate_native_release(root)
 
 # A normal refresh must not discard customer exports embedded in the active
 # vendor folder.  Stage them outside the PyInstaller target first, then restore
@@ -44,16 +47,7 @@ subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', 
 # Build kit belongs only to the vendor package. Allowlist source; never copy .env,
 # business databases, exports, signing keys or the administrator's customer records.
 kit = output_root / app_name / 'build-kit'
-for folder in ['backend', 'packaging']:
-    for source in (root / folder).glob('*.py'):
-        if source.name.startswith('test_'): continue
-        target = kit / folder / source.name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-for relative in ['frontend/build/windows/x64/runner/Release', 'frontend/assets/fonts']:
-    shutil.copytree(root / relative, kit / relative, dirs_exist_ok=True)
-shutil.copy2(root / 'backend' / 'requirements.txt', kit / 'backend' / 'requirements.txt')
-shutil.copy2(root / 'VERSION.json', kit / 'VERSION.json')
+refresh_build_kit(root, kit)
 if staging.is_dir():
     shutil.copytree(staging, kit / 'dist' / 'customers', dirs_exist_ok=True)
     shutil.rmtree(staging)

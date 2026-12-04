@@ -1,7 +1,6 @@
 """Allowlisted customer packaging; never copy the development DB, .env or admin keys."""
 import argparse
 import json
-import hashlib
 import os
 import re
 import shutil
@@ -16,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'release-build' / 'tooling'))
 from license_protocol import verify
 from distribution_names import application_name
 from compile_backend import compile_backend
+from native_release import validate_native_release
 
 
 def build(edition, compiler=None):
@@ -25,14 +25,11 @@ def build(edition, compiler=None):
     edition_id = manifest['edition_id']
     display_name = application_name(manifest)
     if not re.fullmatch('[a-f0-9]{32}', edition_id): raise ValueError('Invalid edition identifier')
-    if not (ROOT / 'frontend' / 'build' / 'windows' / 'x64' / 'runner' / 'Release' / 'starter_app.exe').is_file():
-        raise RuntimeError('ابنِ واجهة Flutter Windows أولاً: flutter build windows --release --dart-define=POS_PACKAGED=true')
-    native_release = ROOT / 'frontend/build/windows/x64/runner/Release'
-    proof = native_release / 'protection.json'
-    if not proof.is_file(): raise RuntimeError('ابنِ واجهة الحماية أولاً باستخدام packaging/build_native.py')
-    protection = json.loads(proof.read_text(encoding='utf-8'))
-    if protection.get('obfuscated') is not True or protection.get('app_sha256') != hashlib.sha256((native_release/'data/app.so').read_bytes()).hexdigest():
-        raise RuntimeError('واجهة الكاشير لا تطابق بناء الحماية. أعد بناء الواجهة.')
+    native_release = validate_native_release(ROOT)
+    release = json.loads((ROOT / 'VERSION.json').read_text(encoding='utf-8'))
+    version = release['version']
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ValueError('Invalid installer version')
     compiler = compiler or shutil.which('ISCC.exe')
     if not compiler:
         for root in [os.environ.get('ProgramFiles(x86)', ''), os.environ.get('ProgramFiles', ''), str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs')]:
@@ -54,7 +51,7 @@ def build(edition, compiler=None):
         *[value for module in hidden_imports for value in ('--hidden-import', module)],
         '--hidden-import', 'sqlalchemy.dialects.sqlite', '--hidden-import', 'sqlalchemy.dialects.mysql.pymysql',
         '--add-data', str(edition / 'deployment.pos') + ';.',
-        '--add-data', str(ROOT / 'frontend' / 'build' / 'windows' / 'x64' / 'runner' / 'Release') + ';native',
+        '--add-data', str(native_release) + ';native',
         '--add-data', str(ROOT / 'frontend' / 'assets' / 'fonts' / 'NotoSansArabic.ttf') + ';fonts',
         str(work / 'customer_entry.py')], check=True, env=env, cwd=ROOT)
     from PyInstaller.archive.readers import CArchiveReader
@@ -84,7 +81,8 @@ def build(edition, compiler=None):
     script.write_text(f'''[Setup]
 AppId=POSCashier-{edition_id}
 AppName={display_name}
-AppVersion=1.1.0
+AppVersion={version}
+VersionInfoVersion={version}.0
 DefaultDirName={{autopf}}\\POS Cashier\\{display_name}
 UsePreviousAppDir=no
 DefaultGroupName={display_name}
