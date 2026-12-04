@@ -1,6 +1,7 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
-import '../models/product_model.dart';
 import '../services/file_picker_helper.dart';
 
 class VariantDraft {
@@ -85,6 +86,7 @@ class ProductVariantsEditor extends StatefulWidget {
   final bool allowSplitProducts;
   final List<Map<String, dynamic>> variantTypes;
   final List<VariantDraft> drafts;
+  final TextEditingController baseBarcodeCtrl;
   final TextEditingController basePurchaseCtrl;
   final TextEditingController baseSellingCtrl;
   final ValueChanged<bool> onHasVariantsChanged;
@@ -102,6 +104,7 @@ class ProductVariantsEditor extends StatefulWidget {
     this.allowSplitProducts = false,
     this.variantTypes = const [],
     required this.drafts,
+    required this.baseBarcodeCtrl,
     required this.basePurchaseCtrl,
     required this.baseSellingCtrl,
     required this.onHasVariantsChanged,
@@ -146,10 +149,22 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     super.dispose();
   }
 
-  String _generateAutoBarcode(int index) {
-    final ts = DateTime.now().millisecondsSinceEpoch;
-    return '$ts${index + 1}';
+  String _generateAutoBarcode() {
+    final used = {
+      widget.baseBarcodeCtrl.text.trim(),
+      for (final draft in widget.drafts) draft.barcodeCtrl.text.trim(),
+    };
+    final random = Random.secure();
+    String barcode;
+    do {
+      barcode = '20${List.generate(11, (_) => random.nextInt(10)).join()}';
+    } while (used.contains(barcode));
+    return barcode;
   }
+
+  String _initialBarcode() => widget.baseBarcodeCtrl.text.trim().isEmpty
+      ? ''
+      : _generateAutoBarcode();
 
   void _generateCombinations() {
     final List<MapEntry<String, List<String>>> parsedAxes = [];
@@ -190,6 +205,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
         widget.drafts.add(
           VariantDraft(
             name: label,
+            barcode: _initialBarcode(),
             attributes: combo,
             purchasePrice: baseP,
             sellingPrice: baseS,
@@ -220,7 +236,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     var selectedType = availableTypes.first;
     final valueCtrl = TextEditingController();
     final newTypeCtrl = TextEditingController();
-    final selected = await showDialog<Map<String, String>>(
+    final route = DialogRoute<Map<String, String>>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -279,6 +295,8 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
         ),
       ),
     );
+    final selected = await Navigator.of(context, rootNavigator: true).push(route);
+    await route.completed;
     valueCtrl.dispose();
     newTypeCtrl.dispose();
     if (selected == null || (selected['value'] ?? '').isEmpty || (selected['type'] ?? '').isEmpty || !mounted) return;
@@ -294,6 +312,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
       widget.drafts.add(
         VariantDraft(
           name: selected['value']!,
+          barcode: _initialBarcode(),
           attributes: {selected['type']!: selected['value']!},
           purchasePrice: baseP,
           sellingPrice: baseS,
@@ -312,7 +331,9 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SwitchListTile(
@@ -623,9 +644,14 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                             ),
                             onPressed: () {
                               setState(() {
-                                d.barcodeCtrl.text = _generateAutoBarcode(idx);
+                                d.barcodeCtrl.text = _generateAutoBarcode();
                               });
                             },
+                          ),
+                          IconButton(
+                            tooltip: 'مسح باركود القياس',
+                            icon: const Icon(Icons.backspace_outlined, size: 18),
+                            onPressed: d.barcodeCtrl.clear,
                           ),
                           IconButton(
                             tooltip: 'حذف هذا القياس',
@@ -739,6 +765,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
               }),
           ],
         ],
+        ),
       ),
     );
   }

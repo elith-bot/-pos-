@@ -812,7 +812,11 @@ class PosScreenState extends State<PosScreen> {
       (groupedCards['${attribute.key}: ${attribute.value}'] ??= []).add(card);
     }
     for (final group in groupedCards.entries) {
-      cards.add(ExpansionTile(title: Text(group.key), children: group.value));
+      cards.add(Padding(
+        padding: const EdgeInsets.only(top: 8, bottom: 8),
+        child: Text(group.key, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ));
+      cards.addAll(group.value);
     }
     return cards;
   }
@@ -1378,6 +1382,7 @@ class PosScreenState extends State<PosScreen> {
                     allowSplitProducts: true,
                     variantTypes: variantTypes,
                     drafts: variantDrafts,
+                    baseBarcodeCtrl: barcodeCtrl,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
                     onHasVariantsChanged: (v) =>
@@ -1872,6 +1877,7 @@ class PosScreenState extends State<PosScreen> {
                     sharedPrices: sharedPrices,
                     variantTypes: variantTypes,
                     drafts: variantDrafts,
+                    baseBarcodeCtrl: barcodeCtrl,
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
                     onHasVariantsChanged: (v) =>

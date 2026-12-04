@@ -1,6 +1,6 @@
 {
-  "version": "1.14.0",
-  "step": 28,
-  "slug": "product-groups",
-  "description_ar": "بطاقات مجموعات المنتجات وتوريد القياسات وقاعدة تجربة مستقلة"
+  "version": "1.15.0",
+  "step": 29,
+  "slug": "auto-variant-barcodes",
+  "description_ar": "عرض تفاصيل المجموعة مباشرة وتوليد باركود اختياري للقياسات الجديدة"
 }
