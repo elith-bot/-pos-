@@ -10,11 +10,9 @@ import io
 import random
 import re
 from datetime import datetime
+from zlib import crc32
 
 from PIL import Image, ImageDraw, ImageFont
-
-
-BARCODE_PREFIX = '201386'
 
 
 def available_printers():
@@ -31,13 +29,36 @@ def available_printers():
     return names, default
 
 
-def make_barcode(product_exists):
-    """Generate a numeric, locally unique Code-128-compatible barcode."""
-    while True:
-        stamp = datetime.now().strftime('%m%d%H%M%S')
-        value = f'{BARCODE_PREFIX}{stamp}{random.randint(10, 99)}'
-        if not product_exists(value):
-            return value
+def make_barcode(category, barcode_exists, family_exists, *, variant=False, related=()):
+    """Generate date/time + category + product family + item number (20 digits)."""
+    stamp = datetime.now().strftime('%y%m%d%H%M')
+    category_code = crc32(category.strip().casefold().encode('utf-8')) % 10000
+    family = None
+    for code in related:
+        if not re.fullmatch(r'[0-9]{20}', code):
+            continue
+        try:
+            datetime.strptime(code[:10], '%y%m%d%H%M')
+        except ValueError:
+            continue
+        family = code[:17]
+        break
+    if family is None:
+        seed = random.randrange(1000)
+        for offset in range(1000):
+            candidate = f'{stamp}{category_code:04d}{(seed + offset) % 1000:03d}'
+            if not family_exists(candidate):
+                family = candidate
+                break
+        if family is None:
+            raise ValueError('تعذر تخصيص باركود جديد لهذه الفئة حالياً. حاول بعد دقيقة.')
+
+    numbers = range(1, 1000) if variant else (0,)
+    for number in numbers:
+        code = f'{family}{number:03d}'
+        if code not in related and not barcode_exists(code):
+            return code
+    raise ValueError('لا يوجد رقم باركود متاح ضمن مجموعة هذا المنتج.')
 
 
 def _arabic(value):

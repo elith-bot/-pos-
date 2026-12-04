@@ -1106,12 +1106,18 @@ class PosScreenState extends State<PosScreen> {
                             fontSize: AppSizes.fontSmall,
                           ),
                         ),
-                        onPressed: () {
-                          setDialogState(() {
-                            barcodeCtrl.text = DateTime.now()
-                                .millisecondsSinceEpoch
-                                .toString();
-                          });
+                        onPressed: () async {
+                          final original = barcodeCtrl.text;
+                          final barcode = await ApiService.generateProductBarcode(
+                            categoryCtrl.text,
+                            related: variantDrafts.map((draft) => draft.barcodeCtrl.text.trim()).toList(),
+                          );
+                          if (!context.mounted || barcodeCtrl.text != original) return;
+                          if (barcode == null) {
+                            _notice(ApiService.lastError);
+                          } else {
+                            barcodeCtrl.text = barcode;
+                          }
                         },
                       ),
                     ],
@@ -1382,6 +1388,9 @@ class PosScreenState extends State<PosScreen> {
                     variantTypes: variantTypes,
                     drafts: variantDrafts,
                     baseBarcodeCtrl: barcodeCtrl,
+                    onGenerateBarcode: (related) => ApiService.generateProductBarcode(
+                      categoryCtrl.text, variant: true, related: related,
+                    ),
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
                     onHasVariantsChanged: (v) =>
@@ -1611,12 +1620,19 @@ class PosScreenState extends State<PosScreen> {
                             fontSize: AppSizes.fontSmall,
                           ),
                         ),
-                        onPressed: () {
-                          setDialogState(() {
-                            barcodeCtrl.text = DateTime.now()
-                                .millisecondsSinceEpoch
-                                .toString();
-                          });
+                        onPressed: () async {
+                          final original = barcodeCtrl.text;
+                          final barcode = await ApiService.generateProductBarcode(
+                            categoryCtrl.text,
+                            related: variantDrafts.map((draft) => draft.barcodeCtrl.text.trim()).toList(),
+                            productId: product.id,
+                          );
+                          if (!context.mounted || barcodeCtrl.text != original) return;
+                          if (barcode == null) {
+                            _notice(ApiService.lastError);
+                          } else {
+                            barcodeCtrl.text = barcode;
+                          }
                         },
                       ),
                     ],
@@ -1877,6 +1893,9 @@ class PosScreenState extends State<PosScreen> {
                     variantTypes: variantTypes,
                     drafts: variantDrafts,
                     baseBarcodeCtrl: barcodeCtrl,
+                    onGenerateBarcode: (related) => ApiService.generateProductBarcode(
+                      categoryCtrl.text, variant: true, related: related,
+                    ),
                     basePurchaseCtrl: purchaseCtrl,
                     baseSellingCtrl: sellingCtrl,
                     onHasVariantsChanged: (v) =>

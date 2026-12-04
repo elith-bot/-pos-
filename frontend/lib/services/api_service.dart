@@ -297,6 +297,29 @@ class ApiService {
     return [];
   }
 
+  static Future<String?> generateProductBarcode(
+    String category, {
+    bool variant = false,
+    List<String> related = const [],
+    int? productId,
+  }) async {
+    try {
+      final result = await businessRequest(
+        '/api/products/generate-barcode',
+        method: 'POST',
+        body: {
+          'category': category,
+          'variant': variant,
+          'related': related,
+          if (productId != null) 'product_id': productId,
+        },
+      );
+      return result['barcode'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<Map<String, dynamic>?> getProductAndVariantByBarcode(
     String barcode,
   ) async {

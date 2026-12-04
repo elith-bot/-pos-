@@ -1,5 +1,3 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
 import '../services/file_picker_helper.dart';
@@ -87,6 +85,7 @@ class ProductVariantsEditor extends StatefulWidget {
   final List<Map<String, dynamic>> variantTypes;
   final List<VariantDraft> drafts;
   final TextEditingController baseBarcodeCtrl;
+  final Future<String?> Function(List<String>) onGenerateBarcode;
   final TextEditingController basePurchaseCtrl;
   final TextEditingController baseSellingCtrl;
   final ValueChanged<bool> onHasVariantsChanged;
@@ -105,6 +104,7 @@ class ProductVariantsEditor extends StatefulWidget {
     this.variantTypes = const [],
     required this.drafts,
     required this.baseBarcodeCtrl,
+    required this.onGenerateBarcode,
     required this.basePurchaseCtrl,
     required this.baseSellingCtrl,
     required this.onHasVariantsChanged,
@@ -149,24 +149,24 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     super.dispose();
   }
 
-  String _generateAutoBarcode() {
-    final used = {
+  Future<String> _generateAutoBarcode() async {
+    final barcode = await widget.onGenerateBarcode([
       widget.baseBarcodeCtrl.text.trim(),
       for (final draft in widget.drafts) draft.barcodeCtrl.text.trim(),
-    };
-    final random = Random.secure();
-    String barcode;
-    do {
-      barcode = '20${List.generate(11, (_) => random.nextInt(10)).join()}';
-    } while (used.contains(barcode));
-    return barcode;
+    ]);
+    if (barcode == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر توليد الباركود. أعد المحاولة.')),
+      );
+    }
+    return barcode ?? '';
   }
 
-  String _initialBarcode() => widget.baseBarcodeCtrl.text.trim().isEmpty
+  Future<String> _initialBarcode() async => widget.baseBarcodeCtrl.text.trim().isEmpty
       ? ''
-      : _generateAutoBarcode();
+      : await _generateAutoBarcode();
 
-  void _generateCombinations() {
+  Future<void> _generateCombinations() async {
     final List<MapEntry<String, List<String>>> parsedAxes = [];
     for (final axis in _axes) {
       final k = axis.keyCtrl.text.trim();
@@ -198,22 +198,24 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
     final existingNames = widget.drafts.map((d) => d.nameCtrl.text.trim()).toSet();
 
-    setState(() {
-      for (final combo in combos) {
-        final label = combo.values.join(' - ');
-        if (existingNames.contains(label)) continue;
+    for (final combo in combos) {
+      final label = combo.values.join(' - ');
+      if (!existingNames.add(label)) continue;
+      final barcode = await _initialBarcode();
+      if (!mounted) return;
+      setState(() {
         widget.drafts.add(
           VariantDraft(
             name: label,
-            barcode: _initialBarcode(),
+            barcode: barcode,
             attributes: combo,
             purchasePrice: baseP,
             sellingPrice: baseS,
             stockQuantity: 0,
           ),
         );
-      }
-    });
+      });
+    }
   }
 
   Future<void> _saveAxisAsType(_AttributeAxis axis) async {
@@ -308,11 +310,13 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
     }
     final baseP = double.tryParse(widget.basePurchaseCtrl.text) ?? 0.0;
     final baseS = double.tryParse(widget.baseSellingCtrl.text) ?? 0.0;
+    final barcode = await _initialBarcode();
+    if (!mounted) return;
     setState(() {
       widget.drafts.add(
         VariantDraft(
           name: selected['value']!,
-          barcode: _initialBarcode(),
+          barcode: barcode,
           attributes: {selected['type']!: selected['value']!},
           purchasePrice: baseP,
           sellingPrice: baseS,
@@ -642,10 +646,13 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                               color: AppColors.primaryLight,
                               size: 20,
                             ),
-                            onPressed: () {
-                              setState(() {
-                                d.barcodeCtrl.text = _generateAutoBarcode();
-                              });
+                            onPressed: () async {
+                              final original = d.barcodeCtrl.text;
+                              final barcode = await _generateAutoBarcode();
+                              if (mounted && widget.drafts.contains(d) &&
+                                  d.barcodeCtrl.text == original && barcode.isNotEmpty) {
+                                d.barcodeCtrl.text = barcode;
+                              }
                             },
                           ),
                           IconButton(

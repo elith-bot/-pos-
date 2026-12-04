@@ -87,6 +87,8 @@ def allowed_endpoint(endpoint, method):
         return has_permission('settings.manage')
     if endpoint in {'current_session','logout','change_password','my_contract','roles_catalog'}: return True
     if endpoint == 'manage_roles': return has_permission('roles.manage')
+    if endpoint == 'generate_product_barcode':
+        return has_permission('products.create') or has_permission('products.edit')
     permission = ENDPOINTS.get(endpoint)
     if isinstance(permission,dict): permission = permission.get(method)
     return bool(permission and has_permission(permission))

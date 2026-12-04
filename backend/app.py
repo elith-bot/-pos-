@@ -19,7 +19,7 @@ from transactions import number
 from hr_finance import install_hr_finance
 from report_exports import install_exports
 from roles_api import install_roles
-from role_access import role_exists, permissions_for, role_rank
+from role_access import has_permission, role_exists, permissions_for, role_rank
 from licensing import install_licensing
 from system_settings import install_settings, get_settings
 from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
@@ -830,6 +830,37 @@ def create_app(test_config=None):
             return jsonify({'status': 'success', 'product': product.to_dict()})
         return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
 
+    def _generate_product_barcode(category, *, variant=False, related=(), product_id=None):
+        def in_use(code, *, family=False):
+            for model in (Product, ProductVariant):
+                expression = model.barcode.startswith(code) if family else model.barcode == code
+                query = model.query.filter(expression)
+                if not family and not variant and model is Product and product_id is not None:
+                    query = query.filter(Product.id != product_id)
+                if query.first():
+                    return True
+            return False
+
+        return make_barcode(category, in_use, lambda family: in_use(family, family=True),
+                            variant=variant, related=related)
+
+    @app.post('/api/products/generate-barcode')
+    def generate_product_barcode():
+        data = request.get_json() or {}
+        category = str(data.get('category') or 'عام')[:80]
+        related = data.get('related') or []
+        if not isinstance(related, list) or any(not isinstance(code, str) for code in related):
+            return failure('قائمة الباركودات غير صالحة.', 400)
+        product_id = data.get('product_id')
+        if product_id is not None and (type(product_id) is not int or not has_permission('products.edit')):
+            return failure('تعذر توليد باركود لهذا المنتج.', 403)
+        try:
+            return jsonify(status='success', barcode=_generate_product_barcode(
+                category, variant=data.get('variant') is True, related=related, product_id=product_id,
+            ))
+        except ValueError as error:
+            return failure(str(error), 400)
+
     def _sticker_details(product_id, variant_id):
         product = db.session.get(Product, product_id)
         if not product:
@@ -844,10 +875,13 @@ def create_app(test_config=None):
         elif product.has_variants and product.variants:
             return None, failure('اختر القياس لطباعة باركوده.', 400)
         if not item.barcode:
-            item.barcode = make_barcode(
-                lambda value: Product.query.filter_by(barcode=value).first() is not None
-                or ProductVariant.query.filter_by(barcode=value).first() is not None
-            )
+            related = [code for code in (product.barcode, *(v.barcode for v in product.variants)) if code]
+            try:
+                item.barcode = _generate_product_barcode(
+                    product.category or 'عام', variant=item is not product, related=related,
+                )
+            except ValueError as error:
+                return None, failure(str(error), 400)
             db.session.commit()
         business_name = get_settings().get('business_name') or 'نظام الكاشير والمبيعات'
         name = product.name if item is product else f'{product.name} - {item.name}'

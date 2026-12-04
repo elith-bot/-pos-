@@ -7,6 +7,7 @@ void main() {
     final barcode = TextEditingController(text: '20138625001');
     final price = TextEditingController();
     final drafts = <VariantDraft>[];
+    var nextBarcode = 100;
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
       child: ProductVariantsEditor(
         hasVariants: true,
@@ -14,6 +15,7 @@ void main() {
         sharedPrices: true,
         drafts: drafts,
         baseBarcodeCtrl: barcode,
+        onGenerateBarcode: (_) async => '26120419270001001${nextBarcode++}',
         basePurchaseCtrl: price,
         baseSellingCtrl: price,
         onHasVariantsChanged: (_) {},
@@ -38,7 +40,7 @@ void main() {
 
     await add('M');
     final first = drafts.single.barcodeCtrl.text;
-    expect(first, matches(RegExp(r'^\d{13}$')));
+    expect(first, matches(RegExp(r'^\d{20}$')));
     expect(first, isNot(barcode.text));
     final clear = find.byTooltip('مسح باركود القياس');
     await tester.ensureVisible(clear);
@@ -47,7 +49,7 @@ void main() {
 
     await add('XL');
     expect(drafts.first.barcodeCtrl.text, isEmpty);
-    expect(drafts.last.barcodeCtrl.text, matches(RegExp(r'^\d{13}$')));
+    expect(drafts.last.barcodeCtrl.text, matches(RegExp(r'^\d{20}$')));
     barcode.clear();
     await add('XXL');
     expect(drafts.last.barcodeCtrl.text, isEmpty);

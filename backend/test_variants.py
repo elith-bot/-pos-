@@ -202,8 +202,38 @@ class ProductVariantsTestCase(unittest.TestCase):
         )
         self.assertEqual(preview.status_code, 200)
         data = preview.get_json()
-        self.assertTrue(data['barcode'].startswith('201386'))
+        self.assertRegex(data['barcode'], r'^\d{17}000$')
         self.assertTrue(data['preview'].startswith('data:image/png;base64,'))
+        lookup = self.client.get(f"/api/products/barcode/{data['barcode']}", headers=self.headers)
+        self.assertEqual(lookup.get_json()['product']['id'], product_id)
+
+    def test_generated_category_and_variant_codes(self):
+        def generate(**options):
+            response = self.client.post('/api/products/generate-barcode', headers=self.headers, json={
+                'category': 'ملابس', **options,
+            })
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()['barcode']
+
+        product_code = generate()
+        other_category = generate(category='مشروبات')
+        first = generate(variant=True, related=[product_code])
+        second = generate(variant=True, related=[product_code, first])
+        self.assertEqual(first, product_code[:17] + '001')
+        self.assertEqual(second, product_code[:17] + '002')
+        self.assertNotEqual(other_category[10:14], product_code[10:14])
+        product = self.client.post('/api/products', headers=self.headers, json={
+            'name': 'تيشيرت', 'category': 'ملابس', 'barcode': product_code,
+            'has_variants': True, 'variants': [{'name': 'XL', 'barcode': first}],
+        }).get_json()['product']
+        self.assertEqual(generate(product_id=product['id'], related=[first]), product_code)
+        other_product = generate()
+        self.assertEqual(other_product[10:14], product_code[10:14])
+        self.assertNotEqual(other_product[:17], product_code[:17])
+        match = self.client.get(f'/api/products/barcode/{first}', headers=self.headers)
+        self.assertEqual(match.get_json()['variant']['name'], 'XL')
+        missing = self.client.get(f'/api/products/barcode/{second}', headers=self.headers)
+        self.assertEqual(missing.status_code, 404)
 
 
 if __name__ == '__main__':
