@@ -176,14 +176,17 @@ class PosScreenState extends State<PosScreen> {
             null)
       return false;
     if (event is KeyDownEvent) {
+      final isEnter = event.logicalKey == LogicalKeyboardKey.enter;
+      const characterGap = Duration(milliseconds: 80);
+      const enterGap = Duration(milliseconds: 500);
       final now = DateTime.now();
       if (_lastKeyPress != null &&
-          now.difference(_lastKeyPress!).inMilliseconds > 500) {
+          now.difference(_lastKeyPress!) > (isEnter ? enterGap : characterGap)) {
         _barcodeBuffer = '';
       }
       _lastKeyPress = now;
 
-      if (event.logicalKey == LogicalKeyboardKey.enter) {
+      if (isEnter) {
         if (_barcodeBuffer.isNotEmpty) {
           _handleBarcodeScanned(_barcodeBuffer.trim());
           _barcodeBuffer = '';

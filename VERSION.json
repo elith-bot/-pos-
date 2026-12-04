@@ -1,6 +1,6 @@
 {
-  "version": "1.17.0",
-  "step": 32,
-  "slug": "barcode-families",
-  "description_ar": "توحيد توليد باركود المنتجات والقياسات وربط الرموز بالفئة والمنتج"
+  "version": "1.17.1",
+  "step": 33,
+  "slug": "scanner-gap",
+  "description_ar": "ضبط الفاصل بين أحرف مسح الباركود على 80 مللي ثانية"
 }
