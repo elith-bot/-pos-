@@ -1,6 +1,6 @@
 {
-  "version": "1.15.1",
-  "step": 30,
-  "slug": "fresh-customer-installer",
-  "description_ar": "مطابقة واجهة Windows لإصدار ملفات التصدير وتحديث حزمة الأدمن في مكانها"
+  "version": "1.16.0",
+  "step": 31,
+  "slug": "restock-stickers",
+  "description_ar": "فتح طباعة الستيكرات بعد التوريد واعتماد الكمية والسعر المشتركين افتراضياً للقياسات الجديدة"
 }

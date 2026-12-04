@@ -1003,9 +1003,8 @@ class PosScreenState extends State<PosScreen> {
     final weightUnitCtrl = TextEditingController(text: '1000');
     final weightIncCtrl = TextEditingController(text: '100');
     bool hasVariants = false;
-    // المقاس يرث الكمية والسعر من المنتج افتراضياً؛ يمكن تعطيل أي منهما عند الحاجة.
-    bool sharedStock = false;
-    bool sharedPrices = false;
+    bool sharedStock = true;
+    bool sharedPrices = true;
     bool createVariantsAsProducts = false;
     final List<VariantDraft> variantDrafts = [];
 
@@ -1496,8 +1495,8 @@ class PosScreenState extends State<PosScreen> {
       text: '${product.weightIncrementStep}',
     );
     bool hasVariants = product.hasVariants;
-    bool sharedStock = product.sharedStock;
-    bool sharedPrices = product.sharedPrices;
+    bool sharedStock = !product.hasVariants || product.sharedStock;
+    bool sharedPrices = !product.hasVariants || product.sharedPrices;
     final List<VariantDraft> variantDrafts = product.variants
         .map(
           (v) => VariantDraft(
@@ -2134,6 +2133,13 @@ class PosScreenState extends State<PosScreen> {
                 if (!mounted) return;
                 _notice(ok ? 'تم توريد $label' : ApiService.lastError);
                 _loadProducts();
+                if (ok && appPermissions.has('products.print_labels')) {
+                  await _showStickerPrintDialog(
+                    product,
+                    selectedVariant: variant,
+                    initialCopies: qty.ceil(),
+                  );
+                }
               } else {
                 _notice('أدخل كمية توريد أكبر من صفر.');
               }
@@ -2179,6 +2185,7 @@ class PosScreenState extends State<PosScreen> {
   Future<void> _showStickerPrintDialog(
     ProductModel product, {
     ProductVariantModel? selectedVariant,
+    int initialCopies = 1,
   }) async {
     final variant = selectedVariant ?? await _pickVariant(product, 'اختر القياس لطباعة الستيكر');
     if (!mounted || (product.hasVariants && product.variants.isNotEmpty && variant == null)) return;
@@ -2196,7 +2203,8 @@ class PosScreenState extends State<PosScreen> {
     String? selectedPrinter = printers.contains(preferred)
         ? preferred
         : (printers.isNotEmpty ? printers.first : null);
-    final copiesCtrl = TextEditingController(text: '1');
+    const maxCopies = 1000;
+    final copiesCtrl = TextEditingController(text: '$initialCopies');
     final previewUrl = previewData['preview']?.toString() ?? '';
     Uint8List? previewBytes;
     if (previewUrl.startsWith('data:image')) {
@@ -2268,9 +2276,12 @@ class PosScreenState extends State<PosScreen> {
                   TextField(
                     controller: copiesCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'عدد الستيكرات',
-                      border: OutlineInputBorder(),
+                      helperText: initialCopies > maxCopies
+                          ? 'يمكن طباعة $maxCopies ستيكر في كل دفعة.'
+                          : null,
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -2287,8 +2298,8 @@ class PosScreenState extends State<PosScreen> {
                   ? null
                   : () async {
                       final copies = int.tryParse(copiesCtrl.text) ?? 0;
-                      if (copies < 1) {
-                        _notice('أدخل عدد ستيكرات صحيحاً.');
+                      if (copies < 1 || copies > maxCopies) {
+                        _notice('أدخل عدد ستيكرات من 1 إلى $maxCopies.');
                         return;
                       }
                       final ok = await ApiService.printProductStickers(

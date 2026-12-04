@@ -163,6 +163,87 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('restock opens the sticker preview for the same variant and quantity', (
+    tester,
+  ) async {
+    var restockSucceeds = false;
+    var previewRequests = 0;
+    await http.runWithClient(() async {
+      await open(tester, 1400);
+
+      Future<void> restock() async {
+        await tester.tap(find.byTooltip('إدارة المنتج'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('توريد المخزون'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('XL'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'الكمية المضافة للمخزن'),
+          '17',
+        );
+        await tester.tap(find.text('تأكيد التوريد والأسعار'));
+        await tester.pumpAndSettle();
+      }
+
+      await restock();
+      expect(previewRequests, 0);
+      restockSucceeds = true;
+      await restock();
+      expect(previewRequests, 1);
+      final copies = find.widgetWithText(TextField, 'عدد الستيكرات');
+      expect(tester.widget<TextField>(copies).controller!.text, '17');
+    }, () => MockClient((request) async {
+      switch (request.url.path) {
+        case '/api/products':
+          return response({
+            'products': [
+              {
+                ...product,
+                'has_variants': true,
+                'variants': [
+                  {'id': 2, 'name': 'XL'},
+                  {'id': 3, 'name': 'M'},
+                ],
+              },
+            ],
+          });
+        case '/api/products/1/restock':
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(payload['variant_id'], 2);
+          expect(payload['added_quantity'], 17);
+          return response({}, restockSucceeds ? 200 : 400);
+        case '/api/products/1/sticker-preview':
+          previewRequests++;
+          expect(request.url.queryParameters['variant_id'], '2');
+          return response({'status': 'success', 'barcode': '1234'});
+        default:
+          return response({});
+      }
+    }));
+  });
+
+  testWidgets('new product measurements default to shared stock and prices', (
+    tester,
+  ) async {
+    await http.runWithClient(() async {
+      await open(tester, 1400);
+      await tester.tap(find.byTooltip('إضافة منتج'));
+      await tester.pumpAndSettle();
+      final measurements = find.text('إضافة قياسات / ألوان / طعم / أنواع متعددة');
+      await tester.ensureVisible(measurements);
+      await tester.tap(measurements);
+      await tester.pumpAndSettle();
+      for (final label in [
+        'كمية مخزن مشتركة بين كل القياسات؟',
+        'سعر شراء وبيع مشترك بين كل القياسات؟',
+      ]) {
+        final setting = find.widgetWithText(SwitchListTile, label);
+        expect(tester.widget<SwitchListTile>(setting).value, isTrue);
+      }
+    }, client);
+  });
+
   testWidgets(
     'products, tables and cart fit phone, tablet and desktop in both themes',
     (tester) async {
