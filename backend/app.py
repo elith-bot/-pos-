@@ -671,6 +671,8 @@ def create_app(test_config=None):
 
         data = request.get_json() or {}
         try:
+            previous_stock = product.stock_quantity
+            had_individual_stock = product.has_variants and not product.shared_stock and bool(product.variants)
             product.name = data.get('name', product.name)
             product.image_url = data.get('image_url', product.image_url)
             product.description = data.get('description', product.description)
@@ -700,6 +702,12 @@ def create_app(test_config=None):
                     variant.selling_price = product.selling_price
             if 'variants' in data:
                 _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock), bool(product.shared_prices))
+                db.session.expire(product, ['variants'])
+            if product.has_variants and not product.shared_stock and not had_individual_stock:
+                if not product.variants:
+                    raise ValueError('أضف قياساً واحداً على الأقل للمجموعة.')
+                if abs(product.stock_quantity - previous_stock) > 0.000001:
+                    raise ValueError(f'وزّع كامل الرصيد الحالي ({previous_stock:g}) على القياسات قبل الحفظ. استخدم التوريد لإضافة كمية جديدة.')
 
             db.session.commit()
             return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product.to_dict()})
@@ -728,35 +736,48 @@ def create_app(test_config=None):
             return jsonify({'status': 'error', 'message': 'يجب إدخال كمية موجبة للتوريد'}), 400
 
         variant_id = data.get('variant_id')
-        variant = db.session.get(ProductVariant, variant_id) if variant_id else None
-        if variant and variant.product_id != product.id:
-            return jsonify({'status': 'error', 'message': 'القياس المحدد لا يتبع هذا المنتج'}), 400
+        if variant_id is not None and (type(variant_id) is not int or variant_id <= 0):
+            return failure('معرّف القياس غير صالح.', 400)
+        variant = db.session.get(ProductVariant, variant_id) if variant_id is not None else None
+        if variant_id is not None and (not variant or not product.has_variants or variant.product_id != product.id):
+            return failure('القياس المحدد لا يتبع هذا المنتج.', 400)
+        if product.has_variants and product.variants and not product.shared_stock and not variant:
+            return failure('اختر القياس المراد توريده.', 400)
+        if product.has_variants and product.variants and not product.shared_prices and not variant and (
+            new_purchase_price is not None or new_selling_price is not None
+        ):
+            return failure('اختر القياس لتحديث أسعاره.', 400)
 
         if variant and not product.shared_stock:
             variant.stock_quantity += added_qty
-            if new_purchase_price is not None:
-                variant.purchase_price = float(new_purchase_price)
-            if new_selling_price is not None:
-                variant.selling_price = float(new_selling_price)
             product.stock_quantity = sum(v.stock_quantity for v in product.variants)
         else:
             product.stock_quantity += added_qty
-            if new_purchase_price is not None:
-                product.purchase_price = float(new_purchase_price)
-            if new_selling_price is not None:
-                product.selling_price = float(new_selling_price)
+
+        price_item = variant if variant and not product.shared_prices else product
+        if new_purchase_price is not None:
+            price_item.purchase_price = float(new_purchase_price)
+        if new_selling_price is not None:
+            price_item.selling_price = float(new_selling_price)
+        if product.has_variants and product.shared_prices:
+            for item in product.variants:
+                item.purchase_price = product.purchase_price
+                item.selling_price = product.selling_price
+
+        label = f'{product.name} - {variant.name}' if variant else product.name
+        unit_cost = price_item.purchase_price
 
         restock_log = RestockHistory(
             product_id=product.id,
             quantity=added_qty,
-            purchase_price=product.purchase_price,
-            note='توريد شحنة إضافية'
+            purchase_price=unit_cost,
+            note=f'توريد القياس: {variant.name}' if variant else 'توريد شحنة إضافية',
         )
         db.session.add(restock_log)
         
         expense = Expense(
-            title=f'توريد بضاعة: {product.name}',
-            amount=round(added_qty / (product.weight_unit_grams if product.is_weight and product.weight_unit_grams > 0 else 1) * product.purchase_price, 2),
+            title=f'توريد بضاعة: {label}',
+            amount=round(added_qty / (product.weight_unit_grams if product.is_weight and product.weight_unit_grams > 0 else 1) * unit_cost, 2),
             source='inventory',
             category='مشتريات/بضاعة',
             notes=f'توريد عدد {added_qty}',

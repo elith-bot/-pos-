@@ -34,3 +34,5 @@ backend/logs/
 **/.key_secret
 **/signing-private-backup.pem
 **/pos-signing-backup.pem
+# Local inventory demo database and SQLite sidecar files.
+/backend/inventory-demo.sqlite3*

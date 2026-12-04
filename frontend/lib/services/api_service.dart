@@ -360,11 +360,13 @@ class ApiService {
     double addedQty,
     double purchasePrice, {
     double? sellingPrice,
+    int? variantId,
   }) async {
     try {
       final Map<String, dynamic> bodyData = {
         'added_quantity': addedQty,
         'purchase_price': purchasePrice,
+        if (variantId != null) 'variant_id': variantId,
       };
       if (sellingPrice != null) {
         bodyData['selling_price'] = sellingPrice;

@@ -1,6 +1,6 @@
 {
-  "version": "1.13.0",
-  "step": 27,
-  "slug": "variant-barcodes",
-  "description_ar": "تكبير الباركود واختيار القياس عند طباعة الستيكرات"
+  "version": "1.14.0",
+  "step": 28,
+  "slug": "product-groups",
+  "description_ar": "بطاقات مجموعات المنتجات وتوريد القياسات وقاعدة تجربة مستقلة"
 }

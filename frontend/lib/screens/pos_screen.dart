@@ -700,7 +700,7 @@ class PosScreenState extends State<PosScreen> {
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
-          'اختر القياس / الصفة — ${product.name}',
+          'مجموعة ${product.name}',
           style: TextStyle(
             color: AppColors.textPrimary,
             fontSize: AppSizes.fontLarge,
@@ -712,7 +712,7 @@ class PosScreenState extends State<PosScreen> {
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: product.variants.map((v) {
+              children: _variantGroupCards(product, (v) {
                 final inCart = _cart
                         .where(
                           (i) =>
@@ -743,7 +743,26 @@ class PosScreenState extends State<PosScreen> {
                       '${inCart > 0 ? '  |  بالسلة: ${_formatQty(inCart)}' : ''}',
                       style: TextStyle(color: AppColors.textGray, fontSize: 12),
                     ),
-                    trailing: FilledButton.icon(
+                    trailing: Wrap(spacing: 4, children: [
+                      if (appPermissions.has('products.restock'))
+                        IconButton(
+                          tooltip: 'توريد ${v.name}',
+                          icon: const Icon(Icons.inventory_2_outlined),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _showRestockDialog(product, selectedVariant: v);
+                          },
+                        ),
+                      if (appPermissions.has('products.print_labels'))
+                        IconButton(
+                          tooltip: 'طباعة ستيكر ${v.name}',
+                          icon: const Icon(Icons.print_outlined),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _showStickerPrintDialog(product, selectedVariant: v);
+                          },
+                        ),
+                      FilledButton.icon(
                       onPressed: outOfStock
                           ? null
                           : () {
@@ -759,10 +778,11 @@ class PosScreenState extends State<PosScreen> {
                             },
                       icon: const Icon(Icons.add_shopping_cart, size: 16),
                       label: Text(outOfStock ? 'نفد' : 'إضافة'),
-                    ),
+                      ),
+                    ]),
                   ),
                 );
-              }).toList(),
+              }),
             ),
           ),
         ),
@@ -774,6 +794,27 @@ class PosScreenState extends State<PosScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> _variantGroupCards(
+    ProductModel product,
+    Widget Function(ProductVariantModel) buildCard,
+  ) {
+    final groupedCards = <String, List<Widget>>{};
+    final cards = <Widget>[];
+    for (final variant in product.variants) {
+      final card = buildCard(variant);
+      if (variant.attributes.length < 2) {
+        cards.add(card);
+        continue;
+      }
+      final attribute = variant.attributes.entries.first;
+      (groupedCards['${attribute.key}: ${attribute.value}'] ??= []).add(card);
+    }
+    for (final group in groupedCards.entries) {
+      cards.add(ExpansionTile(title: Text(group.key), children: group.value));
+    }
+    return cards;
   }
 
   void _updateProductQuantity(
@@ -959,8 +1000,8 @@ class PosScreenState extends State<PosScreen> {
     final weightIncCtrl = TextEditingController(text: '100');
     bool hasVariants = false;
     // المقاس يرث الكمية والسعر من المنتج افتراضياً؛ يمكن تعطيل أي منهما عند الحاجة.
-    bool sharedStock = true;
-    bool sharedPrices = true;
+    bool sharedStock = false;
+    bool sharedPrices = false;
     bool createVariantsAsProducts = false;
     final List<VariantDraft> variantDrafts = [];
 
@@ -1872,8 +1913,7 @@ class PosScreenState extends State<PosScreen> {
                             .map((d) => d.toJson(sharedStock, sharedPrices))
                             .toList()
                       : [];
-                  Navigator.pop(ctx);
-                  await ApiService.updateProduct(product.id, {
+                  final ok = await ApiService.updateProduct(product.id, {
                     'name': nameCtrl.text.trim(),
                     'barcode': barcodeCtrl.text.trim(),
                     'image_url': imageCtrl.text.trim(),
@@ -1892,6 +1932,12 @@ class PosScreenState extends State<PosScreen> {
                     'shared_prices': sharedPrices,
                     'variants': variantsPayload,
                   });
+                  if (!mounted || !ctx.mounted) return;
+                  if (!ok) {
+                    _notice(ApiService.lastError);
+                    return;
+                  }
+                  Navigator.pop(ctx);
                   _loadProducts();
                 },
                 child: const Text(
@@ -1906,13 +1952,21 @@ class PosScreenState extends State<PosScreen> {
     );
   }
 
-  void _showRestockDialog(ProductModel product) {
+  Future<void> _showRestockDialog(
+    ProductModel product, {
+    ProductVariantModel? selectedVariant,
+  }) async {
+    final variant = selectedVariant ?? await _pickVariant(product, 'اختر القياس المراد توريده');
+    if (!mounted || (product.hasVariants && product.variants.isNotEmpty && variant == null)) return;
+    final label = variant == null ? product.name : '${product.name} - ${variant.name}';
+    final purchasePrice = !product.sharedPrices && variant != null ? variant.purchasePrice : product.purchasePrice;
+    final sellingPrice = !product.sharedPrices && variant != null ? variant.sellingPrice : product.sellingPrice;
     final qtyCtrl = TextEditingController(text: '10');
     final purchasePriceCtrl = TextEditingController(
-      text: product.purchasePrice.toStringAsFixed(0),
+      text: _formatQty(purchasePrice),
     );
     final sellingPriceCtrl = TextEditingController(
-      text: product.sellingPrice.toStringAsFixed(0),
+      text: _formatQty(sellingPrice),
     );
 
     showDialog(
@@ -1937,7 +1991,7 @@ class PosScreenState extends State<PosScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'توريد وشراء شحنة إضافية: ${product.name}',
+                'توريد وشراء شحنة إضافية: $label',
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: AppSizes.fontHeader,
@@ -1990,7 +2044,7 @@ class PosScreenState extends State<PosScreen> {
                     size: 20,
                   ),
                   helperText:
-                      'سعر الشراء الحالي: ${product.purchasePrice.toStringAsFixed(0)} د.ع',
+                      'سعر الشراء الحالي: ${_formatQty(purchasePrice)} د.ع',
                   helperStyle: TextStyle(
                     color: AppColors.textGray,
                     fontSize: 11,
@@ -2018,7 +2072,7 @@ class PosScreenState extends State<PosScreen> {
                     size: 20,
                   ),
                   helperText:
-                      'سعر البيع الحالي: ${product.sellingPrice.toStringAsFixed(0)} د.ع (يمكن تعديله)',
+                      'سعر البيع الحالي: ${_formatQty(sellingPrice)} د.ع (يمكن تعديله)',
                   helperStyle: TextStyle(
                     color: AppColors.primaryLight,
                     fontSize: 11,
@@ -2058,19 +2112,24 @@ class PosScreenState extends State<PosScreen> {
               final qty = double.tryParse(qtyCtrl.text) ?? 0;
               final pPrice =
                   double.tryParse(purchasePriceCtrl.text) ??
-                  product.purchasePrice;
+                  purchasePrice;
               final sPrice =
                   double.tryParse(sellingPriceCtrl.text) ??
-                  product.sellingPrice;
-              if (qty > 0) {
+                  sellingPrice;
+              if (qty.isFinite && qty > 0) {
                 Navigator.pop(ctx);
-                await ApiService.restockProduct(
+                final ok = await ApiService.restockProduct(
                   product.id,
                   qty,
                   pPrice,
                   sellingPrice: sPrice,
+                  variantId: variant?.id,
                 );
+                if (!mounted) return;
+                _notice(ok ? 'تم توريد $label' : ApiService.lastError);
                 _loadProducts();
+              } else {
+                _notice('أدخل كمية توريد أكبر من صفر.');
               }
             },
             child: const Text(
@@ -2086,23 +2145,20 @@ class PosScreenState extends State<PosScreen> {
     );
   }
 
-  Future<void> _showStickerPrintDialog(ProductModel product) async {
-    int? variantId;
-    if (product.hasVariants && product.variants.isNotEmpty) {
-      variantId = await showDialog<int>(
+  Future<ProductVariantModel?> _pickVariant(ProductModel product, String title) async {
+    if (!product.hasVariants || product.variants.isEmpty) return null;
+    return showDialog<ProductVariantModel>(
         context: context,
         builder: (dialogContext) => SimpleDialog(
-          title: const Text('اختر القياس لطباعة الستيكر'),
+          title: Text(title),
           children: [
             for (final variant in product.variants)
               if (variant.id != null)
                 SimpleDialogOption(
-                  onPressed: () => Navigator.pop(dialogContext, variant.id),
+                  onPressed: () => Navigator.pop(dialogContext, variant),
                   child: ListTile(
                     title: Text(variant.name),
-                    subtitle: Text(variant.barcode.isEmpty
-                        ? 'سيُنشأ باركود لهذا القياس'
-                        : variant.barcode),
+                    subtitle: variant.barcode.isEmpty ? null : Text(variant.barcode),
                   ),
                 ),
             TextButton(
@@ -2111,9 +2167,16 @@ class PosScreenState extends State<PosScreen> {
             ),
           ],
         ),
-      );
-      if (variantId == null || !mounted) return;
-    }
+    );
+  }
+
+  Future<void> _showStickerPrintDialog(
+    ProductModel product, {
+    ProductVariantModel? selectedVariant,
+  }) async {
+    final variant = selectedVariant ?? await _pickVariant(product, 'اختر القياس لطباعة الستيكر');
+    if (!mounted || (product.hasVariants && product.variants.isNotEmpty && variant == null)) return;
+    final variantId = variant?.id;
     final printerData = await ApiService.getLabelPrinters();
     final previewData = await ApiService.getStickerPreview(product.id, variantId: variantId);
     if (!mounted) return;
@@ -2726,10 +2789,20 @@ class PosScreenState extends State<PosScreen> {
                   ),
                 ),
               const SizedBox(height: 16),
-              Row(
-                children: [
-                  IconButton(
-                    tooltip: 'تقليل الكمية',
+              if (product.hasVariants && product.variants.isNotEmpty)
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => _showVariantPickerDialog(product),
+                    icon: const Icon(Icons.grid_view_rounded),
+                    label: Text('فتح المجموعة (${product.variants.length})'),
+                  ),
+                )
+              else ...[
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'تقليل الكمية',
                     onPressed: quantity > 0
                         ? () => _updateProductQuantity(product, quantity - step)
                         : null,
@@ -2792,7 +2865,8 @@ class PosScreenState extends State<PosScreen> {
                         : 'إضافة للسلة',
                   ),
                 ),
-              ),
+                ),
+              ],
             ],
           ),
         ),
