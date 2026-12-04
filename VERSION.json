@@ -1,6 +1,6 @@
 {
-  "version": "1.12.0",
-  "step": 25,
-  "slug": "pt260-labels",
-  "description_ar": "طباعة ستيكرات PT‑260 عبر طابور ويندوز بدون تحديد منفذ داخل الكاشير"
+  "version": "1.12.1",
+  "step": 26,
+  "slug": "centered-labels",
+  "description_ar": "تكبير وتوسيط نصوص الستيكر مع هوامش للطباعة"
 }

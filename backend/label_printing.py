@@ -62,12 +62,32 @@ def _font(size, bold=False):
     return ImageFont.load_default()
 
 
+def _centered_text(draw, text, top, bottom, size):
+    """Fit and center the actual ink within a label row and its side margins."""
+    text = _arabic(' '.join(str(text or '').split()))
+    for font_size in range(size, 11, -1):
+        font = _font(font_size, True)
+        left, upper, right, lower = draw.textbbox((0, 0), text, font=font)
+        if right - left <= 500 and lower - upper <= bottom - top:
+            break
+    else:
+        while text and right - left > 500:
+            text = text[:-2] + '…' if len(text) > 1 else ''
+            left, upper, right, lower = draw.textbbox((0, 0), text, font=font)
+        if lower - upper > bottom - top:
+            return
+    draw.text(
+        (300 - (left + right) / 2, (top + bottom - upper - lower) / 2),
+        text, fill='black', font=font,
+    )
+
+
 def sticker_image(store_name, product_name, price, barcode):
-    """Create the same 50×25 mm visual layout used by the reference system."""
+    """Render a centered 50×25 mm label with room for feed alignment."""
     image = Image.new('RGB', (600, 300), 'white')
     draw = ImageDraw.Draw(image)
-    draw.text((300, 22), _arabic(store_name), fill='black', font=_font(22, True), anchor='mm')
-    draw.text((300, 58), _arabic(str(product_name)[:30]), fill='black', font=_font(30, True), anchor='mm')
+    _centered_text(draw, store_name, 34, 68, 31)
+    _centered_text(draw, product_name, 72, 112, 42)
 
     try:
         import barcode as barcode_library
@@ -75,16 +95,16 @@ def sticker_image(store_name, product_name, price, barcode):
         code = barcode_library.get_barcode_class('code128')(str(barcode), writer=ImageWriter())
         barcode_image = code.render(writer_options={
             'write_text': False, 'module_height': 12.0, 'quiet_zone': 2.0,
-        }).convert('RGB').resize((500, 105))
-        image.paste(barcode_image, (50, 85))
+        }).convert('RGB').resize((500, 74))
+        image.paste(barcode_image, (50, 118))
     except Exception:
         # A visible fallback lets the user know the optional barcode renderer
         # is absent, instead of silently producing a blank label.
-        draw.rectangle((50, 85, 550, 190), outline='black', width=2)
-        draw.text((300, 137), str(barcode), fill='black', font=_font(24, True), anchor='mm')
+        draw.rectangle((50, 118, 549, 191), outline='black', width=2)
+        _centered_text(draw, barcode, 124, 186, 30)
 
-    draw.text((300, 212), str(barcode), fill='black', font=_font(20, True), anchor='mm')
-    draw.text((565, 270), f'{float(price):,.0f} د.ع', fill='black', font=_font(28, True), anchor='rs')
+    _centered_text(draw, barcode, 197, 226, 29)
+    _centered_text(draw, f'{float(price):,.0f} د.ع', 231, 278, 42)
     return image
 
 
