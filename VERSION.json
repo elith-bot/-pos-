@@ -1,6 +1,6 @@
 {
-  "version": "1.18.0",
-  "step": 34,
-  "slug": "legacy-migration",
-  "description_ar": "إضافة سكربت لترحيل بيانات الكاشير القديم إلى نسخة مستقلة من قاعدة الكاشير الحالية"
+  "version": "1.19.0",
+  "step": 35,
+  "slug": "standalone-migration",
+  "description_ar": "تحويل قاعدة الكاشير القديمة من مسار واحد دون الحاجة إلى قاعدة قالب"
 }

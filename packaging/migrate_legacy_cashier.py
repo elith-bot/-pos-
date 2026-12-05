@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import sys
 import tempfile
 
 
@@ -34,13 +35,13 @@ def product_image(path, project):
     if not path:
         return ''
     name = Path(path).name
-    for folder in (project / 'POS_Data/images', project / 'product_images'):
+    for folder in (project / 'POS_Data/images', project / 'product_images', project / 'images', project):
         candidate = folder / name
         if candidate.is_file() and candidate.resolve().parent == folder.resolve():
             mime = mimetypes.guess_type(candidate.name)[0]
             if mime in {'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp'}:
                 return f'data:{mime};base64,' + base64.b64encode(candidate.read_bytes()).decode('ascii')
-    raise ValueError('A product image is missing or unsupported. Supply the original --legacy-root.')
+    return ''
 
 
 def record_details(db, kind, target_id, source_row):
@@ -57,6 +58,7 @@ def import_records(source, db, project):
     users, products, sales = {}, {}, {}
     names = {}
     inactive = 0
+    missing_images = 0
     for user in rows(source, 'users'):
         name = user['username']
         role = {'admin': 'admin', 'cashier': 'cashier'}.get(user['role'])
@@ -82,6 +84,7 @@ def import_records(source, db, project):
         if barcode and db.execute('SELECT 1 FROM product_variants WHERE barcode = ?', (barcode,)).fetchone():
             raise ValueError('A barcode is already used by a measurement in the target.')
         image = product_image(product['image_path'], project)
+        missing_images += bool(product['image_path'] and not image)
         target_id = db.execute('''INSERT INTO products
             (name, barcode, purchase_price, selling_price, stock_quantity, description, image_url,
              category, is_weight, weight_unit_grams, weight_increment_step,
@@ -91,7 +94,8 @@ def import_records(source, db, project):
              product['quantity'], product['description'], image, product['created_at'])).lastrowid
         products[product['id']] = (target_id, product['name'])
         record_details(db, 'product', target_id,
-                       {'legacy_id': product['id'], 'added_by': product['added_by']})
+                       {'legacy_id': product['id'], 'added_by': product['added_by'],
+                        'image_path': product['image_path']})
 
     for order in rows(source, 'orders'):
         order_id = order['id']
@@ -147,7 +151,27 @@ def import_records(source, db, project):
         raise ValueError('SQLite could not verify the converted database.')
     db.commit()
     return dict(products=len(products), accounts=len(users), inactive=inactive,
-                orders=len(sales), items=item_count, restocks=restocks)
+                orders=len(sales), items=item_count, restocks=restocks,
+                missing_images=missing_images)
+
+
+def create_cashier_database(path):
+    """Use the cashier's models without starting the server or creating demo data."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+    from flask import Flask
+    from sqlalchemy import URL
+    import hr_models
+    import system_settings
+    from models import db
+
+    app = Flask(__name__)
+    app.config['SQLALCHEMY_DATABASE_URI'] = URL.create('sqlite', database=str(path.resolve()))
+    db.init_app(app)
+    with app.app_context():
+        try:
+            db.create_all()
+        finally:
+            db.engine.dispose()
 
 
 def convert(source, template, output, project):
@@ -156,9 +180,13 @@ def convert(source, template, output, project):
         raise FileExistsError('The output already exists. Choose a new file.')
     with tempfile.TemporaryDirectory(prefix='.cashier-migration-', dir=output.parent) as directory:
         staged = Path(directory) / 'cashier.db'
-        with closing(open_readonly(source)) as legacy, closing(open_readonly(template)) as original:
+        with closing(open_readonly(source)) as legacy:
+            if template is None:
+                create_cashier_database(staged)
             with closing(sqlite3.connect(staged)) as result:
-                original.backup(result)
+                if template is not None:
+                    with closing(open_readonly(template)) as original:
+                        original.backup(result)
                 result.execute('PRAGMA foreign_keys=ON')
                 result.execute('PRAGMA journal_mode=DELETE')
                 legacy.execute('BEGIN')
@@ -170,14 +198,24 @@ def convert(source, template, output, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--source', required=True, type=Path, help='Original sales_system.db')
-    parser.add_argument('--template', required=True, type=Path, help='Existing POS Cashier cashier.db (read-only)')
-    parser.add_argument('--output', required=True, type=Path, help='New output file. Existing files are refused.')
+    parser.add_argument('database', nargs='?', type=Path, help='Original sales_system.db')
+    parser.add_argument('--source', type=Path, help='Alternative to the positional database path')
+    parser.add_argument('--template', type=Path, help='Optional current cashier.db to preserve accounts and settings')
+    parser.add_argument('--output', type=Path, help='New output file (default: cashier.db beside the source)')
     parser.add_argument('--legacy-root', type=Path, help='Legacy project folder with its photos')
     args = parser.parse_args()
-    root = args.legacy_root or args.source.resolve().parents[2]
+    if bool(args.database) == bool(args.source):
+        parser.error('Provide one source database path.')
+    source = (args.database or args.source).resolve()
+    output = args.output or source.with_name('cashier.db')
+    folder = source.parent
+    if folder.name.casefold() == 'database' and folder.parent.name.casefold() == 'pos_data':
+        folder = folder.parent.parent
+    root = args.legacy_root or folder
     try:
-        counts = convert(args.source, args.template, args.output, root)
+        counts = convert(source, args.template, output, root)
+    except ModuleNotFoundError as error:
+        parser.exit(1, f'Missing Python dependency: {error.name}. Install backend/requirements.txt.\n')
     except (OSError, ValueError, sqlite3.Error, KeyError) as error:
         parser.exit(1, f'Migration failed: {error}\n')
     print(json.dumps(counts))
