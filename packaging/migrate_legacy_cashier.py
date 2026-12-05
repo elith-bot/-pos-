@@ -196,6 +196,13 @@ def convert(source, template, output, project):
     return counts
 
 
+def legacy_project(source):
+    folder = source.parent
+    if folder.name.casefold() == 'database' and folder.parent.name.casefold() == 'pos_data':
+        return folder.parent.parent
+    return folder
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('database', nargs='?', type=Path, help='Original sales_system.db')
@@ -208,10 +215,7 @@ def main():
         parser.error('Provide one source database path.')
     source = (args.database or args.source).resolve()
     output = args.output or source.with_name('cashier.db')
-    folder = source.parent
-    if folder.name.casefold() == 'database' and folder.parent.name.casefold() == 'pos_data':
-        folder = folder.parent.parent
-    root = args.legacy_root or folder
+    root = args.legacy_root or legacy_project(source)
     try:
         counts = convert(source, args.template, output, root)
     except ModuleNotFoundError as error:

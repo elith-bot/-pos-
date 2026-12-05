@@ -21,6 +21,8 @@ def refresh_build_kit(root, kit):
                 target = kit / folder / source.name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
+    launcher = 'packaging/run_migrate_legacy_cashier.bat'
+    shutil.copy2(root / launcher, kit / launcher)
     shutil.copytree(release, kit / WINDOWS_RELEASE, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('kit-release.json'))
     shutil.copytree(root / 'frontend/assets/fonts', kit / 'frontend/assets/fonts', dirs_exist_ok=True)
