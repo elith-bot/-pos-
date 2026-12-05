@@ -1,6 +1,6 @@
 {
-  "version": "1.21.0",
-  "step": 38,
-  "slug": "migration-owner",
-  "description_ar": "إضافة خيار إنشاء حساب مالك داخل قاعدة الكاشير المحوّلة"
+  "version": "1.21.1",
+  "step": 39,
+  "slug": "migration-uac",
+  "description_ar": "طلب صلاحية المسؤول عند فتح واجهة تحويل قاعدة الكاشير على ويندوز"
 }

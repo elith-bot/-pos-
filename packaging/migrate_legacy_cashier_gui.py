@@ -1,14 +1,44 @@
 """Windows-friendly file picker for the legacy cashier converter."""
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
+from ctypes import wintypes
 from pathlib import Path
 import sqlite3
+from subprocess import list2cmdline
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from migrate_legacy_cashier import convert, legacy_project, validate_owner_credentials
 
 
+def ensure_windows_admin():
+    if sys.platform != 'win32':
+        return True
+    shell = ctypes.windll.shell32
+    if shell.IsUserAnAdmin():
+        return True
+
+    script = Path(__file__).resolve()
+    run_as = shell.ShellExecuteW
+    run_as.argtypes = [
+        wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+        wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int,
+    ]
+    run_as.restype = ctypes.c_ssize_t
+    result = run_as(None, 'runas', sys.executable, list2cmdline([str(script)]),
+                    str(script.parent), 1)
+    if result <= 32:
+        ctypes.windll.user32.MessageBoxW(
+            None, 'افتح أداة التحويل مجدداً ووافق على طلب صلاحية المسؤول من ويندوز.',
+            'أداة تحويل قاعدة الكاشير', 0x30,
+        )
+    return False
+
+
 def main():
+    if not ensure_windows_admin():
+        return
     root = tk.Tk()
     root.title('تحويل قاعدة الكاشير القديمة')
     root.minsize(540, 180)
