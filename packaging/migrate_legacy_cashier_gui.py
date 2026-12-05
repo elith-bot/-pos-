@@ -5,7 +5,7 @@ import sqlite3
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from migrate_legacy_cashier import convert, legacy_project
+from migrate_legacy_cashier import convert, legacy_project, validate_owner_credentials
 
 
 def main():
@@ -18,6 +18,8 @@ def main():
     panel.columnconfigure(1, weight=1)
 
     source_path = tk.StringVar()
+    owner_username = tk.StringVar()
+    owner_password = tk.StringVar()
     status = tk.StringVar()
     ttk.Label(panel, text='مسار قاعدة البيانات القديمة').grid(
         row=0, column=0, columnspan=2, sticky='e', pady=(0, 8))
@@ -36,6 +38,17 @@ def main():
 
     browse_button = ttk.Button(panel, text='تصفح…', command=browse)
     browse_button.grid(row=1, column=0, padx=(0, 8))
+
+    owner_fields = ttk.LabelFrame(panel, text='حساب مالك جديد (اختياري)', padding=10)
+    owner_fields.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(14, 0))
+    owner_fields.columnconfigure(0, weight=1)
+    ttk.Label(owner_fields, text='اسم المستخدم').grid(row=0, column=1, sticky='e', padx=(8, 0))
+    username_entry = ttk.Entry(owner_fields, textvariable=owner_username)
+    username_entry.grid(row=0, column=0, sticky='ew')
+    ttk.Label(owner_fields, text='كلمة المرور (8 أحرف على الأقل)').grid(
+        row=1, column=1, sticky='e', padx=(8, 0), pady=(8, 0))
+    password_entry = ttk.Entry(owner_fields, textvariable=owner_password, show='*')
+    password_entry.grid(row=1, column=0, sticky='ew', pady=(8, 0))
 
     with ThreadPoolExecutor(max_workers=1) as worker:
         pending = None
@@ -61,12 +74,15 @@ def main():
             else:
                 status.set('اكتمل التحويل')
                 details = f'تم حفظ القاعدة الجديدة في:\n{output}'
+                if counts['owner_created']:
+                    owner_password.set('')
+                    details += '\nتم إنشاء حساب المالك الجديد.'
                 if counts['missing_images']:
                     details += f"\nصور لم تتوفر ملفاتها: {counts['missing_images']}"
                 messagebox.showinfo('اكتمل التحويل', details, parent=root)
             finally:
                 pending = None
-                for control in (entry, browse_button, convert_button):
+                for control in controls:
                     control.state(['!disabled'])
 
         def start():
@@ -77,6 +93,11 @@ def main():
             source = Path(value).resolve()
             if not value or not source.is_file():
                 messagebox.showwarning('اختر القاعدة القديمة', 'أدخل مسار ملف موجود أو اختره من «تصفح».', parent=root)
+                return
+            try:
+                owner = validate_owner_credentials(owner_username.get(), owner_password.get())
+            except ValueError as error:
+                messagebox.showwarning('بيانات المالك', str(error), parent=root)
                 return
             filename = filedialog.asksaveasfilename(
                 parent=root, title='احفظ قاعدة الكاشير الجديدة',
@@ -90,16 +111,18 @@ def main():
             if output.exists():
                 messagebox.showwarning('الملف موجود', 'اختر اسماً جديداً للقاعدة المحوّلة.', parent=root)
                 return
-            for control in (entry, browse_button, convert_button):
+            for control in controls:
                 control.state(['disabled'])
             status.set('جاري تحويل قاعدة البيانات…')
-            pending = worker.submit(convert, source, None, output, legacy_project(source))
+            pending = worker.submit(convert, source, None, output, legacy_project(source), owner=owner)
             root.after(120, finish, output)
 
         convert_button = ttk.Button(panel, text='تحويل وحفظ…', command=start)
-        convert_button.grid(row=2, column=1, sticky='e', pady=(14, 8))
-        ttk.Label(panel, textvariable=status).grid(row=3, column=1, sticky='e')
+        convert_button.grid(row=3, column=1, sticky='e', pady=(14, 8))
+        controls = (entry, browse_button, username_entry, password_entry, convert_button)
+        ttk.Label(panel, textvariable=status).grid(row=4, column=1, sticky='e')
         entry.bind('<Return>', lambda _: start())
+        password_entry.bind('<Return>', lambda _: start())
         root.protocol('WM_DELETE_WINDOW', lambda: root.destroy() if pending is None else root.bell())
         entry.focus_set()
         root.mainloop()

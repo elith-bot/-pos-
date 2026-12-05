@@ -50,7 +50,16 @@ def record_details(db, kind, target_id, source_row):
                (kind, target_id, json.dumps(dict(source_row), ensure_ascii=False)))
 
 
-def import_records(source, db, project):
+def validate_owner_credentials(username, password):
+    username = username.strip()
+    if not username and not password:
+        return None
+    if not 1 <= len(username) <= 80 or len(password) < 8 or not password.strip():
+        raise ValueError('أدخل اسم مستخدم للمالك حتى 80 حرفاً وكلمة مرور من 8 أحرف على الأقل.')
+    return username, password
+
+
+def import_records(source, db, project, owner=None):
     db.execute('BEGIN')
     db.execute('''CREATE TABLE legacy_migration_details (
         kind TEXT NOT NULL, target_id INTEGER NOT NULL, source_data TEXT NOT NULL,
@@ -145,6 +154,14 @@ def import_records(source, db, project):
         record_details(db, 'purchase', expense_id, purchase)
         restocks += 1
 
+    if owner is not None:
+        username, password = owner
+        if db.execute('SELECT 1 FROM users WHERE username = ?', (username,)).fetchone():
+            raise ValueError('اسم مستخدم المالك موجود في القاعدة. اختر اسماً مختلفاً.')
+        db.execute('''INSERT INTO users (username, full_name, role, is_active, password_hash, created_at)
+            VALUES (?, ?, 'owner', 1, ?, CURRENT_TIMESTAMP)''',
+            (username, username, password_hash(password)))
+
     if db.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('The converted database has an invalid record reference.')
     if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
@@ -152,7 +169,7 @@ def import_records(source, db, project):
     db.commit()
     return dict(products=len(products), accounts=len(users), inactive=inactive,
                 orders=len(sales), items=item_count, restocks=restocks,
-                missing_images=missing_images)
+                missing_images=missing_images, owner_created=owner is not None)
 
 
 def create_cashier_database(path):
@@ -174,7 +191,9 @@ def create_cashier_database(path):
             db.engine.dispose()
 
 
-def convert(source, template, output, project):
+def convert(source, template, output, project, *, owner=None):
+    if owner is not None:
+        owner = validate_owner_credentials(*owner)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise FileExistsError('The output already exists. Choose a new file.')
@@ -190,7 +209,7 @@ def convert(source, template, output, project):
                 result.execute('PRAGMA foreign_keys=ON')
                 result.execute('PRAGMA journal_mode=DELETE')
                 legacy.execute('BEGIN')
-                counts = import_records(legacy, result, project)
+                counts = import_records(legacy, result, project, owner)
         # Publish only a complete database and fail if another output already exists.
         os.link(staged, output)
     return counts
