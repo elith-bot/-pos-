@@ -1,5 +1,6 @@
 import '../services/system_settings_service.dart';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
@@ -23,6 +24,12 @@ class PosScreen extends StatefulWidget {
 }
 
 class PosScreenState extends State<PosScreen> {
+  static const double _cartDesignWidth = 390;
+  static const double _cartReferencePixelRatio = 1.5;
+  static const double _minimumProductsWidth = 650;
+  static const double _widePagePadding = 22;
+  static const double _columnGap = 16;
+
   double? _customTotalSellingPrice;
   List<ProductModel> _products = [];
   final ValueNotifier<List<CartItemModel>> _cartNotifier = ValueNotifier([]);
@@ -3002,6 +3009,32 @@ class PosScreenState extends State<PosScreen> {
     ],
   );
 
+  Widget _buildCartPanel(double cartWidth, double scale) => Align(
+    alignment: Alignment.topCenter,
+    child: SizedBox(
+      key: const ValueKey('pos-cart-panel'),
+      width: cartWidth,
+      height: double.infinity,
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          if (bounds.maxWidth <= 0 || bounds.maxHeight <= 0) {
+            return const SizedBox.shrink();
+          }
+          final contentScale = scale.clamp(0.0, bounds.maxWidth / 300);
+          return FittedBox(
+            fit: BoxFit.contain,
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: bounds.maxWidth / contentScale,
+              height: bounds.maxHeight / contentScale,
+              child: _panel(_buildCartArea()),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
   Widget _buildCartArea() => AnimatedBuilder(
     animation: Listenable.merge([_cartNotifier, _globalDiscountNotifier]),
     builder: (context, _) {
@@ -3249,11 +3282,17 @@ class PosScreenState extends State<PosScreen> {
         top: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final compact = constraints.maxWidth < 1100;
+            // Preserve the cart appearance of a Windows display at 150% scaling.
+            final cartScale = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+                ? _cartReferencePixelRatio / MediaQuery.devicePixelRatioOf(context)
+                : 1.0;
+            final cartWidth = _cartDesignWidth * cartScale;
+            final compact = constraints.maxWidth <
+                cartWidth + _minimumProductsWidth + 2 * _widePagePadding + _columnGap;
             return Stack(
               children: [
                 Padding(
-                  padding: EdgeInsets.all(compact ? 10 : 22),
+                  padding: EdgeInsets.all(compact ? 10 : _widePagePadding),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -3322,7 +3361,7 @@ class PosScreenState extends State<PosScreen> {
                                 children: [
                                   _panel(_buildProductsArea()),
                                   _panel(_buildTablesGrid()),
-                                  _panel(_buildCartArea()),
+                                  _buildCartPanel(cartWidth, cartScale),
                                 ],
                               )
                             : Row(
@@ -3339,11 +3378,8 @@ class PosScreenState extends State<PosScreen> {
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 16),
-                                  SizedBox(
-                                    width: 390,
-                                    child: _panel(_buildCartArea()),
-                                  ),
+                                  const SizedBox(width: _columnGap),
+                                  _buildCartPanel(cartWidth, cartScale),
                                 ],
                               ),
                       ),

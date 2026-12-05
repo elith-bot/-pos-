@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -162,6 +163,47 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Windows cart keeps its physical width and moves into a tab', (
+    tester,
+  ) async {
+    addTearDown(() {
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPhysicalSize();
+    });
+    await http.runWithClient(() async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await open(tester, 1920);
+        tester.view.physicalSize = const Size(2880, 1720);
+        final cart = find.byKey(const ValueKey('pos-cart-panel'));
+        final checkout = find.byKey(const ValueKey('checkout'));
+        double? checkoutHeight;
+        for (final ratio in [1.0, 1.5, 2.0]) {
+          tester.view.devicePixelRatio = ratio;
+          await tester.pumpAndSettle();
+          expect(tester.getSize(cart).width * ratio, closeTo(585, .01));
+          final top = tester.getTopLeft(checkout);
+          final bottom = tester.getBottomLeft(checkout);
+          final height = (bottom.dy - top.dy) * ratio;
+          checkoutHeight ??= height;
+          expect(height, closeTo(checkoutHeight, .1));
+          expect(find.byKey(const ValueKey('pos-section-2')), findsNothing);
+        }
+        await tester.tap(find.byKey(const ValueKey('add-product-1')));
+        tester.view.physicalSize = const Size(1600, 1500);
+        await tester.pumpAndSettle();
+        expect(cart.hitTestable(), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('pos-section-2')));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(cart).width * 2, closeTo(585, .01));
+        expect(find.byKey(const ValueKey('cart-1')).hitTestable(), findsOneWidget);
+        expect(checkout.hitTestable(), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }, client);
+  });
 
   testWidgets('restock opens the sticker preview for the same variant and quantity', (
     tester,

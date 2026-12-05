@@ -1,6 +1,6 @@
 {
-  "version": "1.19.0",
-  "step": 35,
-  "slug": "standalone-migration",
-  "description_ar": "تحويل قاعدة الكاشير القديمة من مسار واحد دون الحاجة إلى قاعدة قالب"
+  "version": "1.19.1",
+  "step": 36,
+  "slug": "fixed-cart",
+  "description_ar": "تثبيت عرض سلة الكاشير على ويندوز وعرضها بتبويب في النوافذ الضيقة"
 }
