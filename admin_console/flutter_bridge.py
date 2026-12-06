@@ -273,7 +273,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                     kit = work / 'release'
                 else:
                     validate_native_release(root)
-                export_dir = root / 'dist' / 'customers' / identity / version / uuid.uuid4().hex[:12]
+                name = application_name(manifest)
+                export_dir = root / 'dist' / 'customers' / name / version / uuid.uuid4().hex[:12]
                 command = [python, str(kit / 'packaging/build_customer.py'), str(work)]
                 if kit == root:
                     command.extend(['--output-dir', str(export_dir)])
@@ -284,7 +285,6 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), check=False)
                 if built.returncode:
                     raise ValueError('تعذر بناء ملف التنصيب. راجع سجل البناء على جهاز الأدمن.')
-                name = application_name(manifest)
                 result = export_dir / (name + '-Setup.exe')
                 if kit != root:
                     installer = kit / 'dist' / 'customers' / name / result.name
