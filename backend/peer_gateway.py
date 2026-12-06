@@ -21,6 +21,8 @@ SHARED_API_PREFIXES = (
     '/api/roles',
     '/api/exports',
     '/api/settings',
+    '/api/inventory',
+    '/api/kitchen',
     '/api/support',
 )
 

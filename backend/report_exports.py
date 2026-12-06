@@ -15,7 +15,7 @@ SUMMARY = {
     'total_sales_count': 'عدد الطلبات', 'gross_sales': 'البيع قبل الخصم', 'total_discount': 'الخصومات',
     'total_revenue': 'صافي المبيعات', 'total_cost': 'كلفة البضاعة المباعة', 'gross_profit': 'الربح قبل المصاريف',
     'total_expenses': 'المصاريف التشغيلية', 'total_supply': 'شراء وتوريد المخزون', 'total_outflows': 'المصاريف والتوريد',
-    'final_net_profit': 'الربح أو الخسارة بعد المصاريف', 'salary_expenses': 'الرواتب المدفوعة',
+    'final_net_profit': 'الربح أو الخسارة بعد المصاريف', 'salary_expenses': 'الرواتب المدفوعة', 'kitchen_waste_cost': 'كلفة هدر المطبخ',
     'rent_expenses': 'الإيجارات المدفوعة', 'subscription_expenses': 'الاشتراكات المدفوعة',
     'fixed_expenses': 'الالتزامات الشهرية المدفوعة', 'profit': 'الربح الموجب', 'loss': 'الخسارة',
 }
@@ -61,7 +61,7 @@ def order_details(sales, costs, profits):
 def report_document(data):
     costs, profits = has_permission('financial.costs'), has_permission('financial.profit')
     excluded = set()
-    if not costs: excluded.update(['total_cost','total_supply','total_outflows','sales_less_outflows'])
+    if not costs: excluded.update(['total_cost','total_supply','total_outflows','sales_less_outflows','kitchen_waste_cost'])
     if not profits: excluded.update(['gross_profit','final_net_profit','profit','loss'])
     sections = [section('الملخص', ['البند', 'القيمة'], [[v, data['stats'].get(k, 0)] for k,v in SUMMARY.items() if k not in excluded]),
         *sale_sections(data['sales'], costs, profits),

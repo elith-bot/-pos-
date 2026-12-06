@@ -6,6 +6,7 @@ from models import db, CustomRole
 BUILTINS = {'cashier': 'كاشير', 'admin': 'مدير', 'owner': 'مالك', 'developer': 'مطور'}
 RANKS = {'cashier': 0, 'admin': 1, 'owner': 2, 'developer': 3}
 GROUPS = {
+ 'المخزن والمطبخ': {'inventory.view':'عرض المخزن والمواد', 'inventory.manage':'إضافة مواد أولية', 'inventory.supply':'توريد المواد وعرض التوريد', 'inventory.recipes':'تعديل وصفات وإعدادات تحضير المنتجات', 'kitchen.view':'عرض طلبات المطبخ', 'kitchen.send':'إرسال الطلبات للمطبخ', 'kitchen.prepare':'بدء التحضير وتجهيز الطلبات', 'kitchen.cancel':'إلغاء صنف من طلب مطبخ'},
  'المنتجات والمخزون': {'products.view':'عرض المنتجات', 'products.create':'إضافة منتج', 'products.edit':'تعديل منتج', 'products.delete':'حذف منتج', 'products.restock':'توريد المخزون', 'stock.history':'عرض سجل التوريد', 'products.print_labels':'طباعة ستيكرات الباركود', 'catalog.manage':'إدارة الفئات وأنواع القياسات'},
  'المبيعات والطاولات': {'sales.create':'إكمال البيع', 'sales.discount':'تطبيق الخصومات وتعديل المجاميع', 'sales.price':'تغيير سعر البيع', 'sales.view_all':'عرض طلبات جميع الموظفين', 'tables.view':'عرض الطاولات', 'tables.edit':'حفظ وتعديل طلب الطاولة', 'tables.create':'إضافة طاولات', 'tables.delete':'حذف طاولة'},
  'التقارير والتصدير': {'reports.view':'عرض الإحصائيات', 'financial.costs':'عرض أسعار الشراء والتكاليف', 'financial.profit':'عرض الأرباح والخسائر', 'exports.reports':'تصدير الإحصائيات', 'exports.orders':'تصدير الطلبات', 'exports.cart':'تصدير السلة'},
@@ -14,12 +15,14 @@ GROUPS = {
  'الموارد البشرية': {'hr.view':'عرض ملفات الموظفين والعقود', 'hr.edit':'إضافة وتعديل ملفات الموظفين والعقود', 'attendance.view':'عرض الحضور والإجازات', 'attendance.edit':'تسجيل وتعديل الحضور والإجازات', 'payroll.view':'عرض الرواتب', 'payroll.prepare':'إعداد الرواتب والمكافآت والخصومات', 'payroll.pay':'صرف الرواتب'},
 }
 CAPABILITIES = {key: label for group in GROUPS.values() for key, label in group.items()}
-BASE = {'products.view','sales.create','sales.discount','sales.price','tables.view','tables.edit','exports.orders','exports.cart'}
+BASE = {'products.view','sales.create','sales.discount','sales.price','tables.view','tables.edit','exports.orders','exports.cart','kitchen.send'}
 OWNER_ONLY = {'hr.view','hr.edit','attendance.view','attendance.edit','payroll.view','payroll.prepare','payroll.pay','fixed.view','fixed.edit','fixed.pay'}
 DEFAULTS = {'cashier': BASE, 'admin': set(CAPABILITIES)-OWNER_ONLY,
             'owner': set(CAPABILITIES)|{'roles.manage','settings.manage'},
             'developer': set(CAPABILITIES)|{'roles.manage','settings.manage','system.core'}}
 DEPENDENCIES = {
+ 'inventory.view': {'products.view'}, 'inventory.manage': {'inventory.view'}, 'inventory.supply': {'inventory.view','financial.costs'}, 'inventory.recipes': {'inventory.view','products.view'},
+ 'kitchen.send': {'products.view'}, 'kitchen.prepare': {'kitchen.view'}, 'kitchen.cancel': {'kitchen.view'},
  'products.create': {'products.view'}, 'products.edit': {'products.view'}, 'products.delete': {'products.view'}, 'products.restock': {'products.view','stock.history','financial.costs'}, 'products.print_labels': {'products.view'}, 'catalog.manage': {'products.view'},
  'sales.create': {'products.view'}, 'sales.discount': {'products.view'}, 'sales.price': {'products.view'},
  'tables.edit': {'tables.view','products.view'}, 'tables.create': {'tables.view'}, 'tables.delete': {'tables.view'},
@@ -67,6 +70,8 @@ def normalize_permissions(values):
         selected = expanded
 
 ENDPOINTS = {
+ 'inventory_materials':'inventory.view', 'inventory_add_material':'inventory.manage', 'inventory_supply':'inventory.supply', 'inventory_receipts':'inventory.supply', 'inventory_movements':'inventory.view', 'inventory_product':'inventory.recipes',
+ 'kitchen_send':'kitchen.send', 'kitchen_draft':'kitchen.send', 'kitchen_clear_draft':'kitchen.send', 'kitchen_orders':'kitchen.view',
  'register':'employees.create','get_users':'employees.view','update_user_role':'employees.roles','toggle_user_active':'employees.status','reset_employee_password':'employees.password',
  'get_products':'products.view','get_product_by_barcode':'products.view','create_product':'products.create','update_product':'products.edit','delete_product':'products.delete','restock_product':'products.restock','get_restock_history':'stock.history','label_printers':'products.print_labels','preview_product_sticker':'products.print_labels','print_product_stickers':'products.print_labels','catalog_categories':{'GET':'products.view','POST':'catalog.manage'},'catalog_category':{'PUT':'catalog.manage','DELETE':'catalog.manage'},'catalog_variant_types':{'GET':'products.view','POST':'catalog.manage'},'catalog_variant_type':{'PUT':'catalog.manage','DELETE':'catalog.manage'},
  'create_sale':'sales.create','get_sales':'sales.view_all','get_stats':'reports.view',
@@ -83,6 +88,7 @@ def allowed_endpoint(endpoint, method):
     if endpoint and endpoint.startswith('replication.'):
         return True
     if endpoint == 'system_settings': return method == 'GET' or has_permission('settings.manage')
+    if endpoint == 'kitchen_line': return has_permission('kitchen.prepare') or has_permission('kitchen.cancel')
     if endpoint and endpoint.startswith('remote_support.'):
         return has_permission('settings.manage')
     if endpoint in {'current_session','logout','change_password','my_contract','roles_catalog'}: return True

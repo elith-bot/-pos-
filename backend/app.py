@@ -22,6 +22,8 @@ from roles_api import install_roles
 from role_access import has_permission, role_exists, permissions_for, role_rank
 from licensing import install_licensing
 from system_settings import install_settings, get_settings
+from kitchen import (KitchenLine, KitchenProduct, configure_product, install_kitchen, product_has_open_prep,
+                     product_payloads)
 from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
@@ -39,6 +41,7 @@ def create_app(test_config=None):
     install_peer_gateway(app)
     install_security(app)
     install_settings(app)
+    install_kitchen(app)
     install_roles(app)
     install_hr_finance(app)
     app.register_blueprint(support_bp)
@@ -546,11 +549,10 @@ def create_app(test_config=None):
             q = q.filter(Product.selling_price >= min_price)
         if max_price is not None:
             q = q.filter(Product.selling_price <= max_price)
+        products = product_payloads(q.order_by(Product.id.desc()).all())
         if min_stock is not None:
-            q = q.filter(Product.stock_quantity >= min_stock)
-
-        products = q.order_by(Product.id.desc()).all()
-        return jsonify({'status': 'success', 'count': len(products), 'products': [p.to_dict() for p in products]})
+            products = [p for p in products if p['stock_quantity'] >= min_stock]
+        return jsonify({'status': 'success', 'count': len(products), 'products': products})
 
     @app.route('/api/products', methods=['POST'])
     def create_product():
@@ -565,8 +567,16 @@ def create_app(test_config=None):
         shared_prices = bool(data.get('shared_prices', True))
         variants_data = data.get('variants') or []
         create_as_separate = bool(data.get('create_variants_as_products', False))
+        prep_config = data.get('prep_config')
 
         try:
+            if prep_config is not None and (not isinstance(prep_config, dict) or not has_permission('inventory.recipes')):
+                raise ValueError('ليس لديك صلاحية حفظ إعدادات الوصفة.')
+            recipe_stock = bool(prep_config and prep_config.get('recipe_stock') is True)
+            if recipe_stock:
+                data['stock_quantity'] = 0
+                for draft in variants_data:
+                    draft['stock_quantity'] = 0
             _check_unique_barcode(barcode)
             if create_as_separate and (not has_variants or not variants_data):
                 raise ValueError('أضف قياساً واحداً على الأقل لإنشاء منتجات منفصلة.')
@@ -575,7 +585,7 @@ def create_app(test_config=None):
             if create_as_separate:
                 created = []
                 seen_barcodes = set()
-                for variant_data in variants_data:
+                for index, variant_data in enumerate(variants_data):
                     variant_name = str(variant_data.get('name') or '').strip()
                     if not variant_name:
                         continue
@@ -599,6 +609,9 @@ def create_app(test_config=None):
                     )
                     db.session.add(item)
                     db.session.flush()
+                    if prep_config is not None:
+                        recipes = prep_config.get('recipes') or {}
+                        configure_product(item, dict(prep_config, recipes={'0': recipes.get(str(index))}))
                     db.session.add(RestockHistory(product_id=item.id, quantity=item.stock_quantity,
                         purchase_price=item.purchase_price, note=f'رصيد أولي للقياس: {variant_name}',
                         created_at=item.created_at or datetime.utcnow()))
@@ -616,7 +629,7 @@ def create_app(test_config=None):
                     raise ValueError('أدخل أسماء القياسات قبل الحفظ.')
                 db.session.commit()
                 return jsonify({'status': 'success', 'message': f'تم إنشاء {len(created)} منتج منفصل للقياسات بنجاح',
-                                'products': [item.to_dict() for item in created]}), 201
+                                'products': product_payloads(created)}), 201
 
             product = Product(
                 name=name,
@@ -639,7 +652,11 @@ def create_app(test_config=None):
 
             if has_variants and variants_data:
                 _sync_product_variants(product, variants_data, shared_stock, shared_prices)
-        except ValueError as error:
+            if prep_config is not None:
+                db.session.flush()
+                db.session.expire(product, ['variants'])
+                configure_product(product, prep_config, indexed=True)
+        except (ValueError, TypeError, AttributeError) as error:
             db.session.rollback()
             return failure(str(error), 400)
 
@@ -665,7 +682,7 @@ def create_app(test_config=None):
             db.session.add(expense)
 
         db.session.commit()
-        return jsonify({'status': 'success', 'message': 'تم إضافة المنتج بنجاح', 'product': product.to_dict()}), 201
+        return jsonify({'status': 'success', 'message': 'تم إضافة المنتج بنجاح', 'product': product_payloads([product])[0]}), 201
 
     @app.route('/api/products/<int:product_id>', methods=['PUT'])
     def update_product(product_id):
@@ -675,6 +692,8 @@ def create_app(test_config=None):
 
         data = request.get_json() or {}
         try:
+            previous_variant_ids = {v.id for v in product.variants}
+            previous_is_weight = product.is_weight
             previous_stock = product.stock_quantity
             had_individual_stock = product.has_variants and not product.shared_stock and bool(product.variants)
             product.name = data.get('name', product.name)
@@ -707,6 +726,12 @@ def create_app(test_config=None):
             if 'variants' in data:
                 _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock), bool(product.shared_prices))
                 db.session.expire(product, ['variants'])
+            if previous_variant_ids != {v.id for v in product.variants} or previous_is_weight != product.is_weight:
+                rule = db.session.get(KitchenProduct, product.id)
+                if rule and rule.recipe_stock:
+                    raise ValueError('أوقف الاحتساب حسب الوصفة أولاً قبل تغيير القياسات أو وحدة البيع.')
+                if product_has_open_prep(product.id):
+                    raise ValueError('أكمل طلبات التحضير قبل تغيير القياسات أو وحدة البيع.')
             if product.has_variants and not product.shared_stock and not had_individual_stock:
                 if not product.variants:
                     raise ValueError('أضف قياساً واحداً على الأقل للمجموعة.')
@@ -714,7 +739,7 @@ def create_app(test_config=None):
                     raise ValueError(f'وزّع كامل الرصيد الحالي ({previous_stock:g}) على القياسات قبل الحفظ. استخدم التوريد لإضافة كمية جديدة.')
 
             db.session.commit()
-            return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product.to_dict()})
+            return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product_payloads([product])[0]})
         except ValueError as error:
             db.session.rollback()
             return failure(str(error), 400)
@@ -724,6 +749,9 @@ def create_app(test_config=None):
         product = Product.query.get(product_id)
         if not product:
             return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
+        rule = db.session.get(KitchenProduct, product_id)
+        if rule and rule.recipe_stock:
+            return failure('هذا المنتج يعتمد على الوصفة. ورّد المواد الأولية من المخزن.', 409)
 
         data = request.get_json() or {}
         try:
@@ -798,6 +826,9 @@ def create_app(test_config=None):
         if not product:
             return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
 
+        if product_has_open_prep(product_id):
+            return failure('أكمل أو ألغِ طلبات التحضير المفتوحة قبل حذف المنتج.', 409)
+        KitchenProduct.query.filter_by(product_id=product_id).delete()
         RestockHistory.query.filter_by(product_id=product_id).delete()
         db.session.delete(product)
         db.session.commit()
@@ -828,10 +859,12 @@ def create_app(test_config=None):
     def get_product_by_barcode(barcode):
         variant = ProductVariant.query.filter_by(barcode=barcode).first()
         if variant and variant.product:
-            return jsonify({'status': 'success', 'product': variant.product.to_dict(), 'variant': variant.to_dict()})
+            data = product_payloads([variant.product])[0]
+            selected = next(row for row in data['variants'] if row['id'] == variant.id)
+            return jsonify({'status': 'success', 'product': data, 'variant': selected})
         product = Product.query.filter_by(barcode=barcode).first()
         if product:
-            return jsonify({'status': 'success', 'product': product.to_dict()})
+            return jsonify({'status': 'success', 'product': product_payloads([product])[0]})
         return jsonify({'status': 'error', 'message': 'المنتج غير موجود'}), 404
 
     def _generate_product_barcode(category, *, variant=False, related=(), product_id=None):
@@ -1129,7 +1162,12 @@ def create_app(test_config=None):
         for e in operating_expenses:
             category = e.category or 'عام'
             expense_categories[category] = expense_categories.get(category, 0) + e.amount
-        final_net_profit = gross_profit - total_expenses
+        _, _, _, utc_start, utc_end, _, _ = report_window(request.args)
+        wasted = KitchenLine.query.filter(KitchenLine.wasted_at.is_not(None))
+        if utc_start and utc_end:
+            wasted = wasted.filter(KitchenLine.wasted_at >= utc_start, KitchenLine.wasted_at < utc_end)
+        waste_cost = wasted.with_entities(db.func.sum(KitchenLine.total_cost)).scalar() or 0
+        final_net_profit = gross_profit - total_expenses - waste_cost
         avg_order_value = (total_revenue / total_sales_count) if total_sales_count > 0 else 0.0
         profit_margin = ((gross_profit / total_revenue) * 100) if total_revenue > 0 else 0.0
 
@@ -1244,6 +1282,7 @@ def create_app(test_config=None):
                 'subscription_expenses': round(expense_categories.get('اشتراكات', 0), 2),
                 'fixed_expenses': round(sum(e.amount for e in operating_expenses if e.source == 'fixed'), 2),
                 'final_net_profit': round(final_net_profit, 2),
+                'kitchen_waste_cost': round(waste_cost, 2),
                 'average_order_value': round(avg_order_value, 2),
                 'profit_margin_pct': round(profit_margin, 1),
                 'total_items_sold': round(total_items_sold, 2),

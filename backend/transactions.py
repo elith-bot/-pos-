@@ -2,10 +2,13 @@
 import json
 import math
 from flask import request, jsonify, g
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from models import db, Product, ProductVariant, Sale, SaleItem, Table, ActiveOrder, ActiveOrderItem
 from security import failure
 from role_access import has_permission
+from kitchen import (current_ticket, ensure_sent_quantities, kitchen_enabled, lock_cart,
+                     sent_lines, settle_recipe_costs)
+from system_settings import get_settings
 
 def number(value):
     try:
@@ -50,14 +53,20 @@ def save_table_transaction(table_id):
     if not table:
         return failure('الطاولة غير موجودة.', 404)
     try:
+        lock_cart(table_id)
+        db.session.refresh(table)
         data = request.get_json() or {}
         items = normalized_items(data)
+        ticket, _ = current_ticket(table_id)
+        ensure_sent_quantities(items, sent_lines(ticket))
         extra_discount = number(data.get('global_discount', 0))
         total = sum((p - d) * q for _, _, _, p, d, q in items) - extra_discount
         if total < 0:
             raise ValueError('الخصم أكبر من مجموع الطلب.')
         order = ActiveOrder.query.filter_by(table_id=table_id).first()
         if not items:
+            if ticket:
+                ticket.active_key = None
             if order:
                 db.session.delete(order)
             table.is_active = False
@@ -90,6 +99,9 @@ def save_table_transaction(table_id):
         table.is_active = True
         db.session.commit()
         return jsonify(status='success')
+    except (OperationalError, IntegrityError):
+        db.session.rollback()
+        return failure('تغيّر الطلب على جهاز آخر. أعد المحاولة.', 409)
     except (ValueError, TypeError, AttributeError) as error:
         db.session.rollback()
         return failure(str(error), 400)
@@ -105,22 +117,35 @@ def create_sale_transaction():
             return failure('معرّف البيع مستخدم بالفعل.', 409)
         return jsonify(status='success', sale=existing.to_dict())
     try:
+        table_id = data.get('table_id')
+        if table_id is not None and (type(table_id) is not int or table_id < 1):
+            raise ValueError('الطاولة غير صالحة.')
+        lock_cart(table_id)
+        existing = Sale.query.filter_by(checkout_key=key).first()
+        if existing:
+            db.session.rollback()
+            if existing.cashier_id != g.current_user.id:
+                return failure('معرّف البيع مستخدم بالفعل.', 409)
+            return jsonify(status='success', sale=existing.to_dict())
         items = normalized_items(data)
         if not items:
             raise ValueError('السلة فارغة.')
         discount = number(data.get('global_discount', 0))
-        table_id = data.get('table_id')
         table = db.session.get(Table, table_id) if table_id else None
         if table_id and (not table or not table.is_active):
             return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
         gross = sum(price * effective for _, _, _, price, _, effective in items)
         item_discounts = sum(d * q for _, _, _, _, d, q in items)
-        cost = sum((variant.purchase_price if variant else product.purchase_price) * q for product, variant, _, _, _, q in items)
         revenue = gross - item_discounts - discount
         if gross == item_discounts and discount != 0:
             raise ValueError('لا يمكن توزيع تعديل المجموع على طلب قيمته صفر.')
         if revenue < 0:
             raise ValueError('الخصم أكبر من مجموع الطلب.')
+        ticket, recipe_costs = settle_recipe_costs(items, table_id, kitchen_enabled(get_settings()))
+        def unit_cost(product, variant):
+            return recipe_costs.get((product.id, variant.id if variant else 0),
+                                    variant.purchase_price if variant else product.purchase_price)
+        cost = sum(unit_cost(product, variant) * q for product, variant, _, _, _, q in items)
         sale = Sale(checkout_key=key, cashier_id=g.current_user.id,
             order_type='table' if table else 'direct',
             table_name=(table.name or f'طاولة {table.table_number}') if table else None,
@@ -129,10 +154,15 @@ def create_sale_transaction():
             total_discount=item_discounts + discount, net_profit=revenue - cost)
         db.session.add(sale)
         db.session.flush()
+        if ticket:
+            ticket.sale_id = sale.id
+            ticket.active_key = None
         for product, variant, qty, price, line_discount, effective in items:
             display_name = f"{product.name} ({variant.name})" if variant else product.name
-            purchase_price = variant.purchase_price if variant else product.purchase_price
-            if variant and not product.shared_stock:
+            purchase_price = unit_cost(product, variant)
+            if (product.id, variant.id if variant else 0) in recipe_costs:
+                pass
+            elif variant and not product.shared_stock:
                 changed = db.session.execute(db.update(ProductVariant).where(
                     ProductVariant.id == variant.id, ProductVariant.stock_quantity >= qty
                 ).values(stock_quantity=ProductVariant.stock_quantity - qty))
@@ -164,7 +194,7 @@ def create_sale_transaction():
             table.is_active = False
         db.session.commit()
         return jsonify(status='success', sale=sale.to_dict()), 201
-    except IntegrityError:
+    except (IntegrityError, OperationalError):
         db.session.rollback()
         existing = Sale.query.filter_by(checkout_key=key, cashier_id=g.current_user.id).first()
         if existing:

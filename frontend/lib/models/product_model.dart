@@ -7,6 +7,7 @@ class ProductVariantModel {
   final double purchasePrice;
   final double sellingPrice;
   final double stockQuantity;
+  final double? physicalStockQuantity;
   final String imageUrl;
   final String description;
   final String customImageUrl;
@@ -21,6 +22,7 @@ class ProductVariantModel {
     this.purchasePrice = 0.0,
     this.sellingPrice = 0.0,
     this.stockQuantity = 0.0,
+    this.physicalStockQuantity,
     this.imageUrl = '',
     this.description = '',
     this.customImageUrl = '',
@@ -44,6 +46,8 @@ class ProductVariantModel {
       purchasePrice: (json['purchase_price'] ?? 0.0).toDouble(),
       sellingPrice: (json['selling_price'] ?? 0.0).toDouble(),
       stockQuantity: (json['stock_quantity'] ?? 0.0).toDouble(),
+      physicalStockQuantity: (json['physical_stock_quantity'] as num?)
+          ?.toDouble(),
       imageUrl: json['image_url'] ?? '',
       description: json['description'] ?? '',
       customImageUrl: json['custom_image_url'] ?? '',
@@ -75,6 +79,10 @@ class ProductModel {
   final double sellingPrice;
   final double unitProfit;
   final double stockQuantity;
+  final double? physicalStockQuantity;
+  final bool? physicalSharedStock;
+  final bool recipeStock;
+  final bool needsPrep;
   final String category;
   final String barcode;
   final bool isWeight;
@@ -95,6 +103,10 @@ class ProductModel {
     required this.sellingPrice,
     required this.unitProfit,
     required this.stockQuantity,
+    this.physicalStockQuantity,
+    this.physicalSharedStock,
+    this.recipeStock = false,
+    this.needsPrep = false,
     required this.category,
     required this.barcode,
     required this.isWeight,
@@ -126,6 +138,11 @@ class ProductModel {
       sellingPrice: (json['selling_price'] ?? 0.0).toDouble(),
       unitProfit: (json['unit_profit'] ?? 0.0).toDouble(),
       stockQuantity: (json['stock_quantity'] ?? 0).toDouble(),
+      physicalStockQuantity: (json['physical_stock_quantity'] as num?)
+          ?.toDouble(),
+      physicalSharedStock: json['physical_shared_stock'] as bool?,
+      recipeStock: json['recipe_stock'] == true,
+      needsPrep: json['needs_prep'] == true,
       category: json['category'] ?? 'عام',
       barcode: json['barcode'] ?? '',
       isWeight: json['is_weight'] ?? false,

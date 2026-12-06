@@ -110,6 +110,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
             hours = int(hours)
         settings.update(business_name=profile['name'], business_phone=profile['phone'],
                         business_address=profile['address'], tabs=settings['tabs'] | tabs,
+                        kitchen_enabled=info.get('kitchen_enabled', previous.get('kitchen_enabled', settings['kitchen_enabled'])
+                                                 if mode == previous['business_type'] else settings['kitchen_enabled']),
                         session_hours=hours)
         return validate_settings(settings)
 
@@ -170,7 +172,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                                roles=profile.get('roles', edition.get('roles', default_roles)),
                                online=bool(edition.get('activation_relay')), topology=edition.get('topology')))
         return jsonify(customers=result, versions=list(release_catalog()), presets=list(PRESETS),
-                       activity=dict(presets=[dict(id=k, label=v, tabs=preset(k)['tabs']) for k, v in PRESETS.items()],
+                       activity=dict(presets=[dict(id=k, label=v, tabs=preset(k)['tabs'], kitchen_enabled=k == 'restaurant') for k, v in PRESETS.items()],
                                      tabs=[dict(id=k, label=v) for k, v in TAB_LABELS.items()],
                                      role_groups=[dict(label=k, permissions=v) for k, v in GROUPS.items()],
                                      roles=default_roles),
@@ -260,6 +262,12 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                 manifest = dict(edition, customer=customer,
                                 settings=profile.get('settings', edition['settings']),
                                 roles=profile.get('roles', edition.get('roles', default_roles)))
+                if tuple(map(int, version.split('.'))) < (1, 25, 0):
+                    settings = {k: v for k, v in manifest['settings'].items() if k != 'kitchen_enabled'}
+                    settings['tabs'] = {k: v for k, v in settings['tabs'].items() if k != 'inventory'}
+                    manifest['settings'] = settings
+                    manifest['roles'] = [dict(role, permissions=[p for p in role['permissions']
+                        if not p.startswith(('inventory.', 'kitchen.'))]) for role in manifest['roles']]
             python = shutil.which('python') if FROZEN else sys.executable
             if not python:
                 raise ValueError('يلزم Python وأدوات البناء على جهاز التصدير.')

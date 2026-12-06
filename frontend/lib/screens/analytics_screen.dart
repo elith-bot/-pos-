@@ -781,6 +781,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                   Icons.account_balance,
                                   AppColors.warning,
                                 ),
+                                if (appPermissions.canViewPurchasePrice &&
+                                    ((stats['kitchen_waste_cost'] as num?) ?? 0) > 0)
+                                  card(
+                                    'هدر المطبخ',
+                                    money(stats['kitchen_waste_cost']),
+                                    Icons.delete_outline,
+                                    AppColors.warning,
+                                  ),
                                 card(
                                   'عدد الطلبات',
                                   '${stats['total_sales_count'] ?? 0}',

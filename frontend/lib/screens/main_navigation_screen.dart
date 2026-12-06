@@ -14,6 +14,7 @@ import 'hr_screen.dart';
 import 'exports_screen.dart';
 import 'activation_screen.dart';
 import 'support_screen.dart';
+import 'inventory_kitchen_screen.dart';
 import '../services/system_settings_service.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -35,6 +36,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       if (appPermissions.has('products.view') ||
           appPermissions.has('tables.view'))
         ('المبيعات والطاولات', Icons.point_of_sale, PosScreen(key: _posKey)),
+      if (appPermissions.has('inventory.view') ||
+          appPermissions.has('kitchen.view'))
+        (
+          'المخزن والمطبخ',
+          Icons.inventory_2_outlined,
+          const InventoryKitchenScreen(),
+        ),
       if (appPermissions.canManageExpenses)
         (
           'المصاريف',
@@ -56,6 +64,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   String _tabKey(Widget page) => page is PosScreen
       ? 'sales'
+      : page is InventoryKitchenScreen
+      ? 'inventory'
       : page is ExpensesScreen
       ? 'expenses'
       : page is AnalyticsScreen
@@ -65,7 +75,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       : 'settings';
   List<int> get _visible => [
     for (var i = 0; i < _pages.length; i++)
-      if (SystemSettingsService.visible(_tabKey(_pages[i].$3))) i,
+      if (SystemSettingsService.visible(_tabKey(_pages[i].$3)) &&
+          (_pages[i].$3 is! InventoryKitchenScreen || appPermissions.has('inventory.view') ||
+              SystemSettingsService.kitchenEnabled)) i,
   ];
   void _settingsChanged() {
     if (!mounted) return;
@@ -124,6 +136,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _selected = index;
       _visited.add(index);
     });
+    if (_pages[index].$3 is PosScreen)
+      await _posKey.currentState?.refreshWorkStock();
   }
 
   Future<void> _logout() async {
@@ -135,7 +149,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('تسجيل الخروج؟'),
         content: const Text(
-          'طلبات الطاولات محفوظة. سلة البيع المباشر غير المكتملة ستُترك عند تسجيل الخروج.',
+          'طلبات الطاولات والطلبات المرسلة للمطبخ محفوظة. سلة البيع المباشر غير المرسلة ستُترك عند تسجيل الخروج.',
         ),
         actions: [
           TextButton(

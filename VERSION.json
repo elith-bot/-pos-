@@ -1,6 +1,6 @@
 {
-  "version": "1.24.1",
-  "step": 45,
-  "slug": "named-customer-exports",
-  "description_ar": "استخدام اسم الكاشير لمجلد تصدير الزبون"
+  "version": "1.25.0",
+  "step": 46,
+  "slug": "inventory-kitchen",
+  "description_ar": "المخزن والمطبخ والوصفات وتوريد المواد الأولية"
 }

@@ -375,6 +375,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             _settings['business_type'] = value;
                             _settings['tabs']['tables'] =
                                 value == 'restaurant' || value == 'general';
+                            if (value == 'restaurant') {
+                              _settings['tabs']['inventory'] = true;
+                              _settings['kitchen_enabled'] = true;
+                            }
                             if (_settings['tabs']['tables'] == true)
                               _settings['tabs']['sales'] = true;
                           }),
@@ -405,6 +409,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               if (tab.key == 'tables' && value)
                                 _settings['tabs']['sales'] = true;
                             }),
+                    ),
+                  if (_settings['tabs']['inventory'] == true)
+                    SwitchListTile(
+                      title: const Text('إظهار قسم المطبخ'),
+                      value: _settings['kitchen_enabled'] == true,
+                      onChanged: _busy
+                          ? null
+                          : (show) => setState(() => _settings['kitchen_enabled'] = show),
                     ),
                 ],
               ),

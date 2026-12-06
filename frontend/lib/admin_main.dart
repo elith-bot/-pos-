@@ -506,6 +506,7 @@ class _CustomerFormState extends State<CustomerForm> {
   bool saving = false;
   String? saveError;
   late String preset;
+  late bool kitchenEnabled;
   late Map<String, bool> tabs;
   late List<Map<String, dynamic>> presets;
   late List<Map<String, dynamic>> roles;
@@ -544,6 +545,7 @@ class _CustomerFormState extends State<CustomerForm> {
       'preset': preset,
       'session_hours': int.parse(values['session_hours']!),
       if (tabs.isNotEmpty) 'tabs': tabs,
+      'kitchen_enabled': kitchenEnabled,
       if (roles.isNotEmpty) 'roles': roles,
       'online': online,
     };
@@ -574,6 +576,9 @@ class _CustomerFormState extends State<CustomerForm> {
       widget.activity['presets'] as List? ?? [],
     );
     preset = settings['business_type'] as String? ?? 'supermarket';
+    kitchenEnabled = widget.item == null
+        ? preset == 'restaurant'
+        : settings['kitchen_enabled'] == true;
     tabs = Map<String, bool>.from(
       settings['tabs'] as Map? ?? presetTabs(preset),
     );
@@ -642,6 +647,13 @@ class _CustomerFormState extends State<CustomerForm> {
         ],
       ),
       const SizedBox(height: 12),
+      if (tabs['inventory'] == true)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('إظهار قسم المطبخ'),
+          value: kitchenEnabled,
+          onChanged: (value) => setState(() => kitchenEnabled = value),
+        ),
       if (roles.isNotEmpty)
         InputDecorator(
           decoration: const InputDecoration(labelText: 'الدور'),
@@ -852,6 +864,7 @@ class _CustomerFormState extends State<CustomerForm> {
                           onChanged: (value) => setState(() {
                             preset = value!;
                             tabs = Map<String, bool>.from(presetTabs(preset));
+                            kitchenEnabled = preset == 'restaurant';
                           }),
                         ),
                       TextFormField(

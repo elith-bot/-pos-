@@ -87,7 +87,7 @@ def install_security(app):
         if getattr(g, 'current_user', None) and response.is_json:
             hidden = set()
             if not has_permission('financial.costs'):
-                hidden.update({'purchase_price','unit_purchase_price','total_purchase_cost','total_cost','total_supply','total_outflows','sales_less_outflows'})
+                hidden.update({'purchase_price','unit_purchase_price','total_purchase_cost','total_cost','total_supply','total_outflows','sales_less_outflows','kitchen_waste_cost'})
             if not has_permission('financial.profit'):
                 hidden.update({'unit_profit','profit','net_profit','gross_profit','final_net_profit','profit_margin_pct','loss'})
             def clean(value):

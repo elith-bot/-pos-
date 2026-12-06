@@ -9,10 +9,11 @@ from security import failure
 DEFAULTS = {
     'business_name': 'نظام الكاشير والمبيعات', 'business_phone': '', 'business_address': '',
     'business_type': 'general',
-    'tabs': {'sales': True, 'tables': True, 'expenses': True, 'analytics': True, 'employees': True},
+    'tabs': {'sales': True, 'tables': True, 'expenses': True, 'analytics': True, 'employees': True, 'inventory': False},
+    'kitchen_enabled': False,
     'session_hours': 12,
 }
-TAB_LABELS = {'sales':'المبيعات', 'tables':'الطاولات', 'expenses':'المصاريف', 'analytics':'الإحصائيات', 'employees':'الموظفون'}
+TAB_LABELS = {'sales':'المبيعات', 'tables':'الطاولات', 'expenses':'المصاريف', 'analytics':'الإحصائيات', 'employees':'الموظفون', 'inventory':'المخزن والمطبخ'}
 PRESETS = {'general': 'نشاط عام', 'restaurant': 'مطعم أو مقهى', 'supermarket': 'سوبر ماركت', 'retail': 'متجر تجزئة'}
 
 
@@ -29,6 +30,8 @@ def preset(name):
     value = copy.deepcopy(DEFAULTS)
     value['business_type'] = name
     value['tabs']['tables'] = name in {'general', 'restaurant'}
+    value['tabs']['inventory'] = name == 'restaurant'
+    value['kitchen_enabled'] = name == 'restaurant'
     return value
 
 
@@ -44,8 +47,11 @@ def validate_settings(value):
     if not result['business_name'] or result['business_type'] not in PRESETS:
         raise ValueError('اسم النشاط ونوعه مطلوبان.')
     tabs = result['tabs']
-    if not isinstance(tabs, dict) or set(tabs) != set(TAB_LABELS) or any(type(v) is not bool for v in tabs.values()):
+    if not isinstance(tabs, dict) or set(tabs) not in (set(TAB_LABELS), set(TAB_LABELS) - {'inventory'}) or any(type(v) is not bool for v in tabs.values()):
         raise ValueError('إعدادات التبويبات غير صالحة.')
+    result['tabs'] = {'inventory': False, **tabs}
+    if type(result['kitchen_enabled']) is not bool:
+        raise ValueError('إعداد المطبخ غير صالح.')
     if tabs['tables'] and not tabs['sales']:
         raise ValueError('أظهر تبويب المبيعات لاستخدام الطاولات.')
     if type(result['session_hours']) is not int or not 1 <= result['session_hours'] <= 72:
@@ -81,6 +87,10 @@ def install_settings(app):
                     return failure('تغيرت الإعدادات. أعد تحميلها.', 409)
             else:
                 db.session.add(SystemSettings(id=1, value=json.dumps(value), revision=1))
+            from kitchen import kitchen_enabled, open_kitchen_work
+            if not kitchen_enabled(value) and open_kitchen_work():
+                db.session.rollback()
+                return failure('أكمل أو ألغِ طلبات المطبخ قبل إخفائه.', 409)
             db.session.commit()
             return jsonify(settings=value, revision=expected + 1)
         except (ValueError, TypeError) as error:

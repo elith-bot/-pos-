@@ -4,7 +4,13 @@ import 'api_service.dart';
 class SystemSettingsService {
   static final revision = ValueNotifier<int>(0);
   static Map<String, dynamic> values = {};
-  static bool visible(String tab) => (values['tabs'] as Map?)?[tab] != false;
+  static bool visible(String tab) {
+    final enabled = (values['tabs'] as Map?)?[tab];
+    return tab == 'inventory' ? enabled == true : enabled != false;
+  }
+
+  static bool get kitchenEnabled =>
+      visible('inventory') && values['kitchen_enabled'] == true;
   static String get businessName =>
       values['business_name'] as String? ?? 'نظام الكاشير والمبيعات';
   static void apply(Map<String, dynamic> data) {

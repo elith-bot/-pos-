@@ -42,6 +42,7 @@ class PermissionsService {
       'tables.edit',
       'exports.orders',
       'exports.cart',
+      'kitchen.send',
     }.contains(key))
       return true;
     return rank >= 1;
