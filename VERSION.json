@@ -1,6 +1,6 @@
 {
-  "version": "1.22.0",
-  "step": 40,
-  "slug": "flutter-admin",
-  "description_ar": "لوحة أدمن Flutter وإدارة الزبائن والإصدارات والتفعيل"
+  "version": "1.22.1",
+  "step": 41,
+  "slug": "admin-form-sections",
+  "description_ar": "ترتيب أقسام استمارة الزبون في لوحة الأدمن"
 }

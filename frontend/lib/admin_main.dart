@@ -455,100 +455,150 @@ class _CustomerFormState extends State<CustomerForm> {
     onSaved: (value) => values[key] = value ?? '',
   );
 
+  Widget section(String title, double fieldWidth, List<Widget> fields) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(title, style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final child in fields)
+                      SizedBox(width: fieldWidth, child: child),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون'),
-    content: SizedBox(
-      width: 540,
-      child: SingleChildScrollView(
-        child: Form(
-          key: form,
-          child: Column(
-            children:
-                [
-                      field('customer_name', 'اسم الزبون', required: true),
-                      field('name', 'اسم النشاط', required: true),
-                      field('phone', 'الهاتف'),
-                      field('address', 'العنوان'),
-                      field('email', 'البريد الإلكتروني'),
-                      field('subscription', 'الاشتراك'),
-                      field('notes', 'الملاحظات'),
-                      if (widget.item == null) ...[
-                        field('owner_name', 'اسم المالك', required: true),
-                        field(
-                          'owner_phone',
-                          'هاتف المالك لتسجيل الدخول',
-                          required: true,
-                        ),
-                        field(
-                          'password',
-                          'كلمة مرور المالك',
-                          required: true,
-                          secret: true,
-                        ),
-                        field('vendor_name', 'اسم المجهّز'),
-                        DropdownButtonFormField<String>(
-                          initialValue: preset,
-                          decoration: const InputDecoration(
-                            labelText: 'نوع النشاط',
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'general',
-                              child: Text('نشاط عام'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'restaurant',
-                              child: Text('مطعم أو مقهى'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'supermarket',
-                              child: Text('سوبر ماركت'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'retail',
-                              child: Text('متجر تجزئة'),
-                            ),
-                          ],
-                          onChanged: (value) => setState(() => preset = value!),
-                        ),
-                        if (widget.onlineAvailable)
-                          SwitchListTile(
-                            title: const Text('تفعيل أونلاين'),
-                            value: online,
-                            onChanged: (value) =>
-                                setState(() => online = value),
-                          ),
-                      ],
-                    ]
-                    .map(
-                      (child) => Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: child,
+  Widget build(BuildContext context) {
+    const horizontalInset = 16.0;
+    const contentPadding = 24.0;
+    final width =
+        (MediaQuery.sizeOf(context).width -
+                2 * (horizontalInset + contentPadding))
+            .clamp(0.0, 680.0)
+            .toDouble();
+    final innerWidth = (width - 24).clamp(0.0, width).toDouble();
+    final fieldWidth = width >= 570 ? (innerWidth - 12) / 2 : innerWidth;
+    final creating = widget.item == null;
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: horizontalInset,
+        vertical: 24,
+      ),
+      contentPadding: const EdgeInsets.fromLTRB(
+        contentPadding,
+        16,
+        contentPadding,
+        0,
+      ),
+      title: Text(widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون'),
+      content: SizedBox(
+        width: width,
+        child: SingleChildScrollView(
+          child: Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                section('معلومات الزبون', fieldWidth, [
+                  field('customer_name', 'اسم الزبون', required: true),
+                  field('phone', 'الهاتف'),
+                  field('address', 'العنوان'),
+                  field('notes', 'الملاحظات'),
+                  field('email', 'البريد الإلكتروني'),
+                  field('subscription', 'الاشتراك'),
+                ]),
+                if (creating)
+                  section('معلومات المالك والأدمن — الحساب الأول', fieldWidth, [
+                    field('owner_name', 'اسم المالك', required: true),
+                    field(
+                      'owner_phone',
+                      'هاتف المالك لتسجيل الدخول',
+                      required: true,
+                    ),
+                    field(
+                      'password',
+                      'كلمة مرور المالك',
+                      required: true,
+                      secret: true,
+                    ),
+                  ]),
+                section('معلومات الكاشير وإعداداته الافتراضية', fieldWidth, [
+                  field('name', 'اسم النشاط', required: true),
+                  if (creating) ...[
+                    field('vendor_name', 'اسم المجهّز'),
+                    DropdownButtonFormField<String>(
+                          isExpanded: true,
+                      initialValue: preset,
+                      decoration: const InputDecoration(
+                        labelText: 'نوع النشاط',
                       ),
-                    )
-                    .toList(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'general',
+                          child: Text('نشاط عام'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'restaurant',
+                          child: Text('مطعم أو مقهى'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'supermarket',
+                          child: Text('سوبر ماركت'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'retail',
+                          child: Text('متجر تجزئة'),
+                        ),
+                      ],
+                      onChanged: (value) => setState(() => preset = value!),
+                    ),
+                  ],
+                ]),
+                if (creating && widget.onlineAvailable)
+                  section('التفعيل', innerWidth, [
+                    SwitchListTile(
+                      title: const Text('تفعيل أونلاين'),
+                      value: online,
+                      onChanged: (value) => setState(() => online = value),
+                    ),
+                  ]),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('إلغاء'),
-      ),
-      FilledButton(
-        onPressed: () {
-          if (!form.currentState!.validate()) return;
-          form.currentState!.save();
-          Navigator.pop(context, {
-            ...values,
-            'preset': preset,
-            'online': online,
-          });
-        },
-        child: const Text('حفظ'),
-      ),
-    ],
-  );
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (!form.currentState!.validate()) return;
+            form.currentState!.save();
+            Navigator.pop(context, {
+              ...values,
+              'preset': preset,
+              'online': online,
+            });
+          },
+          child: const Text('حفظ'),
+        ),
+      ],
+    );
+  }
 }
