@@ -18,7 +18,7 @@ from compile_backend import compile_backend
 from native_release import validate_native_release
 
 
-def build(edition, compiler=None):
+def build(edition, compiler=None, output_dir=None):
     edition = Path(edition).resolve()
     public_key = (edition / 'license-public.pem').read_bytes()
     manifest = verify((edition / 'deployment.pos').read_text(encoding='utf-8'), public_key, 'deployment')
@@ -74,7 +74,7 @@ def build(edition, compiler=None):
     packaged = work / 'dist' / 'POSCashier'
     (packaged / 'POSCashier.exe').rename(packaged / (display_name + '.exe'))
     (native_folder / 'starter_app.exe').rename(native_folder / (display_name + '.exe'))
-    output = ROOT / 'dist' / 'customers' / display_name
+    output = Path(output_dir).resolve() if output_dir else ROOT / 'dist' / 'customers' / display_name
     output.mkdir(parents=True, exist_ok=True)
     # Customer strings are never interpolated into installer directives or shell commands.
     script = work / 'installer.iss'
@@ -112,5 +112,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('edition', type=Path)
     parser.add_argument('--iscc')
+    parser.add_argument('--output-dir', type=Path)
     args = parser.parse_args()
-    print(build(args.edition, args.iscc))
+    print(build(args.edition, args.iscc, args.output_dir))

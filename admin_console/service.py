@@ -1,6 +1,7 @@
 """Offline vendor operations. Never include this directory in customer installers."""
 import json
 import re
+import secrets
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,6 +11,7 @@ from werkzeug.security import generate_password_hash
 from license_protocol import sign, verify, public_pem, parse_request, LicenseError
 from system_settings import validate_settings
 from role_access import normalize_permissions, BUILTINS
+from activation_transport import relay_url
 
 
 def create_key(path, password):
@@ -59,7 +61,8 @@ def _validate_topology(topology):
                 server_edition_id=server_edition_id, server_address=server_address.strip())
 
 
-def create_edition(output_root, key, customer, owner, settings, roles, vendor_name="", topology=None):
+def create_edition(output_root, key, customer, owner, settings, roles, vendor_name="", topology=None,
+                   online_url=None):
     for field in ['name', 'phone', 'address', 'notes']:
         if not isinstance(customer.get(field), str) or len(customer[field]) > 2000:
             raise ValueError('بيانات الزبون غير صالحة.')
@@ -87,6 +90,9 @@ def create_edition(output_root, key, customer, owner, settings, roles, vendor_na
                    settings=validate_settings(settings), roles=validated_roles,
                    topology=_validate_topology(topology or dict(mode='standalone', group_id=uuid.uuid4().hex, terminal_name='كاشير مستقل')))
     folder = Path(output_root) / payload['edition_id']
+    payload['activation_relay'] = None
+    if online_url:
+        payload['activation_relay'] = {'url': relay_url(online_url), 'secret': secrets.token_urlsafe(32)}
     folder.mkdir(parents=True, exist_ok=False)
     (folder / 'deployment.pos').write_text(sign(payload, key), encoding='utf-8')
     (folder / 'license-public.pem').write_bytes(public_pem(key))

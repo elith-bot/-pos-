@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/api_service.dart';
@@ -8,12 +10,14 @@ class ActivationScreen extends StatefulWidget {
   @override
   State<ActivationScreen> createState() => _ActivationScreenState();
 }
-
 class _ActivationScreenState extends State<ActivationScreen> {
   final token = TextEditingController();
   Map<String, dynamic>? status;
   String? error;
   bool busy = false;
+  bool checkingOnline = false;
+  String? onlineMessage;
+  Timer? onlineTimer;
   @override
   void initState() {
     super.initState();
@@ -22,6 +26,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
 
   @override
   void dispose() {
+    onlineTimer?.cancel();
     token.dispose();
     super.dispose();
   }
@@ -41,11 +46,45 @@ class _ActivationScreenState extends State<ActivationScreen> {
         );
       } else {
         setState(() => status = value);
+        if (value['online_available'] == true) {
+          unawaited(checkOnline());
+          onlineTimer ??= Timer.periodic(const Duration(seconds: 12), (_) {
+            if (!busy) unawaited(checkOnline());
+          });
+        }
       }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> checkOnline() async {
+    if (checkingOnline) return;
+    checkingOnline = true;
+    try {
+      final value = await ApiService.businessRequest(
+        '/api/license/online',
+        method: 'POST',
+      );
+      if (!mounted) return;
+      if (value['active'] == true && !busy) {
+        onlineTimer?.cancel();
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const AuthScreen()),
+        );
+      } else if (value['active'] != true) {
+        setState(() => onlineMessage = '${value['message'] ?? ''}');
+      }
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => onlineMessage = 'يمكنك التفعيل أوفلاين إذا تعذر الاتصال.',
+        );
+    } finally {
+      checkingOnline = false;
     }
   }
 
@@ -94,6 +133,13 @@ class _ActivationScreenState extends State<ActivationScreen> {
               ),
               const SizedBox(height: 16),
               Text('${status?['message'] ?? ''}'),
+              if (status?['online_available'] == true)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    onlineMessage ?? 'جاري إرسال طلب التفعيل للأدمن…',
+                  ),
+                ),
               if (status?['request_code'] != null) ...[
                 SelectableText(
                   '${status!['request_code']}',

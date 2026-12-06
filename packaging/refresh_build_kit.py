@@ -1,16 +1,44 @@
 """Refresh the installed vendor build kit without replacing the admin executable."""
 import argparse
 import json
+import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from native_release import WINDOWS_RELEASE, validate_native_release
+
+
+def archive_previous_kit(kit, next_version):
+    file = kit / 'VERSION.json'
+    if not file.is_file():
+        return
+    current = json.loads(file.read_text(encoding='utf-8'))['version']
+    if current == next_version or not re.fullmatch(r'\d+\.\d+\.\d+', current):
+        return
+    archive = kit / 'release-kits' / current
+    if archive.exists():
+        return
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='pos-kit-', dir=archive.parent) as directory:
+        stage = Path(directory) / 'release'
+        stage.mkdir()
+        for name in ('backend', 'packaging'):
+            (stage / name).mkdir()
+            for source in (kit / name).iterdir():
+                if source.is_file() and source.suffix in {'.py', '.txt', '.bat'}:
+                    shutil.copy2(source, stage / name / source.name)
+        for name in (WINDOWS_RELEASE, 'frontend/assets/fonts'):
+            shutil.copytree(kit / name, stage / name)
+        shutil.copy2(file, stage / file.name)
+        stage.rename(archive)
 
 
 def refresh_build_kit(root, kit):
     release = validate_native_release(root)
     version_file = root / 'VERSION.json'
     version = json.loads(version_file.read_text(encoding='utf-8'))
+    archive_previous_kit(kit, version['version'])
     proof = json.loads((release / 'protection.json').read_text(encoding='utf-8'))
     marker = kit / WINDOWS_RELEASE / 'kit-release.json'
     # A partial copy must not appear ready to the installer builder.

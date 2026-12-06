@@ -1,6 +1,6 @@
 {
-  "version": "1.21.1",
-  "step": 39,
-  "slug": "migration-uac",
-  "description_ar": "طلب صلاحية المسؤول عند فتح واجهة تحويل قاعدة الكاشير على ويندوز"
+  "version": "1.22.0",
+  "step": 40,
+  "slug": "flutter-admin",
+  "description_ar": "لوحة أدمن Flutter وإدارة الزبائن والإصدارات والتفعيل"
 }

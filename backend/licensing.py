@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 from flask import jsonify, request
+from activation_transport import relay_call
 from hardware_identity import hardware_fingerprint
 from license_protocol import LicenseError, verify, check_binding, make_request
 
@@ -101,7 +102,7 @@ def install_licensing(app):
             if group_id and client_group != group_id:
                 return jsonify(status='error', code='unauthorized_terminal', message='هذا الجهاز غير مصرح له بالاتصال بسيرفر هذا المحل.'), 403
 
-        if request.endpoint in {'license_status', 'activate_license', 'health_check'}:
+        if request.endpoint in {'license_status', 'activate_license', 'activate_license_online', 'health_check'}:
             return None
 
         current = status()
@@ -114,9 +115,33 @@ def install_licensing(app):
         if manager:
             try:
                 current['request_code'] = make_request(manager.edition_id, manager.fingerprint())
+                current['online_available'] = bool(manager.deployment.get('activation_relay'))
             except LicenseError as error:
                 current['message'] = str(error)
         return jsonify(current)
+
+    @app.post('/api/license/online')
+    def activate_license_online():
+        origin = request.headers.get('Origin')
+        if request.remote_addr not in {'127.0.0.1', '::1'} or (
+                origin and urlparse(origin).hostname not in {'localhost', '127.0.0.1', '::1'}):
+            return jsonify(message='فعّل النسخة من جهاز الكاشير.'), 403
+        if not manager or not manager.deployment.get('activation_relay'):
+            return jsonify(message='هذه النسخة تستخدم التفعيل الأوفلاين.'), 400
+        current = manager.status()
+        if current['active']:
+            return jsonify(current)
+        config = manager.deployment['activation_relay']
+        try:
+            result = relay_call(config['url'], '/v1/device',
+                                {'request': make_request(manager.edition_id, manager.fingerprint())}, config['secret'])
+            token = result.get('token')
+            if token:
+                manager.activate(token)
+                return jsonify(manager.status())
+            return jsonify(active=False, pending=True, message='طلب التفعيل بانتظار موافقة الأدمن.')
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
+            return jsonify(active=False, pending=False, message='خدمة التفعيل غير متاحة حالياً. يمكنك استخدام التفعيل الأوفلاين.')
 
     @app.post('/api/license/activate')
     def activate_license():

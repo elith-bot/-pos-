@@ -1,0 +1,324 @@
+"""Vendor Flutter console and authenticated bridge to the Windows build tools."""
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from contextlib import closing
+from urllib.error import URLError
+
+from flask import Flask, jsonify, request, send_from_directory
+from waitress import create_server
+
+FROZEN = getattr(sys, 'frozen', False)
+ROOT = Path(sys.executable).resolve().parent / 'build-kit' if FROZEN else Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+sys.path.insert(0, str(ROOT / 'packaging'))
+from activation_transport import relay_call, relay_url
+from distribution_names import application_name
+from key_store import managed_key
+from license_protocol import check_binding, parse_request, public_pem, sign, verify
+from native_release import validate_native_release
+from role_access import BUILTINS, CAPABILITIES, DEFAULTS
+from service import create_edition, issue_license
+from system_settings import PRESETS, preset
+
+
+def create_bridge(root, data, token, web_root=None, key_provider=None):
+    data.mkdir(parents=True, exist_ok=True)
+    editions = data / 'editions'
+    editions.mkdir(exist_ok=True)
+    database = data / 'customer-catalog.sqlite3'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('''CREATE TABLE IF NOT EXISTS customers
+            (id TEXT PRIMARY KEY, profile TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)''')
+    app = Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH'] = 150000
+    build_lock = threading.Lock()
+    sign_lock = threading.Lock()
+    key_provider = key_provider or (lambda: managed_key(data))
+    relay_token = os.environ.get('POS_RELAY_TOKEN', '')
+    online_url = os.environ.get('POS_RELAY_URL', '')
+
+    def payload(folder, key=None):
+        pem = public_pem(key) if key else (folder / 'license-public.pem').read_bytes()
+        edition = verify((folder / 'deployment.pos').read_text(encoding='utf-8'), pem, 'deployment')
+        if edition['edition_id'] != folder.name:
+            raise ValueError('هوية النسخة لا تطابق ملفها.')
+        return edition
+
+    def folder_for(identity):
+        if not re.fullmatch(r'[a-f0-9]{32}', identity):
+            raise ValueError('معرّف الزبون غير صالح.')
+        return editions / identity
+
+    def release_catalog():
+        candidates = [root]
+        archives = root / 'release-kits'
+        if archives.is_dir():
+            candidates.extend(archives.iterdir())
+        catalog = {}
+        for candidate in candidates:
+            try:
+                version = json.loads((candidate / 'VERSION.json').read_text(encoding='utf-8'))['version']
+                if re.fullmatch(r'\d+\.\d+\.\d+', version):
+                    catalog.setdefault(version, candidate)
+            except (OSError, ValueError, KeyError):
+                continue
+        return dict(sorted(catalog.items(), key=lambda entry: tuple(map(int, entry[0].split('.'))), reverse=True))
+
+    def profile_from(data):
+        fields = ('name', 'customer_name', 'phone', 'address', 'notes', 'email', 'subscription')
+        profile = {field: str(data.get(field, '')).strip() for field in fields}
+        if not profile['name'] or not profile['customer_name'] or any(len(v) > 2000 for v in profile.values()):
+            raise ValueError('اسم الزبون والنشاط مطلوبان. تحقق من طول الحقول.')
+        return profile
+
+    def set_profile(identity, profile):
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute('INSERT INTO customers(id,profile) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET profile=excluded.profile',
+                       (identity, json.dumps(profile, ensure_ascii=False)))
+
+    def public_customer(profile):
+        return {field: profile.get(field, '') for field in ('name', 'customer_name', 'phone', 'address')} | {'notes': ''}
+
+    def active_profile(identity):
+        with closing(sqlite3.connect(database)) as db:
+            row = db.execute('SELECT profile, archived FROM customers WHERE id=?', (identity,)).fetchone()
+        if row is not None and row[1]:
+            raise ValueError('هذا الزبون مؤرشف.')
+        return json.loads(row[0]) if row else payload(folder_for(identity))['customer']
+
+    def edition_relay(edition, action, body):
+        config = edition.get('activation_relay')
+        if not relay_token or not config:
+            raise ValueError('خدمة التفعيل غير مهيأة لهذه النسخة.')
+        return relay_call(config['url'], '/v1/admin/' + action, body, relay_token)
+
+    @app.before_request
+    def protect():
+        if request.path.startswith('/admin-api/'):
+            auth = request.headers.get('Authorization', '')
+            if not hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode()):
+                return jsonify(message='رمز دخول لوحة الأدمن غير صالح.'), 401
+
+    @app.after_request
+    def headers(response):
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @app.errorhandler(ValueError)
+    @app.errorhandler(OSError)
+    @app.errorhandler(URLError)
+    def failure(error):
+        return jsonify(message=str(error)), 400
+
+    @app.get('/admin-api/customers')
+    def list_customers():
+        with closing(sqlite3.connect(database)) as db:
+            stored = {r[0]: (json.loads(r[1]), r[2]) for r in db.execute('SELECT id,profile,archived FROM customers')}
+        result = []
+        for folder in editions.iterdir():
+            if not folder.is_dir() or not re.fullmatch(r'[a-f0-9]{32}', folder.name):
+                continue
+            try:
+                edition = payload(folder)
+            except (OSError, ValueError):
+                continue
+            profile, archived = stored.get(folder.name, (edition['customer'], 0))
+            result.append(dict(id=folder.name, profile=profile, archived=bool(archived),
+                               owner_name=edition['owner']['name'], owner_phone=edition['owner']['phone'],
+                               online=bool(edition.get('activation_relay')), topology=edition.get('topology')))
+        return jsonify(customers=result, versions=list(release_catalog()), presets=list(PRESETS),
+                       online=bool(online_url and relay_token))
+
+    @app.post('/admin-api/customers')
+    def create_customer():
+        info = request.get_json() or {}
+        profile = profile_from(info)
+        mode = info.get('preset', 'general')
+        if mode not in PRESETS:
+            raise ValueError('نوع النشاط غير صالح.')
+        settings = preset(mode)
+        settings.update(business_name=profile['name'], business_phone=profile['phone'],
+                        business_address=profile['address'], session_hours=int(info.get('session_hours', 24)))
+        if 'tabs' in info:
+            settings['tabs'].update(info['tabs'])
+        roles = info.get('roles', [dict(id=k, name=v, permissions=sorted(DEFAULTS[k] & set(CAPABILITIES)))
+                                   for k, v in BUILTINS.items()])
+        wants_online = info.get('online') is True
+        if wants_online and not (online_url and relay_token):
+            raise ValueError('اضبط عنوان خدمة HTTPS ورمزها قبل إنشاء نسخة أونلاين.')
+        with sign_lock:
+            key = key_provider()
+            folder = create_edition(editions, key, public_customer(profile),
+                dict(name=info.get('owner_name', ''), phone=info.get('owner_phone', ''), password=info.get('password', '')),
+                settings, roles, vendor_name=info.get('vendor_name', ''), topology=info.get('topology'),
+                online_url=online_url if wants_online else None)
+        set_profile(folder.name, profile)
+        return jsonify(id=folder.name), 201
+
+    @app.put('/admin-api/customers/<identity>')
+    def update_customer(identity):
+        active_profile(identity)
+        set_profile(identity, profile_from(request.get_json() or {}))
+        return jsonify(ok=True)
+
+    @app.post('/admin-api/customers/<identity>/archive')
+    def archive_customer(identity):
+        edition = payload(folder_for(identity))
+        archived = bool((request.get_json() or {}).get('archived'))
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute('INSERT INTO customers VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET archived=excluded.archived',
+                       (identity, json.dumps(edition['customer'], ensure_ascii=False), int(archived)))
+        return jsonify(ok=True)
+
+    @app.post('/admin-api/customers/<identity>/export')
+    def export_customer(identity):
+        profile = active_profile(identity)
+        info = request.get_json() or {}
+        catalog = release_catalog()
+        version = info.get('version') or next(iter(catalog), None)
+        if version not in catalog:
+            raise ValueError('الإصدار المختار غير موجود في حزمة البناء.')
+        folder = folder_for(identity)
+        if not build_lock.acquire(blocking=False):
+            return jsonify(message='يوجد تصدير جارٍ.'), 409
+        try:
+            with sign_lock:
+                key = key_provider()
+                edition = payload(folder, key)
+                upgrade_online = ('activation_relay' not in edition and online_url and relay_token
+                                  and catalog[version] == root)
+                if upgrade_online:
+                    edition['activation_relay'] = {'url': relay_url(online_url),
+                                                   'secret': secrets.token_urlsafe(32)}
+                if edition.get('activation_relay') and catalog[version] != root:
+                    raise ValueError('اختر الإصدار الحالي للنسخة المهيأة للتفعيل أونلاين.')
+                if edition.get('activation_relay'):
+                    config = edition['activation_relay']
+                    edition_relay(edition, 'register', dict(edition=identity,
+                        secret_hash=hashlib.sha256(config['secret'].encode()).hexdigest()))
+                    if upgrade_online:
+                        updated = folder / 'deployment.pos.tmp'
+                        updated.write_text(sign(edition, key), encoding='utf-8')
+                        updated.replace(folder / 'deployment.pos')
+                # Updating descriptive details leaves the installer name and identity stable.
+                customer = public_customer(dict(profile, name=edition['customer']['name']))
+                manifest = dict(edition, customer=customer)
+            python = shutil.which('python') if FROZEN else sys.executable
+            if not python:
+                raise ValueError('يلزم Python وأدوات البناء على جهاز التصدير.')
+            with tempfile.TemporaryDirectory(prefix='pos-edition-') as work:
+                work = Path(work)
+                (work / 'deployment.pos').write_text(sign(manifest, key), encoding='utf-8')
+                (work / 'license-public.pem').write_bytes(public_pem(key))
+                kit = catalog[version]
+                if kit != root:
+                    shutil.copytree(kit, work / 'release')
+                    kit = work / 'release'
+                else:
+                    validate_native_release(root)
+                export_dir = root / 'dist' / 'customers' / identity / version / uuid.uuid4().hex[:12]
+                command = [python, str(kit / 'packaging/build_customer.py'), str(work)]
+                if kit == root:
+                    command.extend(['--output-dir', str(export_dir)])
+                log = data / 'last-flutter-build.log'
+                with log.open('w', encoding='utf-8') as output:
+                    built = subprocess.run(command,
+                        cwd=kit, stdout=output, stderr=subprocess.STDOUT,
+                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), check=False)
+                if built.returncode:
+                    raise ValueError('تعذر بناء ملف التنصيب. راجع سجل البناء على جهاز الأدمن.')
+                name = application_name(manifest)
+                result = export_dir / (name + '-Setup.exe')
+                if kit != root:
+                    installer = kit / 'dist' / 'customers' / name / result.name
+                    export_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(installer, result)
+                if not result.is_file():
+                    raise ValueError('لم يتم العثور على ملف التنصيب الناتج.')
+                return jsonify(file=str(result))
+        finally:
+            build_lock.release()
+
+    @app.post('/admin-api/activation')
+    def activation():
+        info = request.get_json() or {}
+        code = info.get('request')
+        identity = parse_request(code)
+        folder = folder_for(identity['edition_id'])
+        active_profile(folder.name)
+        with sign_lock:
+            key = key_provider()
+            edition = payload(folder, key)
+            license_token = None
+            if info.get('reuse'):
+                paths = sorted((folder / 'issued-licenses').glob('*.lic'), key=lambda p: p.stat().st_mtime, reverse=True)
+                for path in paths:
+                    existing = path.read_text(encoding='utf-8')
+                    try:
+                        check_binding(verify(existing, public_pem(key), 'license'), folder.name, identity['fingerprint'])
+                    except ValueError:
+                        continue
+                    license_token = existing
+                    break
+            license_token = license_token or issue_license(folder, code, key, info.get('expires_at') or None)
+        if info.get('online'):
+            edition_relay(edition, 'approve', {'request': code, 'token': license_token})
+        return jsonify(token=license_token)
+
+    @app.get('/admin-api/pending')
+    def pending():
+        if not online_url or not relay_token:
+            return jsonify(requests=[])
+        requests = relay_call(online_url, '/v1/admin/pending', {}, relay_token).get('requests', [])
+        for item in requests:
+            try:
+                item['customer'] = active_profile(item['edition'])['customer_name']
+            except (OSError, ValueError, KeyError):
+                item['customer'] = ''
+        return jsonify(requests=[item for item in requests if item['customer']])
+
+    if web_root:
+        @app.get('/')
+        @app.get('/<path:filename>')
+        def web(filename='index.html'):
+            return send_from_directory(web_root, filename)
+    return app
+
+
+def main():
+    bundle = Path(sys._MEIPASS) if FROZEN else ROOT / 'release-build' / 'flutter-admin'
+    data = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'POS Admin'
+    web_token = os.environ.get('POS_ADMIN_WEB_TOKEN', '')
+    token = web_token or secrets.token_urlsafe(48)
+    host = '127.0.0.1'
+    if web_token and len(web_token) < 32:
+        raise ValueError('POS_ADMIN_WEB_TOKEN must contain at least 32 characters.')
+    if web_token:
+        from waitress import serve
+        serve(create_bridge(ROOT, data, token, bundle / 'admin-web'),
+              host=host, port=int(os.environ.get('POS_ADMIN_WEB_PORT', '8091')))
+        return
+    server = create_server(create_bridge(ROOT, data, token), host=host, port=0)
+    threading.Thread(target=server.run, daemon=True).start()
+    env = dict(os.environ, POS_ADMIN_URL=f'http://{host}:{server.effective_port}', POS_ADMIN_SESSION=token)
+    try:
+        subprocess.run([str(bundle / 'admin-native' / 'starter_app.exe')], env=env, check=True)
+    finally:
+        server.close()
+
+
+if __name__ == '__main__':
+    main()
