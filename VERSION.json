@@ -1,6 +1,6 @@
 {
-  "version": "1.22.1",
-  "step": 41,
-  "slug": "admin-form-sections",
-  "description_ar": "ترتيب أقسام استمارة الزبون في لوحة الأدمن"
+  "version": "1.23.0",
+  "step": 42,
+  "slug": "admin-activity-details",
+  "description_ar": "تفاصيل النشاط والتبويبات وصلاحيات الأدوار في لوحة الأدمن"
 }

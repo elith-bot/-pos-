@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +22,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   List<Map<String, dynamic>> customers = [];
   List<Map<String, dynamic>> pending = [];
   List<String> versions = [];
+  Map<String, dynamic> activity = {};
   bool relayReady = false;
   bool authenticated = false;
   bool busy = false;
@@ -98,6 +100,7 @@ class _VendorAdminState extends State<VendorAdmin> {
       authenticated = true;
       customers = List<Map<String, dynamic>>.from(data['customers'] as List);
       versions = List<String>.from(data['versions'] as List);
+      activity = Map<String, dynamic>.from(data['activity'] as Map? ?? {});
       relayReady = data['online'] == true;
     });
   }
@@ -116,7 +119,12 @@ class _VendorAdminState extends State<VendorAdmin> {
   ]) async {
     final data = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => CustomerForm(item: item, onlineAvailable: relayReady),
+      builder: (_) => CustomerForm(
+        item: item,
+        onlineAvailable: relayReady,
+        activity: activity,
+        onKeyBackup: backupSigningKey,
+      ),
     );
     if (data == null || !mounted) return;
     await run(() async {
@@ -127,6 +135,22 @@ class _VendorAdminState extends State<VendorAdmin> {
       }
       await load();
     });
+  }
+
+  Future<void> backupSigningKey(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => KeyBackupDialog(
+        save: (password) async {
+          final data = await api(
+            'key-backup',
+            method: 'POST',
+            body: {'password': password},
+          );
+          return saveKeyBackup(data['pem'] as String);
+        },
+      ),
+    );
   }
 
   Future<void> export(BuildContext context, Map<String, dynamic> item) async {
@@ -428,9 +452,17 @@ class _VendorAdminState extends State<VendorAdmin> {
 }
 
 class CustomerForm extends StatefulWidget {
-  const CustomerForm({super.key, this.item, required this.onlineAvailable});
+  const CustomerForm({
+    super.key,
+    this.item,
+    required this.onlineAvailable,
+    this.activity = const {},
+    this.onKeyBackup,
+  });
   final Map<String, dynamic>? item;
   final bool onlineAvailable;
+  final Map<String, dynamic> activity;
+  final Future<void> Function(BuildContext)? onKeyBackup;
   @override
   State<CustomerForm> createState() => _CustomerFormState();
 }
@@ -439,15 +471,143 @@ class _CustomerFormState extends State<CustomerForm> {
   final form = GlobalKey<FormState>();
   final values = <String, String>{};
   bool online = false;
-  String preset = 'general';
+  late String preset;
+  late Map<String, bool> tabs;
+  late List<Map<String, dynamic>> presets;
+  late List<Map<String, dynamic>> roles;
+  String? selectedRole;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = widget.item?['settings'] as Map? ?? {};
+    presets = List<Map<String, dynamic>>.from(
+      widget.activity['presets'] as List? ?? [],
+    );
+    preset = settings['business_type'] as String? ?? 'supermarket';
+    tabs = Map<String, bool>.from(
+      settings['tabs'] as Map? ?? presetTabs(preset),
+    );
+    roles = List<Map<String, dynamic>>.from(
+      widget.item?['roles'] as List? ?? widget.activity['roles'] as List? ?? [],
+    );
+    selectedRole = roles.firstOrNull?['id'] as String?;
+  }
+
+  Map presetTabs(String id) =>
+      presets.where((entry) => entry['id'] == id).firstOrNull?['tabs']
+          as Map? ??
+      {};
+
+  Future<void> editRole({Map<String, dynamic>? role}) async {
+    final updated = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => RoleEditor(
+        role: role,
+        otherNames: {
+          for (final item in roles)
+            if (item['id'] != role?['id']) item['name'] as String,
+        },
+        groups: List<Map<String, dynamic>>.from(
+          widget.activity['role_groups'] as List,
+        ),
+      ),
+    );
+    if (!mounted || updated == null) return;
+    setState(() {
+      if (role == null) {
+        final random = Random.secure();
+        final hex = List.generate(
+          6,
+          (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+        ).join();
+        updated['id'] = 'role_$hex';
+        roles.add(updated);
+      } else {
+        roles[roles.indexOf(role)] = updated;
+      }
+      selectedRole = updated['id'] as String;
+    });
+  }
+
+  Widget activityOptions() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('التبويبات المفعّلة'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final item in widget.activity['tabs'] as List? ?? [])
+            FilterChip(
+              label: Text(item['label'] as String),
+              selected: tabs[item['id']] == true,
+              onSelected: item['id'] == 'tables' && tabs['sales'] == false
+                  ? null
+                  : (checked) => setState(() {
+                      tabs[item['id'] as String] = checked;
+                      if (item['id'] == 'sales' && !checked)
+                        tabs['tables'] = false;
+                    }),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (roles.isNotEmpty)
+        InputDecorator(
+          decoration: const InputDecoration(labelText: 'الدور'),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: selectedRole,
+              isExpanded: true,
+              isDense: true,
+              items: [
+                for (final role in roles)
+                  DropdownMenuItem(
+                    value: role['id'] as String,
+                    child: Text(role['name'] as String),
+                  ),
+              ],
+              onChanged: (value) => setState(() => selectedRole = value),
+            ),
+          ),
+        ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        children: [
+          if (selectedRole != null)
+            OutlinedButton(
+              onPressed: () => editRole(
+                role: roles.firstWhere((item) => item['id'] == selectedRole),
+              ),
+              child: const Text('تعديل صلاحيات الدور'),
+            ),
+          if (widget.activity.containsKey('role_groups'))
+            OutlinedButton(
+              onPressed: () => editRole(),
+              child: const Text('إضافة دور'),
+            ),
+          if (widget.onKeyBackup != null)
+            TextButton(
+              onPressed: () => widget.onKeyBackup!(context),
+              child: const Text('نسخة احتياطية للمفتاح'),
+            ),
+        ],
+      ),
+    ],
+  );
 
   Widget field(
     String key,
     String label, {
     bool required = false,
     bool secret = false,
+    String? initial,
+    bool readOnly = false,
   }) => TextFormField(
-    initialValue: widget.item?['profile'][key]?.toString(),
+    initialValue: initial ?? widget.item?['profile'][key]?.toString(),
+    readOnly: readOnly,
     obscureText: secret,
     decoration: InputDecoration(labelText: label),
     validator: (value) =>
@@ -455,31 +615,36 @@ class _CustomerFormState extends State<CustomerForm> {
     onSaved: (value) => values[key] = value ?? '',
   );
 
-  Widget section(String title, double fieldWidth, List<Widget> fields) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: Card.outlined(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget section(
+    String title,
+    double fieldWidth,
+    List<Widget> fields, {
+    Widget? footer,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: Card.outlined(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
               children: [
-                Text(title, style: Theme.of(context).textTheme.titleSmall),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final child in fields)
-                      SizedBox(width: fieldWidth, child: child),
-                  ],
-                ),
+                for (final child in fields)
+                  SizedBox(width: fieldWidth, child: child),
               ],
             ),
-          ),
+            if (footer != null) ...[const SizedBox(height: 12), footer],
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -536,38 +701,67 @@ class _CustomerFormState extends State<CustomerForm> {
                       secret: true,
                     ),
                   ]),
-                section('معلومات الكاشير وإعداداته الافتراضية', fieldWidth, [
-                  field('name', 'اسم النشاط', required: true),
-                  if (creating) ...[
-                    field('vendor_name', 'اسم المجهّز'),
-                    DropdownButtonFormField<String>(
-                          isExpanded: true,
-                      initialValue: preset,
-                      decoration: const InputDecoration(
-                        labelText: 'نوع النشاط',
+                section(
+                  'معلومات الكاشير وإعداداته الافتراضية',
+                  fieldWidth,
+                  [
+                    field('name', 'اسم النشاط', required: true),
+                    field(
+                      'vendor_name',
+                      'اسم شركتنا',
+                      initial: widget.item?['vendor_name'] as String? ?? 'moon',
+                      readOnly: !creating,
+                    ),
+                    if (presets.isNotEmpty)
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: preset,
+                        decoration: const InputDecoration(
+                          labelText: 'نوع النشاط الافتراضي',
+                        ),
+                        items: [
+                          for (final item in presets)
+                            DropdownMenuItem(
+                              value: item['id'] as String,
+                              child: Text(
+                                item['label'] as String,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          preset = value!;
+                          tabs = Map<String, bool>.from(presetTabs(preset));
+                        }),
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'general',
-                          child: Text('نشاط عام'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'restaurant',
-                          child: Text('مطعم أو مقهى'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'supermarket',
-                          child: Text('سوبر ماركت'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'retail',
-                          child: Text('متجر تجزئة'),
-                        ),
-                      ],
-                      onChanged: (value) => setState(() => preset = value!),
+                    TextFormField(
+                      initialValue:
+                          '${widget.item?['settings']?['session_hours'] ?? 24}',
+                      decoration: const InputDecoration(
+                        labelText: 'مدة تسجيل الدخول (بالساعات)',
+                      ),
+                      keyboardType: TextInputType.number,
+                      validator: (value) {
+                        final hours = int.tryParse(value?.trim() ?? '');
+                        return hours != null && hours >= 1 && hours <= 72
+                            ? null
+                            : 'أدخل مدة من 1 إلى 72 ساعة';
+                      },
+                      onSaved: (value) =>
+                          values['session_hours'] = value!.trim(),
                     ),
                   ],
-                ]),
+                  footer: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'بعد هذه المدة يحتاج الموظف تسجيل الدخول مجدداً. لا تؤثر على الدوام أو ترخيص النسخة.',
+                      ),
+                      const SizedBox(height: 12),
+                      activityOptions(),
+                    ],
+                  ),
+                ),
                 if (creating && widget.onlineAvailable)
                   section('التفعيل', innerWidth, [
                     SwitchListTile(
@@ -593,6 +787,9 @@ class _CustomerFormState extends State<CustomerForm> {
             Navigator.pop(context, {
               ...values,
               'preset': preset,
+              'session_hours': int.parse(values['session_hours']!),
+              if (tabs.isNotEmpty) 'tabs': tabs,
+              if (roles.isNotEmpty) 'roles': roles,
               'online': online,
             });
           },
@@ -601,4 +798,172 @@ class _CustomerFormState extends State<CustomerForm> {
       ],
     );
   }
+}
+
+class RoleEditor extends StatefulWidget {
+  const RoleEditor({
+    super.key,
+    this.role,
+    required this.otherNames,
+    required this.groups,
+  });
+  final Map<String, dynamic>? role;
+  final Set<String> otherNames;
+  final List<Map<String, dynamic>> groups;
+
+  @override
+  State<RoleEditor> createState() => _RoleEditorState();
+}
+
+class _RoleEditorState extends State<RoleEditor> {
+  final form = GlobalKey<FormState>();
+  late String name = widget.role?['name'] as String? ?? '';
+  late final permissions = Set<String>.from(
+    widget.role?['permissions'] as List? ?? [],
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.role == null ? 'إضافة دور' : 'تعديل صلاحيات الدور'),
+    scrollable: true,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+    content: SizedBox(
+      width: 520,
+      child: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              initialValue: name,
+              decoration: const InputDecoration(labelText: 'اسم الدور'),
+              onChanged: (value) => name = value,
+              validator: (_) {
+                if (name.trim().isEmpty || name.trim().length > 80)
+                  return 'أدخل اسم الدور (حد أقصى 80 حرفاً)';
+                if (widget.otherNames.contains(name.trim()))
+                  return 'اسم الدور موجود مسبقاً';
+                return null;
+              },
+            ),
+            for (final group in widget.groups) ...[
+              const SizedBox(height: 16),
+              Text(
+                group['label'] as String,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              for (final permission
+                  in (group['permissions'] as Map<String, dynamic>).entries)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(permission.value as String),
+                  value: permissions.contains(permission.key),
+                  onChanged: (checked) => setState(() {
+                    if (checked == true) {
+                      permissions.add(permission.key);
+                    } else {
+                      permissions.remove(permission.key);
+                    }
+                  }),
+                ),
+            ],
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (!form.currentState!.validate()) return;
+          Navigator.pop(context, <String, dynamic>{
+            'id': widget.role?['id'],
+            'name': name.trim(),
+            'permissions': permissions.toList(),
+          });
+        },
+        child: const Text('حفظ الدور'),
+      ),
+    ],
+  );
+}
+
+class KeyBackupDialog extends StatefulWidget {
+  const KeyBackupDialog({super.key, required this.save});
+  final Future<bool> Function(String) save;
+
+  @override
+  State<KeyBackupDialog> createState() => _KeyBackupDialogState();
+}
+
+class _KeyBackupDialogState extends State<KeyBackupDialog> {
+  String password = '';
+  String? message;
+  bool busy = false;
+
+  Future<void> save() async {
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      final saved = await widget.save(password);
+      if (mounted && saved) {
+        Navigator.pop(context);
+        return;
+      }
+    } catch (error) {
+      if (mounted)
+        setState(
+          () => message = error is FormatException
+              ? error.message
+              : 'تعذر حفظ النسخة الاحتياطية.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('نسخة احتياطية للمفتاح'),
+    scrollable: true,
+    content: SizedBox(
+      width: 380,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'احفظ النسخة وكلمة مرورها بمكان آمن لاستخدامها عند نقل الأدمن.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            enabled: !busy,
+            obscureText: true,
+            maxLength: 1024,
+            decoration: const InputDecoration(
+              labelText: 'كلمة المرور (12 حرفاً على الأقل)',
+              counterText: '',
+            ),
+            onChanged: (value) => setState(() => password = value),
+          ),
+          if (message != null) Text(message!),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context),
+        child: const Text('إلغاء'),
+      ),
+      FilledButton(
+        onPressed: busy || password.length < 12 ? null : save,
+        child: const Text('حفظ النسخة'),
+      ),
+    ],
+  );
 }

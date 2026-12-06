@@ -61,6 +61,23 @@ def _validate_topology(topology):
                 server_edition_id=server_edition_id, server_address=server_address.strip())
 
 
+def validate_roles(roles):
+    if not isinstance(roles, list):
+        raise ValueError('إعدادات الأدوار غير صالحة.')
+    validated = []
+    seen_ids, seen_names = set(), set()
+    for role in roles:
+        if not isinstance(role, dict) or not isinstance(role.get('id'), str) or not isinstance(role.get('name'), str):
+            raise ValueError('إعدادات الدور غير صالحة.')
+        role_id, name = role['id'], role['name'].strip()
+        if (role_id not in BUILTINS and not re.fullmatch(r'role_[a-f0-9]{12}', role_id)) or role_id in seen_ids or name in seen_names or not 1 <= len(name) <= 80:
+            raise ValueError('اسم أو معرّف دور مكرر أو غير صالح.')
+        seen_ids.add(role_id)
+        seen_names.add(name)
+        validated.append(dict(id=role_id, name=name, permissions=sorted(normalize_permissions(role.get('permissions')))))
+    return validated
+
+
 def create_edition(output_root, key, customer, owner, settings, roles, vendor_name="", topology=None,
                    online_url=None):
     for field in ['name', 'phone', 'address', 'notes']:
@@ -76,18 +93,10 @@ def create_edition(output_root, key, customer, owner, settings, roles, vendor_na
     owner_name = owner.get('name', customer['name']).strip()
     if not owner_name or len(owner_name) > 120: raise ValueError('اسم المالك مطلوب وبحد أقصى 120 حرفاً.')
     if not isinstance(vendor_name, str) or len(vendor_name) > 120: raise ValueError('اسم الشركة أطول من الحد المسموح.')
-    validated_roles = []
-    seen_ids, seen_names = set(), set()
-    for role in roles:
-        role_id, name = role['id'], role['name'].strip()
-        if (role_id not in BUILTINS and not re.fullmatch(r'role_[a-f0-9]{12}', role_id)) or role_id in seen_ids or name in seen_names or not 1 <= len(name) <= 80:
-            raise ValueError('اسم أو معرّف دور مكرر أو غير صالح.')
-        seen_ids.add(role_id); seen_names.add(name)
-        validated_roles.append(dict(id=role_id, name=name, permissions=sorted(normalize_permissions(role['permissions']))))
     payload = dict(kind='deployment', version=1, edition_id=uuid.uuid4().hex,
                    issued_at=datetime.now(timezone.utc).isoformat(), customer=customer,
                    vendor_name=vendor_name.strip(), owner=dict(name=owner_name, phone=owner['phone'], password_hash=generate_password_hash(owner['password'])),
-                   settings=validate_settings(settings), roles=validated_roles,
+                   settings=validate_settings(settings), roles=validate_roles(roles),
                    topology=_validate_topology(topology or dict(mode='standalone', group_id=uuid.uuid4().hex, terminal_name='كاشير مستقل')))
     folder = Path(output_root) / payload['edition_id']
     payload['activation_relay'] = None

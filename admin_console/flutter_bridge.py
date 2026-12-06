@@ -17,6 +17,7 @@ from contextlib import closing
 from urllib.error import URLError
 
 from flask import Flask, jsonify, request, send_from_directory
+from cryptography.hazmat.primitives import serialization
 from waitress import create_server
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -28,9 +29,9 @@ from distribution_names import application_name
 from key_store import managed_key
 from license_protocol import check_binding, parse_request, public_pem, sign, verify
 from native_release import validate_native_release
-from role_access import BUILTINS, CAPABILITIES, DEFAULTS
-from service import create_edition, issue_license
-from system_settings import PRESETS, preset
+from role_access import BUILTINS, CAPABILITIES, DEFAULTS, GROUPS
+from service import create_edition, issue_license, validate_roles
+from system_settings import PRESETS, TAB_LABELS, preset, validate_settings
 
 
 def create_bridge(root, data, token, web_root=None, key_provider=None):
@@ -48,6 +49,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
     key_provider = key_provider or (lambda: managed_key(data))
     relay_token = os.environ.get('POS_RELAY_TOKEN', '')
     online_url = os.environ.get('POS_RELAY_URL', '')
+    default_roles = [dict(id=k, name=v, permissions=sorted(DEFAULTS[k] & set(CAPABILITIES)))
+                     for k, v in BUILTINS.items()]
 
     def payload(folder, key=None):
         pem = public_pem(key) if key else (folder / 'license-public.pem').read_bytes()
@@ -90,6 +93,24 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
 
     def public_customer(profile):
         return {field: profile.get(field, '') for field in ('name', 'customer_name', 'phone', 'address')} | {'notes': ''}
+
+    def activity_settings(info, profile, previous=None):
+        previous = previous or (preset('supermarket') | {'session_hours': 24})
+        mode = info.get('preset', previous['business_type'])
+        if not isinstance(mode, str) or mode not in PRESETS:
+            raise ValueError('نوع النشاط غير صالح.')
+        settings = preset(mode)
+        saved_tabs = previous['tabs'] if mode == previous['business_type'] else settings['tabs']
+        tabs = info.get('tabs', saved_tabs)
+        if not isinstance(tabs, dict):
+            raise ValueError('إعدادات التبويبات غير صالحة.')
+        hours = info.get('session_hours', previous['session_hours'])
+        if isinstance(hours, str) and re.fullmatch(r'[0-9]{1,2}', hours.strip()):
+            hours = int(hours)
+        settings.update(business_name=profile['name'], business_phone=profile['phone'],
+                        business_address=profile['address'], tabs=settings['tabs'] | tabs,
+                        session_hours=hours)
+        return validate_settings(settings)
 
     def active_profile(identity):
         with closing(sqlite3.connect(database)) as db:
@@ -138,24 +159,23 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
             profile, archived = stored.get(folder.name, (edition['customer'], 0))
             result.append(dict(id=folder.name, profile=profile, archived=bool(archived),
                                owner_name=edition['owner']['name'], owner_phone=edition['owner']['phone'],
+                               vendor_name=edition.get('vendor_name', ''),
+                               settings=profile.get('settings', edition['settings']),
+                               roles=profile.get('roles', edition.get('roles', default_roles)),
                                online=bool(edition.get('activation_relay')), topology=edition.get('topology')))
         return jsonify(customers=result, versions=list(release_catalog()), presets=list(PRESETS),
+                       activity=dict(presets=[dict(id=k, label=v, tabs=preset(k)['tabs']) for k, v in PRESETS.items()],
+                                     tabs=[dict(id=k, label=v) for k, v in TAB_LABELS.items()],
+                                     role_groups=[dict(label=k, permissions=v) for k, v in GROUPS.items()],
+                                     roles=default_roles),
                        online=bool(online_url and relay_token))
 
     @app.post('/admin-api/customers')
     def create_customer():
         info = request.get_json() or {}
         profile = profile_from(info)
-        mode = info.get('preset', 'general')
-        if mode not in PRESETS:
-            raise ValueError('نوع النشاط غير صالح.')
-        settings = preset(mode)
-        settings.update(business_name=profile['name'], business_phone=profile['phone'],
-                        business_address=profile['address'], session_hours=int(info.get('session_hours', 24)))
-        if 'tabs' in info:
-            settings['tabs'].update(info['tabs'])
-        roles = info.get('roles', [dict(id=k, name=v, permissions=sorted(DEFAULTS[k] & set(CAPABILITIES)))
-                                   for k, v in BUILTINS.items()])
+        settings = activity_settings(info, profile)
+        roles = info.get('roles', default_roles)
         wants_online = info.get('online') is True
         if wants_online and not (online_url and relay_token):
             raise ValueError('اضبط عنوان خدمة HTTPS ورمزها قبل إنشاء نسخة أونلاين.')
@@ -170,9 +190,25 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
 
     @app.put('/admin-api/customers/<identity>')
     def update_customer(identity):
-        active_profile(identity)
-        set_profile(identity, profile_from(request.get_json() or {}))
+        previous = active_profile(identity)
+        edition = payload(folder_for(identity))
+        info = request.get_json() or {}
+        profile = profile_from(info)
+        profile['settings'] = activity_settings(info, profile, previous.get('settings', edition['settings']))
+        profile['roles'] = validate_roles(info.get('roles', previous.get('roles', edition.get('roles', default_roles))))
+        set_profile(identity, profile)
         return jsonify(ok=True)
+
+    @app.post('/admin-api/key-backup')
+    def key_backup():
+        password = (request.get_json() or {}).get('password', '')
+        if not isinstance(password, str) or not 12 <= len(password) <= 1024:
+            raise ValueError('كلمة مرور النسخة الاحتياطية يجب أن تكون من 12 إلى 1024 حرفاً.')
+        with sign_lock:
+            encrypted = key_provider().private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                serialization.BestAvailableEncryption(password.encode('utf-8')))
+        return jsonify(pem=encrypted.decode('ascii'))
 
     @app.post('/admin-api/customers/<identity>/archive')
     def archive_customer(identity):
@@ -215,7 +251,9 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                         updated.replace(folder / 'deployment.pos')
                 # Updating descriptive details leaves the installer name and identity stable.
                 customer = public_customer(dict(profile, name=edition['customer']['name']))
-                manifest = dict(edition, customer=customer)
+                manifest = dict(edition, customer=customer,
+                                settings=profile.get('settings', edition['settings']),
+                                roles=profile.get('roles', edition.get('roles', default_roles)))
             python = shutil.which('python') if FROZEN else sys.executable
             if not python:
                 raise ValueError('يلزم Python وأدوات البناء على جهاز التصدير.')
