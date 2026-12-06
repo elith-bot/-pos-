@@ -1,13 +1,16 @@
 """Fail-closed API gate for customer builds; developer source remains unlicensed."""
 import os
+import secrets
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlparse
 from flask import jsonify, request
 from activation_transport import relay_call
 from hardware_identity import hardware_fingerprint
+from lan_activation import poll_lan_activation
 from license_protocol import LicenseError, verify, check_binding, make_request
 
 
@@ -19,6 +22,8 @@ class LicenseManager:
         self._fingerprint_reader = fingerprint
         self._fingerprint = None
         self._read_at = 0
+        self._lan_session = secrets.token_hex(32)
+        self.online_lock = threading.Lock()
         if getattr(sys, 'frozen', False):
             from trusted_license import PUBLIC_KEY
             self.public_key = PUBLIC_KEY
@@ -114,8 +119,10 @@ def install_licensing(app):
         current = status()
         if manager:
             try:
-                current['request_code'] = make_request(manager.edition_id, manager.fingerprint())
-                current['online_available'] = bool(manager.deployment.get('activation_relay'))
+                fingerprint = manager.fingerprint()
+                current['request_code'] = make_request(manager.edition_id, fingerprint)
+                current['device_hint'] = fingerprint[-8:]
+                current['online_available'] = True
             except LicenseError as error:
                 current['message'] = str(error)
         return jsonify(current)
@@ -126,15 +133,29 @@ def install_licensing(app):
         if request.remote_addr not in {'127.0.0.1', '::1'} or (
                 origin and urlparse(origin).hostname not in {'localhost', '127.0.0.1', '::1'}):
             return jsonify(message='فعّل النسخة من جهاز الكاشير.'), 403
-        if not manager or not manager.deployment.get('activation_relay'):
-            return jsonify(message='هذه النسخة تستخدم التفعيل الأوفلاين.'), 400
+        if not manager:
+            return jsonify(message=configuration_error or 'هذه نسخة تطوير لا تحتاج التفعيل.'), 400
         current = manager.status()
         if current['active']:
             return jsonify(current)
-        config = manager.deployment['activation_relay']
+        if not manager.online_lock.acquire(blocking=False):
+            return jsonify(active=False, pending=True, message='جاري فحص خدمة التفعيل…')
         try:
-            result = relay_call(config['url'], '/v1/device',
-                                {'request': make_request(manager.edition_id, manager.fingerprint())}, config['secret'])
+            code = make_request(manager.edition_id, manager.fingerprint())
+            result = poll_lan_activation(manager.public_key, code, manager._lan_session)
+            if result is not None:
+                token = result.get('token')
+                if token:
+                    manager.activate(token)
+                    return jsonify(manager.status())
+                if result.get('pending') is True:
+                    return jsonify(active=False, pending=True,
+                                   message='تم العثور على الأدمن بالشبكة. طلبك بانتظار الموافقة.')
+            config = manager.deployment.get('activation_relay')
+            if not config:
+                return jsonify(active=False, pending=False,
+                               message='لم نعثر على خدمة الأدمن الموثّقة بالشبكة. تقدر تعيد الفحص أو تستخدم رمز التفعيل اليدوي.')
+            result = relay_call(config['url'], '/v1/device', {'request': code}, config['secret'])
             token = result.get('token')
             if token:
                 manager.activate(token)
@@ -142,6 +163,8 @@ def install_licensing(app):
             return jsonify(active=False, pending=True, message='طلب التفعيل بانتظار موافقة الأدمن.')
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             return jsonify(active=False, pending=False, message='خدمة التفعيل غير متاحة حالياً. يمكنك استخدام التفعيل الأوفلاين.')
+        finally:
+            manager.online_lock.release()
 
     @app.post('/api/license/activate')
     def activate_license():

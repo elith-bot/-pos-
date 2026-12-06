@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import uuid
-from contextlib import closing
+from contextlib import closing, ExitStack
 from urllib.error import URLError
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / 'packaging'))
 from activation_transport import relay_call, relay_url
 from distribution_names import application_name
 from key_store import managed_key
+from lan_service import LocalRequests, serve_local
 from license_protocol import check_binding, parse_request, public_pem, sign, verify
 from native_release import validate_native_release
 from role_access import BUILTINS, CAPABILITIES, DEFAULTS, GROUPS
@@ -118,6 +119,11 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
         if row is not None and row[1]:
             raise ValueError('هذا الزبون مؤرشف.')
         return json.loads(row[0]) if row else payload(folder_for(identity))['customer']
+
+    local = LocalRequests(active_profile)
+    app.extensions['local_activation'] = local
+    app.extensions['local_signing_key'] = key_provider
+    app.config['LAN_ACTIVATION_ACTIVE'] = False
 
     def edition_relay(edition, action, body):
         config = edition.get('activation_relay')
@@ -293,7 +299,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
     @app.post('/admin-api/activation')
     def activation():
         info = request.get_json() or {}
-        code = info.get('request')
+        local_id = info.get('local_id')
+        code = info.get('request') if local_id is None else local.request_for(local_id)
         identity = parse_request(code)
         folder = folder_for(identity['edition_id'])
         active_profile(folder.name)
@@ -312,21 +319,27 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                     license_token = existing
                     break
             license_token = license_token or issue_license(folder, code, key, info.get('expires_at') or None)
-        if info.get('online'):
+            if local_id is not None:
+                local.approve(local_id, license_token)
+        if local_id is None and info.get('online'):
             edition_relay(edition, 'approve', {'request': code, 'token': license_token})
         return jsonify(token=license_token)
 
     @app.get('/admin-api/pending')
     def pending():
+        requests = local.pending()
         if not online_url or not relay_token:
-            return jsonify(requests=[])
-        requests = relay_call(online_url, '/v1/admin/pending', {}, relay_token).get('requests', [])
-        for item in requests:
+            return jsonify(requests=requests, lan=app.config['LAN_ACTIVATION_ACTIVE'])
+        try:
+            cloud = relay_call(online_url, '/v1/admin/pending', {}, relay_token).get('requests', [])
+        except (OSError, ValueError):
+            return jsonify(requests=requests, lan=app.config['LAN_ACTIVATION_ACTIVE'], cloud_unavailable=True)
+        for item in cloud:
             try:
                 item['customer'] = active_profile(item['edition'])['customer_name']
             except (OSError, ValueError, KeyError):
                 item['customer'] = ''
-        return jsonify(requests=[item for item in requests if item['customer']])
+        return jsonify(requests=requests + [item for item in cloud if item['customer']], lan=app.config['LAN_ACTIVATION_ACTIVE'])
 
     if web_root:
         @app.get('/')
@@ -344,18 +357,22 @@ def main():
     host = '127.0.0.1'
     if web_token and len(web_token) < 32:
         raise ValueError('POS_ADMIN_WEB_TOKEN must contain at least 32 characters.')
-    if web_token:
-        from waitress import serve
-        serve(create_bridge(ROOT, data, token, bundle / 'admin-web'),
-              host=host, port=int(os.environ.get('POS_ADMIN_WEB_PORT', '8091')))
-        return
-    server = create_server(create_bridge(ROOT, data, token), host=host, port=0)
-    threading.Thread(target=server.run, daemon=True).start()
-    env = dict(os.environ, POS_ADMIN_URL=f'http://{host}:{server.effective_port}', POS_ADMIN_SESSION=token)
-    try:
+    app = create_bridge(ROOT, data, token, bundle / 'admin-web' if web_token else None)
+    with ExitStack() as running:
+        try:
+            running.enter_context(serve_local(app.extensions['local_activation'], app.extensions['local_signing_key']()))
+            app.config['LAN_ACTIVATION_ACTIVE'] = True
+        except (OSError, ValueError, RuntimeError) as error:
+            app.logger.warning('LAN activation unavailable: %s', type(error).__name__)
+        if web_token:
+            from waitress import serve
+            serve(app, host=host, port=int(os.environ.get('POS_ADMIN_WEB_PORT', '8091')))
+            return
+        server = create_server(app, host=host, port=0)
+        running.callback(server.close)
+        threading.Thread(target=server.run, daemon=True).start()
+        env = dict(os.environ, POS_ADMIN_URL=f'http://{host}:{server.effective_port}', POS_ADMIN_SESSION=token)
         subprocess.run([str(bundle / 'admin-native' / 'starter_app.exe')], env=env, check=True)
-    finally:
-        server.close()
 
 
 if __name__ == '__main__':

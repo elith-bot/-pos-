@@ -1,6 +1,6 @@
 {
-  "version": "1.23.1",
-  "step": 43,
-  "slug": "owner-form-validation",
-  "description_ar": "التحقق من هاتف المالك وكلمة المرور داخل استمارة الزبون"
+  "version": "1.24.0",
+  "step": 44,
+  "slug": "lan-activation",
+  "description_ar": "التفعيل الموثّق عبر الشبكة المحلية"
 }

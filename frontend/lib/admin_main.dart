@@ -24,6 +24,9 @@ class _VendorAdminState extends State<VendorAdmin> {
   List<String> versions = [];
   Map<String, dynamic> activity = {};
   bool relayReady = false;
+  bool lanReady = false;
+  bool loadingPending = false;
+  Timer? pendingTimer;
   bool authenticated = false;
   bool busy = false;
   bool showArchived = false;
@@ -37,10 +40,14 @@ class _VendorAdminState extends State<VendorAdmin> {
   void initState() {
     super.initState();
     if (adminSession.isNotEmpty) unawaited(run(load));
+    pendingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (authenticated && section == 1 && !busy) unawaited(refreshPending());
+    });
   }
 
   @override
   void dispose() {
+    pendingTimer?.cancel();
     client.close();
     session.dispose();
     requestCode.dispose();
@@ -110,7 +117,20 @@ class _VendorAdminState extends State<VendorAdmin> {
     if (mounted)
       setState(() {
         pending = List<Map<String, dynamic>>.from(data['requests'] as List);
+        lanReady = data['lan'] == true;
       });
+  }
+
+  Future<void> refreshPending() async {
+    if (loadingPending) return;
+    loadingPending = true;
+    try {
+      await loadPending();
+    } catch (_) {
+      // The explicit refresh reports errors; background polling leaves the last list visible.
+    } finally {
+      loadingPending = false;
+    }
   }
 
   Future<void> customerForm(
@@ -215,7 +235,8 @@ class _VendorAdminState extends State<VendorAdmin> {
       body: {
         'request': item?['request'] ?? requestCode.text.trim(),
         'reuse': reuse,
-        'online': item != null,
+        'online': item != null && item['source'] != 'lan',
+        if (item?['source'] == 'lan') 'local_id': item!['id'],
       },
     );
     if (!mounted) return;
@@ -344,27 +365,33 @@ class _VendorAdminState extends State<VendorAdmin> {
         ),
       ],
       const Divider(height: 44),
-      if (relayReady) ...[
+      ...[
         OutlinedButton.icon(
           onPressed: busy ? null : () => run(loadPending),
           icon: const Icon(Icons.refresh),
-          label: const Text('تحديث طلبات التفعيل أونلاين'),
+          label: const Text('تحديث طلبات التفعيل'),
+        ),
+        Text(
+          lanReady
+              ? 'خدمة الشبكة المحلية جاهزة'
+              : 'خدمة الشبكة المحلية غير متاحة حالياً',
         ),
         for (final item in pending)
           Card(
             child: ListTile(
               title: Text('${item['customer']}'),
-              subtitle: Text('${item['created_at']}'),
+              subtitle: Text(
+                item['source'] == 'lan'
+                    ? 'الشبكة المحلية • معرّف الجهاز ${item['fingerprint']}'
+                    : 'الإنترنت • ${item['created_at']}',
+              ),
               trailing: FilledButton(
                 onPressed: busy ? null : () => issue(item: item),
                 child: const Text('موافقة'),
               ),
             ),
           ),
-      ] else
-        const Text(
-          'تحتاج طلبات الأونلاين إلى إعداد خدمة التفعيل على جهاز الإدارة.',
-        ),
+      ],
     ],
   );
 
@@ -434,8 +461,10 @@ class _VendorAdminState extends State<VendorAdmin> {
                       ),
                     ],
                     selected: {section},
-                    onSelectionChanged: (value) =>
-                        setState(() => section = value.first),
+                    onSelectionChanged: (value) {
+                      setState(() => section = value.first);
+                      if (section == 1) unawaited(refreshPending());
+                    },
                   ),
                   const SizedBox(height: 24),
                   if (section == 0)

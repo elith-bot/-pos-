@@ -10,6 +10,7 @@ class ActivationScreen extends StatefulWidget {
   @override
   State<ActivationScreen> createState() => _ActivationScreenState();
 }
+
 class _ActivationScreenState extends State<ActivationScreen> {
   final token = TextEditingController();
   Map<String, dynamic>? status;
@@ -61,8 +62,8 @@ class _ActivationScreenState extends State<ActivationScreen> {
   }
 
   Future<void> checkOnline() async {
-    if (checkingOnline) return;
-    checkingOnline = true;
+    if (checkingOnline || !mounted) return;
+    setState(() => checkingOnline = true);
     try {
       final value = await ApiService.businessRequest(
         '/api/license/online',
@@ -84,7 +85,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
           () => onlineMessage = 'يمكنك التفعيل أوفلاين إذا تعذر الاتصال.',
         );
     } finally {
-      checkingOnline = false;
+      if (mounted) setState(() => checkingOnline = false);
     }
   }
 
@@ -129,15 +130,29 @@ class _ActivationScreenState extends State<ActivationScreen> {
                 style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
               ),
               const Text(
-                'انسخ كود الطلب وأرسله إلى مجهّز النظام، ثم أدخل رمز التفعيل الخاص بهذا الجهاز. لا يحتاج الكاشير إلى الإنترنت للتفعيل أو التشغيل.',
+                'يبحث الكاشير أولاً عن خدمة الأدمن على الشبكة المحلية. يمكنك أيضاً إرسال كود الطلب للمجهّز وإدخال رمز التفعيل يدوياً.',
               ),
               const SizedBox(height: 16),
               Text('${status?['message'] ?? ''}'),
+              if (status?['device_hint'] case final hint?)
+                Text('معرّف الجهاز $hint'),
               if (status?['online_available'] == true)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(
-                    onlineMessage ?? 'جاري إرسال طلب التفعيل للأدمن…',
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: busy || checkingOnline ? null : checkOnline,
+                        icon: const Icon(Icons.lan_outlined),
+                        label: Text(
+                          checkingOnline
+                              ? 'جاري البحث عن خدمة التفعيل…'
+                              : 'البحث عن الأدمن والتفعيل أونلاين',
+                        ),
+                      ),
+                      if (onlineMessage != null) Text(onlineMessage!),
+                    ],
                   ),
                 ),
               if (status?['request_code'] != null) ...[
