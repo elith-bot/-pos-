@@ -13,7 +13,7 @@ from config import Config
 from models import db, User, OTPCode, Product, ProductVariant, ProductCategory, VariantType, Sale, SaleItem, Expense, RestockHistory, Table, ActiveOrder, ActiveOrderItem
 from core_system import core
 import actions
-from security import install_security, issue_session, manageable, revoke, failure
+from security import install_security, issue_session, manageable, revoke, failure, normalize_owner_phone
 from transactions import create_sale_transaction, save_table_transaction
 from transactions import number
 from hr_finance import install_hr_finance
@@ -243,6 +243,10 @@ def create_app(test_config=None):
         password = data.get('password', '')
 
         user = User.query.filter_by(username=username).first()
+        if user is None:
+            normalized = normalize_owner_phone(username)
+            if normalized and normalized != username:
+                user = User.query.filter_by(username=normalized, role='owner').first()
         if not user or not check_password_hash(user.password_hash, password):
             return jsonify({'status': 'error', 'message': 'اسم المستخدم أو كلمة المرور غير صحيحة'}), 401
 

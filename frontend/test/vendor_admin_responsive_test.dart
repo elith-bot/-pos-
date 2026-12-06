@@ -3,6 +3,67 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:starter_app/admin_main.dart';
 
 void main() {
+  testWidgets(
+    'customer form keeps values until owner validation and save succeed',
+    (tester) async {
+      final submissions = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                child: const Text('فتح الاستمارة'),
+                onPressed: () => showDialog<Map<String, dynamic>>(
+                  context: context,
+                  builder: (_) => CustomerForm(
+                    onlineAvailable: false,
+                    onSave: (data) async {
+                      submissions.add(data);
+                      if (submissions.length == 1)
+                        throw const FormatException('رفض تجريبي من الخادم');
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('فتح الاستمارة'));
+      await tester.pumpAndSettle();
+
+      Future<void> enter(String label, String value) async {
+        final field = find.widgetWithText(TextFormField, label);
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+      }
+
+      await enter('اسم الزبون', 'Example customer');
+      await enter('اسم النشاط', 'Example shop');
+      await enter('اسم المالك', 'Example owner');
+      await enter('هاتف المالك لتسجيل الدخول', '١٢٣abc');
+      await enter('كلمة مرور المالك', '1234567');
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+      expect(find.text('أدخل من 7 إلى 20 رقماً'), findsOneWidget);
+      expect(find.text('أدخل 8 أحرف على الأقل'), findsOneWidget);
+      expect(submissions, isEmpty);
+
+      await enter('هاتف المالك لتسجيل الدخول', '+٩٦٤ (۷۷۰) ١٢٣-٤٥٦٧');
+      await enter('كلمة مرور المالك', 'example passphrase');
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+      expect(find.text('رفض تجريبي من الخادم'), findsOneWidget);
+      expect(submissions.single['customer_name'], 'Example customer');
+
+      await tester.tap(find.text('حفظ'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomerForm), findsNothing);
+      expect(submissions.last, submissions.first);
+    },
+  );
+
   testWidgets('admin sign-in and the customer form fit a phone and desktop', (
     tester,
   ) async {

@@ -38,12 +38,13 @@ class OfflineLicenseTests(unittest.TestCase):
     def test_customer_contact_is_separate_from_business_and_owner(self):
         folder = create_edition(self.root, self.key,
             dict(name='متجر القمر', customer_name='مسؤول الزبون', phone='07700000000', address='بغداد', notes=''),
-            dict(name='صاحب المتجر', phone='07800000000', password='private-test-password'),
+            dict(name='صاحب المتجر', phone='+٩٦٤ (۷۸۰) ٠٠٠-٠٠٠٠', password='private-test-password'),
             preset('supermarket'), [], vendor_name='moon')
         deployment = verify((folder / 'deployment.pos').read_text(encoding='utf-8'), public_pem(self.key), 'deployment')
         self.assertEqual(deployment['customer']['customer_name'], 'مسؤول الزبون')
         self.assertEqual(deployment['customer']['name'], 'متجر القمر')
         self.assertEqual(deployment['owner']['name'], 'صاحب المتجر')
+        self.assertEqual(deployment['owner']['phone'], '+9647800000000')
 
     def test_server_and_terminal_relationship_is_signed_into_each_deployment(self):
         group_id = 'a' * 32
@@ -106,6 +107,9 @@ class OfflineLicenseTests(unittest.TestCase):
         self.assertEqual(client.post('/api/license/activate', json={'token':self.token}).status_code,200)
         login = client.post('/api/auth/login', json={'username':'07700000000','password':'private-test-password'})
         self.assertEqual(login.status_code,200)
+        formatted = client.post('/api/auth/login', json={'username':'٠٧٧٠ ٠٠٠-٠٠٠٠','password':'private-test-password'})
+        self.assertEqual(formatted.status_code, 200)
+        self.assertEqual(formatted.json['user']['id'], login.json['user']['id'])
         headers = {'Authorization':'Bearer '+login.json['token']}
         self.assertEqual(client.get('/api/products',headers=headers).status_code,200)
         self.assertFalse(client.get('/api/settings',headers=headers).json['settings']['tabs']['tables'])

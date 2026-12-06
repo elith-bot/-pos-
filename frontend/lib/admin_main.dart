@@ -119,22 +119,23 @@ class _VendorAdminState extends State<VendorAdmin> {
   ]) async {
     final data = await showDialog<Map<String, dynamic>>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => CustomerForm(
         item: item,
         onlineAvailable: relayReady,
         activity: activity,
         onKeyBackup: backupSigningKey,
+        onSave: (data) async {
+          if (item == null) {
+            await api('customers', method: 'POST', body: data);
+          } else {
+            await api('customers/${item['id']}', method: 'PUT', body: data);
+          }
+        },
       ),
     );
     if (data == null || !mounted) return;
-    await run(() async {
-      if (item == null) {
-        await api('customers', method: 'POST', body: data);
-      } else {
-        await api('customers/${item['id']}', method: 'PUT', body: data);
-      }
-      await load();
-    });
+    await run(load);
   }
 
   Future<void> backupSigningKey(BuildContext context) async {
@@ -458,11 +459,13 @@ class CustomerForm extends StatefulWidget {
     required this.onlineAvailable,
     this.activity = const {},
     this.onKeyBackup,
+    this.onSave,
   });
   final Map<String, dynamic>? item;
   final bool onlineAvailable;
   final Map<String, dynamic> activity;
   final Future<void> Function(BuildContext)? onKeyBackup;
+  final Future<void> Function(Map<String, dynamic>)? onSave;
   @override
   State<CustomerForm> createState() => _CustomerFormState();
 }
@@ -471,11 +474,68 @@ class _CustomerFormState extends State<CustomerForm> {
   final form = GlobalKey<FormState>();
   final values = <String, String>{};
   bool online = false;
+  bool saving = false;
+  String? saveError;
   late String preset;
   late Map<String, bool> tabs;
   late List<Map<String, dynamic>> presets;
   late List<Map<String, dynamic>> roles;
   String? selectedRole;
+
+  static final phoneFormatting = RegExp(
+    r'[\s().\-\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]',
+  );
+  static final phonePattern = RegExp(r'^\+?[0-9]{7,20}$');
+
+  String? validateOwnerPhone(String value) {
+    const digits = '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹';
+    final phone = value
+        .replaceAll(phoneFormatting, '')
+        .replaceAllMapped(
+          RegExp('[$digits]'),
+          (match) => '${digits.indexOf(match[0]!) % 10}',
+        );
+    return phonePattern.hasMatch(phone) ? null : 'أدخل من 7 إلى 20 رقماً';
+  }
+
+  Future<void> save() async {
+    if (saving) return;
+    final invalid = form.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      final field = invalid.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (field.mounted)
+          Scrollable.ensureVisible(field.context, alignment: 0.25);
+      });
+      return;
+    }
+    form.currentState!.save();
+    final data = <String, dynamic>{
+      ...values,
+      'preset': preset,
+      'session_hours': int.parse(values['session_hours']!),
+      if (tabs.isNotEmpty) 'tabs': tabs,
+      if (roles.isNotEmpty) 'roles': roles,
+      'online': online,
+    };
+    setState(() {
+      saving = true;
+      saveError = null;
+    });
+    try {
+      await widget.onSave?.call(data);
+    } catch (error) {
+      if (mounted)
+        setState(() {
+          saving = false;
+          saveError = error is FormatException
+              ? error.message
+              : 'تعذّر حفظ بيانات الزبون. حاول مرة ثانية.';
+        });
+      return;
+    }
+    if (mounted) Navigator.pop(context, data);
+  }
 
   @override
   void initState() {
@@ -605,13 +665,20 @@ class _CustomerFormState extends State<CustomerForm> {
     bool secret = false,
     String? initial,
     bool readOnly = false,
+    TextInputType? keyboardType,
+    String? Function(String)? validate,
   }) => TextFormField(
     initialValue: initial ?? widget.item?['profile'][key]?.toString(),
     readOnly: readOnly,
     obscureText: secret,
-    decoration: InputDecoration(labelText: label),
-    validator: (value) =>
-        required && (value == null || value.trim().isEmpty) ? 'مطلوب' : null,
+    keyboardType: keyboardType,
+    textDirection: keyboardType == TextInputType.phone
+        ? TextDirection.ltr
+        : null,
+    decoration: InputDecoration(labelText: label, errorMaxLines: 3),
+    validator: (value) => required && (value == null || value.trim().isEmpty)
+        ? 'مطلوب'
+        : validate?.call(value ?? ''),
     onSaved: (value) => values[key] = value ?? '',
   );
 
@@ -658,7 +725,7 @@ class _CustomerFormState extends State<CustomerForm> {
     final innerWidth = (width - 24).clamp(0.0, width).toDouble();
     final fieldWidth = width >= 570 ? (innerWidth - 12) / 2 : innerWidth;
     final creating = widget.item == null;
-    return AlertDialog(
+    final dialog = AlertDialog(
       insetPadding: const EdgeInsets.symmetric(
         horizontal: horizontalInset,
         vertical: 24,
@@ -669,134 +736,149 @@ class _CustomerFormState extends State<CustomerForm> {
         contentPadding,
         0,
       ),
-      title: Text(widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون'),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون'),
+          if (saveError case final message?)
+            Text(
+              message,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+        ],
+      ),
       content: SizedBox(
         width: width,
-        child: SingleChildScrollView(
-          child: Form(
-            key: form,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                section('معلومات الزبون', fieldWidth, [
-                  field('customer_name', 'اسم الزبون', required: true),
-                  field('phone', 'الهاتف'),
-                  field('address', 'العنوان'),
-                  field('notes', 'الملاحظات'),
-                  field('email', 'البريد الإلكتروني'),
-                  field('subscription', 'الاشتراك'),
-                ]),
-                if (creating)
-                  section('معلومات المالك والأدمن — الحساب الأول', fieldWidth, [
-                    field('owner_name', 'اسم المالك', required: true),
-                    field(
-                      'owner_phone',
-                      'هاتف المالك لتسجيل الدخول',
-                      required: true,
-                    ),
-                    field(
-                      'password',
-                      'كلمة مرور المالك',
-                      required: true,
-                      secret: true,
-                    ),
+        child: AbsorbPointer(
+          absorbing: saving,
+          child: SingleChildScrollView(
+            child: Form(
+              key: form,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  section('معلومات الزبون', fieldWidth, [
+                    field('customer_name', 'اسم الزبون', required: true),
+                    field('phone', 'الهاتف'),
+                    field('address', 'العنوان'),
+                    field('notes', 'الملاحظات'),
+                    field('email', 'البريد الإلكتروني'),
+                    field('subscription', 'الاشتراك'),
                   ]),
-                section(
-                  'معلومات الكاشير وإعداداته الافتراضية',
-                  fieldWidth,
-                  [
-                    field('name', 'اسم النشاط', required: true),
-                    field(
-                      'vendor_name',
-                      'اسم شركتنا',
-                      initial: widget.item?['vendor_name'] as String? ?? 'moon',
-                      readOnly: !creating,
-                    ),
-                    if (presets.isNotEmpty)
-                      DropdownButtonFormField<String>(
-                        isExpanded: true,
-                        initialValue: preset,
-                        decoration: const InputDecoration(
-                          labelText: 'نوع النشاط الافتراضي',
+                  if (creating)
+                    section(
+                      'معلومات المالك والأدمن — الحساب الأول',
+                      fieldWidth,
+                      [
+                        field('owner_name', 'اسم المالك', required: true),
+                        field(
+                          'owner_phone',
+                          'هاتف المالك لتسجيل الدخول',
+                          required: true,
+                          keyboardType: TextInputType.phone,
+                          validate: validateOwnerPhone,
                         ),
-                        items: [
-                          for (final item in presets)
-                            DropdownMenuItem(
-                              value: item['id'] as String,
-                              child: Text(
-                                item['label'] as String,
-                                overflow: TextOverflow.ellipsis,
+                        field(
+                          'password',
+                          'كلمة مرور المالك',
+                          required: true,
+                          secret: true,
+                          validate: (password) => password.runes.length < 8
+                              ? 'أدخل 8 أحرف على الأقل'
+                              : null,
+                        ),
+                      ],
+                    ),
+                  section(
+                    'معلومات الكاشير وإعداداته الافتراضية',
+                    fieldWidth,
+                    [
+                      field('name', 'اسم النشاط', required: true),
+                      field(
+                        'vendor_name',
+                        'اسم شركتنا',
+                        initial:
+                            widget.item?['vendor_name'] as String? ?? 'moon',
+                        readOnly: !creating,
+                      ),
+                      if (presets.isNotEmpty)
+                        DropdownButtonFormField<String>(
+                          isExpanded: true,
+                          initialValue: preset,
+                          decoration: const InputDecoration(
+                            labelText: 'نوع النشاط الافتراضي',
+                          ),
+                          items: [
+                            for (final item in presets)
+                              DropdownMenuItem(
+                                value: item['id'] as String,
+                                child: Text(
+                                  item['label'] as String,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                        ],
-                        onChanged: (value) => setState(() {
-                          preset = value!;
-                          tabs = Map<String, bool>.from(presetTabs(preset));
-                        }),
+                          ],
+                          onChanged: (value) => setState(() {
+                            preset = value!;
+                            tabs = Map<String, bool>.from(presetTabs(preset));
+                          }),
+                        ),
+                      TextFormField(
+                        initialValue:
+                            '${widget.item?['settings']?['session_hours'] ?? 24}',
+                        decoration: const InputDecoration(
+                          labelText: 'مدة تسجيل الدخول (بالساعات)',
+                        ),
+                        keyboardType: TextInputType.number,
+                        validator: (value) {
+                          final hours = int.tryParse(value?.trim() ?? '');
+                          return hours != null && hours >= 1 && hours <= 72
+                              ? null
+                              : 'أدخل مدة من 1 إلى 72 ساعة';
+                        },
+                        onSaved: (value) =>
+                            values['session_hours'] = value!.trim(),
                       ),
-                    TextFormField(
-                      initialValue:
-                          '${widget.item?['settings']?['session_hours'] ?? 24}',
-                      decoration: const InputDecoration(
-                        labelText: 'مدة تسجيل الدخول (بالساعات)',
-                      ),
-                      keyboardType: TextInputType.number,
-                      validator: (value) {
-                        final hours = int.tryParse(value?.trim() ?? '');
-                        return hours != null && hours >= 1 && hours <= 72
-                            ? null
-                            : 'أدخل مدة من 1 إلى 72 ساعة';
-                      },
-                      onSaved: (value) =>
-                          values['session_hours'] = value!.trim(),
-                    ),
-                  ],
-                  footer: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'بعد هذه المدة يحتاج الموظف تسجيل الدخول مجدداً. لا تؤثر على الدوام أو ترخيص النسخة.',
-                      ),
-                      const SizedBox(height: 12),
-                      activityOptions(),
                     ],
-                  ),
-                ),
-                if (creating && widget.onlineAvailable)
-                  section('التفعيل', innerWidth, [
-                    SwitchListTile(
-                      title: const Text('تفعيل أونلاين'),
-                      value: online,
-                      onChanged: (value) => setState(() => online = value),
+                    footer: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'بعد هذه المدة يحتاج الموظف تسجيل الدخول مجدداً. لا تؤثر على الدوام أو ترخيص النسخة.',
+                        ),
+                        const SizedBox(height: 12),
+                        activityOptions(),
+                      ],
                     ),
-                  ]),
-              ],
+                  ),
+                  if (creating && widget.onlineAvailable)
+                    section('التفعيل', innerWidth, [
+                      SwitchListTile(
+                        title: const Text('تفعيل أونلاين'),
+                        value: online,
+                        onChanged: (value) => setState(() => online = value),
+                      ),
+                    ]),
+                ],
+              ),
             ),
           ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: saving ? null : () => Navigator.pop(context),
           child: const Text('إلغاء'),
         ),
         FilledButton(
-          onPressed: () {
-            if (!form.currentState!.validate()) return;
-            form.currentState!.save();
-            Navigator.pop(context, {
-              ...values,
-              'preset': preset,
-              'session_hours': int.parse(values['session_hours']!),
-              if (tabs.isNotEmpty) 'tabs': tabs,
-              if (roles.isNotEmpty) 'roles': roles,
-              'online': online,
-            });
-          },
-          child: const Text('حفظ'),
+          onPressed: saving ? null : save,
+          child: Text(saving ? 'جارٍ الحفظ…' : 'حفظ'),
         ),
       ],
     );
+    return PopScope(canPop: !saving, child: dialog);
   }
 }
 

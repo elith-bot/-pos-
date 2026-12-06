@@ -12,6 +12,7 @@ from license_protocol import sign, verify, public_pem, parse_request, LicenseErr
 from system_settings import validate_settings
 from role_access import normalize_permissions, BUILTINS
 from activation_transport import relay_url
+from security import normalize_owner_phone
 
 
 def create_key(path, password):
@@ -88,14 +89,18 @@ def create_edition(output_root, key, customer, owner, settings, roles, vendor_na
     if 'customer_name' in customer and (not isinstance(customer['customer_name'], str)
                                        or not 1 <= len(customer['customer_name'].strip()) <= 120):
         raise ValueError('اسم الزبون مطلوب وبحد أقصى 120 حرفاً.')
-    if not re.fullmatch(r'\+?[0-9]{7,20}', owner.get('phone', '')) or len(owner.get('password', '')) < 8:
-        raise ValueError('رقم المالك مطلوب، وكلمة المرور 8 أحرف على الأقل.')
+    owner_phone = normalize_owner_phone(owner.get('phone'))
+    if owner_phone is None:
+        raise ValueError('هاتف المالك يجب أن يحتوي على 7 إلى 20 رقماً.')
+    owner_password = owner.get('password')
+    if not isinstance(owner_password, str) or len(owner_password) < 8 or not owner_password.strip():
+        raise ValueError('كلمة مرور المالك يجب أن تكون 8 أحرف على الأقل.')
     owner_name = owner.get('name', customer['name']).strip()
     if not owner_name or len(owner_name) > 120: raise ValueError('اسم المالك مطلوب وبحد أقصى 120 حرفاً.')
     if not isinstance(vendor_name, str) or len(vendor_name) > 120: raise ValueError('اسم الشركة أطول من الحد المسموح.')
     payload = dict(kind='deployment', version=1, edition_id=uuid.uuid4().hex,
                    issued_at=datetime.now(timezone.utc).isoformat(), customer=customer,
-                   vendor_name=vendor_name.strip(), owner=dict(name=owner_name, phone=owner['phone'], password_hash=generate_password_hash(owner['password'])),
+                   vendor_name=vendor_name.strip(), owner=dict(name=owner_name, phone=owner_phone, password_hash=generate_password_hash(owner_password)),
                    settings=validate_settings(settings), roles=validate_roles(roles),
                    topology=_validate_topology(topology or dict(mode='standalone', group_id=uuid.uuid4().hex, terminal_name='كاشير مستقل')))
     folder = Path(output_root) / payload['edition_id']

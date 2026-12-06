@@ -1,6 +1,6 @@
 {
-  "version": "1.23.0",
-  "step": 42,
-  "slug": "admin-activity-details",
-  "description_ar": "تفاصيل النشاط والتبويبات وصلاحيات الأدوار في لوحة الأدمن"
+  "version": "1.23.1",
+  "step": 43,
+  "slug": "owner-form-validation",
+  "description_ar": "التحقق من هاتف المالك وكلمة المرور داخل استمارة الزبون"
 }

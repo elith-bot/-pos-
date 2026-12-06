@@ -1,5 +1,6 @@
 """Server-enforced sessions and role policy for the POS."""
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta
 from flask import request, jsonify, g
@@ -26,6 +27,17 @@ POLICY = {
     'get_table_order': set(RANK), 'save_table_order': set(RANK),
     'current_session': set(RANK), 'logout': set(RANK), 'change_password': set(RANK),
 }
+
+
+PHONE_DIGITS = str.maketrans('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789')
+PHONE_FORMATTING = re.compile(r'[\s().\-\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+
+
+def normalize_owner_phone(value):
+    if not isinstance(value, str):
+        return None
+    phone = PHONE_FORMATTING.sub('', value.translate(PHONE_DIGITS))
+    return phone if re.fullmatch(r'\+?[0-9]{7,20}', phone) else None
 
 def failure(message, status=403):
     return jsonify(status='error', message=message), status
