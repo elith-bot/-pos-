@@ -18,6 +18,183 @@ import '../widgets/product_photo_body.dart';
 import '../widgets/export_menu.dart';
 import '../widgets/product_variants_editor.dart';
 
+enum _ProductQuantityMode {
+  count('كمية عددية'),
+  weight('وزن'),
+  recipe('حسب المواد الأولية');
+
+  const _ProductQuantityMode(this.label);
+  final String label;
+}
+
+List<VariantDraft> _namedMeasurements(
+  bool enabled,
+  List<VariantDraft> drafts,
+) => enabled
+    ? drafts.where((draft) => draft.nameCtrl.text.trim().isNotEmpty).toList()
+    : [];
+
+class _ProductQuantityDraft {
+  _ProductQuantityDraft({this.product})
+    : mode = product?.recipeStock == true
+          ? _ProductQuantityMode.recipe
+          : product?.isWeight == true
+          ? _ProductQuantityMode.weight
+          : _ProductQuantityMode.count;
+
+  final ProductModel? product;
+  _ProductQuantityMode mode;
+  Map<String, dynamic>? _config;
+  List<VariantDraft?> _portions = [];
+
+  bool get isWeight => mode == _ProductQuantityMode.weight;
+  bool get recipeStock => mode == _ProductQuantityMode.recipe;
+
+  Future<Map<String, dynamic>?> editRecipe(
+    BuildContext context,
+    List<VariantDraft> measurements,
+  ) {
+    final portions = measurements.isEmpty
+        ? <VariantDraft?>[null]
+        : measurements;
+    final savedRecipes = _config?['recipes'] as Map?;
+    return editProductRecipe(
+      context,
+      weighted: isWeight,
+      fixedRecipeStock: recipeStock,
+      sourceProductId: product?.id,
+      sourceKeys: {
+        for (final (index, draft) in portions.indexed)
+          if (draft == null || draft.id != null) '$index': '${draft?.id ?? 0}',
+      },
+      portions: {
+        for (final (index, draft) in portions.indexed)
+          '$index': draft?.nameCtrl.text.trim() ?? 'الحصة الواحدة',
+      },
+      draft: _config == null
+          ? null
+          : {
+              ..._config!,
+              'recipes': {
+                for (final (index, draft) in portions.indexed)
+                  '$index': savedRecipes?['${_portions.indexOf(draft)}'],
+              },
+            },
+    );
+  }
+
+  void saveDraft(Map<String, dynamic> config, List<VariantDraft> measurements) {
+    _config = config;
+    _portions = measurements.isEmpty ? [null] : measurements;
+  }
+
+  bool canSave(List<VariantDraft> measurements) {
+    if (!recipeStock) return true;
+    if (_config?['recipe_stock'] == true) {
+      final portions = measurements.isEmpty ? [null] : measurements;
+      return listEquals(_portions, portions);
+    }
+    final existingIds = product?.variants.map((variant) => variant.id).toSet();
+    return product?.recipeStock == true &&
+        measurements.length == existingIds!.length &&
+        measurements.every((draft) => existingIds.contains(draft.id));
+  }
+
+  Map<String, dynamic>? get configForSave {
+    if (recipeStock) return _config?['recipe_stock'] == true ? _config : null;
+    if (_config == null && product?.recipeStock != true) return null;
+    return {
+      'recipe_stock': false,
+      'needs_prep': _config?['needs_prep'] ?? product?.needsPrep ?? false,
+      'recipes': <String, dynamic>{},
+    };
+  }
+}
+
+Widget _productQuantityFields(BuildContext context, {
+  required _ProductQuantityDraft quantity,
+  required bool canEditRecipe,
+  required bool showStock,
+  required TextEditingController stockCtrl,
+  required TextEditingController weightUnitCtrl,
+  required TextEditingController weightIncCtrl,
+  required bool editing,
+  required ValueChanged<_ProductQuantityMode> onChanged,
+}) {
+  InputDecoration decoration(String label) => InputDecoration(
+    labelText: label,
+    labelStyle: TextStyle(color: AppColors.textGray),
+    filled: true,
+    fillColor: AppColors.background,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+  );
+
+  Widget numberField(String label, TextEditingController controller) =>
+      TextField(
+        controller: controller,
+        textInputAction: TextInputAction.next,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        style: TextStyle(color: AppColors.textPrimary),
+        decoration: decoration(label),
+      );
+
+  final narrow = MediaQuery.sizeOf(context).width < 640;
+  Widget fields(Widget first, Widget second) => narrow
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [first, const SizedBox(height: 10), second],
+        )
+      : Row(
+          children: [
+            Expanded(child: first),
+            const SizedBox(width: 8),
+            Expanded(child: second),
+          ],
+        );
+  final picker = DropdownButtonFormField<_ProductQuantityMode>(
+    key: const ValueKey('product-quantity-mode'),
+    initialValue: quantity.mode,
+    isExpanded: true,
+    decoration: decoration('طريقة تحديد الكمية'),
+    items: [
+      for (final mode in _ProductQuantityMode.values)
+        if (canEditRecipe ||
+            mode != _ProductQuantityMode.recipe ||
+            quantity.recipeStock)
+          DropdownMenuItem(value: mode, child: Text(mode.label)),
+    ],
+    onChanged: quantity.recipeStock && !canEditRecipe
+        ? null
+        : (mode) {
+            if (mode != null) onChanged(mode);
+          },
+  );
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (showStock && !quantity.recipeStock)
+        fields(
+          picker,
+          numberField(
+            quantity.isWeight
+                ? (editing ? 'الوزن في المخزن (غم)' : 'الوزن الأولي (غم)')
+                : (editing ? 'الكمية في المخزن' : 'الكمية الأولية'),
+            stockCtrl,
+          ),
+        )
+      else
+        picker,
+      if (quantity.isWeight) ...[
+        const SizedBox(height: 10),
+        fields(
+          numberField('وحدة سعر البيع (غم)', weightUnitCtrl),
+          numberField('خطوة الوزن (+/-)', weightIncCtrl),
+        ),
+      ],
+    ],
+  );
+}
+
 class _KitchenNoteDialog extends StatefulWidget {
   const _KitchenNoteDialog();
 
@@ -1183,7 +1360,10 @@ class PosScreenState extends State<PosScreen> {
     final sellingCtrl = TextEditingController();
     final stockCtrl = TextEditingController();
     final categoryCtrl = TextEditingController(text: 'عام');
-    bool isWeight = false;
+    final quantity = _ProductQuantityDraft();
+    final canEditRecipe =
+        appPermissions.has('inventory.recipes') &&
+        SystemSettingsService.visible('inventory');
     final weightUnitCtrl = TextEditingController(text: '1000');
     final weightIncCtrl = TextEditingController(text: '100');
     bool hasVariants = false;
@@ -1191,8 +1371,6 @@ class PosScreenState extends State<PosScreen> {
     bool sharedPrices = true;
     bool createVariantsAsProducts = false;
     final List<VariantDraft> variantDrafts = [];
-    Map<String, dynamic>? prepConfig;
-    List<VariantDraft> recipeDrafts = [];
     bool creatingProduct = false;
 
     showDialog(
@@ -1208,12 +1386,14 @@ class PosScreenState extends State<PosScreen> {
               children: [
                 Icon(Icons.add_business, color: AppColors.primaryLight),
                 SizedBox(width: 8),
-                Text(
-                  'إضافة منتج جديد للمخزن',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: AppSizes.fontXLarge,
-                    fontWeight: FontWeight.bold,
+                Expanded(
+                  child: Text(
+                    'إضافة منتج جديد للمخزن',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: AppSizes.fontXLarge,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -1428,38 +1608,6 @@ class PosScreenState extends State<PosScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      if (!hasVariants || sharedStock) ...[
-                        Expanded(
-                          child: TextField(
-                            controller: stockCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            enabled: !(hasVariants && !sharedStock),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: (hasVariants && !sharedStock)
-                                  ? 'الكمية (تُحدد لكل قياس أدناه)'
-                                  : isWeight
-                                  ? 'الوزن الأولي بالمخزن (غم)'
-                                  : 'الكمية الأوليّة',
-                              helperText: (hasVariants && !sharedStock)
-                                  ? 'أدخل كمية كل قياس في الأسفل'
-                                  : isWeight
-                                  ? 'مثال: 1 كغم = 1000 غم'
-                                  : null,
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           value: categories.contains(categoryCtrl.text)
@@ -1514,90 +1662,23 @@ class PosScreenState extends State<PosScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                prepConfig?['recipe_stock'] == true
-                                    ? 'حسب الوصفة'
-                                    : 'يباع بالوزن؟',
-                                style: TextStyle(color: AppColors.textPrimary),
-                              ),
-                              Switch(
-                                value: isWeight,
-                                activeColor: AppColors.primaryLight,
-                                onChanged: prepConfig?['recipe_stock'] == true
-                                    ? null
-                                    : (val) {
-                                        setDialogState(() {
-                                          isWeight = val;
-                                        });
-                                      },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (isWeight) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: weightUnitCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: 'الوحدة لسعر البيع (غرام)',
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: weightIncCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: 'خطوة الوزن (+/-)',
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+                  _productQuantityFields(
+                    context,
+                    quantity: quantity,
+                    canEditRecipe: canEditRecipe,
+                    showStock: !hasVariants || sharedStock,
+                    stockCtrl: stockCtrl,
+                    weightUnitCtrl: weightUnitCtrl,
+                    weightIncCtrl: weightIncCtrl,
+                    editing: false,
+                    onChanged: (mode) =>
+                        setDialogState(() => quantity.mode = mode),
                   ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
                     hasVariants: hasVariants,
+                    recipeStock: quantity.recipeStock,
+                    weighted: quantity.isWeight,
                     sharedStock: sharedStock,
                     sharedPrices: sharedPrices,
                     createAsSeparateProducts: createVariantsAsProducts,
@@ -1640,50 +1721,31 @@ class PosScreenState extends State<PosScreen> {
                       return true;
                     },
                   ),
-                  if (appPermissions.has('inventory.recipes') &&
-                      SystemSettingsService.visible('inventory'))
+                  if (canEditRecipe)
                     OutlinedButton.icon(
                       icon: const Icon(Icons.restaurant_menu),
                       label: Text(
-                        prepConfig?['recipe_stock'] == true
-                            ? 'تعديل الوصفة'
-                            : 'اختيار الوصفة والتحضير',
+                        quantity.recipeStock
+                            ? 'المواد الأولية والوصفة'
+                            : 'إعدادات التحضير بالمطبخ',
                       ),
                       onPressed: () async {
-                        final measurements = hasVariants
-                            ? variantDrafts
-                                  .where(
-                                    (d) => d.nameCtrl.text.trim().isNotEmpty,
-                                  )
-                                  .toList()
-                            : <VariantDraft>[];
-                        final keysMatch =
-                            recipeDrafts.length == measurements.length &&
-                            List.generate(
-                              measurements.length,
-                              (i) =>
-                                  identical(recipeDrafts[i], measurements[i]),
-                            ).every((same) => same);
+                        final measurements = _namedMeasurements(
+                          hasVariants,
+                          variantDrafts,
+                        );
                         try {
-                          final value = await editProductRecipe(
+                          final config = await quantity.editRecipe(
                             ctx,
-                            weighted: isWeight,
-                            draft: keysMatch ? prepConfig : null,
-                            portions: measurements.isEmpty
-                                ? {'0': 'الحصة الواحدة'}
-                                : {
-                                    for (final (i, draft)
-                                        in measurements.indexed)
-                                      '$i': draft.nameCtrl.text.trim(),
-                                  },
+                            measurements,
                           );
-                          if (value != null && ctx.mounted)
-                            setDialogState(() {
-                              prepConfig = value;
-                              recipeDrafts = measurements;
-                            });
-                        } catch (e) {
-                          _notice('$e');
+                          if (config != null && ctx.mounted) {
+                            setDialogState(
+                              () => quantity.saveDraft(config, measurements),
+                            );
+                          }
+                        } catch (error) {
+                          _notice('$error');
                         }
                       },
                     ),
@@ -1706,25 +1768,21 @@ class PosScreenState extends State<PosScreen> {
                     ? null
                     : () async {
                         if (nameCtrl.text.trim().isEmpty) return;
-                        final measurements = hasVariants
-                            ? variantDrafts
-                                  .where(
-                                    (d) => d.nameCtrl.text.trim().isNotEmpty,
-                                  )
-                                  .toList()
-                            : <VariantDraft>[];
-                        if (prepConfig?['recipe_stock'] == true &&
-                            (recipeDrafts.length != measurements.length ||
-                                !List.generate(
-                                  measurements.length,
-                                  (i) => identical(
-                                    recipeDrafts[i],
-                                    measurements[i],
-                                  ),
-                                ).every((same) => same))) {
-                          _notice('حدّث الوصفات بعد تعديل القياسات.');
+                        final measurements = _namedMeasurements(
+                          hasVariants,
+                          variantDrafts,
+                        );
+                        if (hasVariants && measurements.isEmpty) {
+                          _notice('أضف قياساً واحداً على الأقل قبل الحفظ.');
                           return;
                         }
+                        if (!quantity.canSave(measurements)) {
+                          _notice(
+                            'حدّد مواد الوصفة لكل قياس أو حصة قبل الحفظ.',
+                          );
+                          return;
+                        }
+                        final prepConfig = quantity.configForSave;
                         final variantsPayload = measurements
                             .map(
                               (draft) =>
@@ -1737,14 +1795,18 @@ class PosScreenState extends State<PosScreen> {
                           'barcode': barcodeCtrl.text.trim(),
                           'image_url': imageCtrl.text.trim(),
                           'description': descriptionCtrl.text.trim(),
-                          'purchase_price':
-                              double.tryParse(purchaseCtrl.text) ?? 0.0,
-                          'selling_price':
-                              double.tryParse(sellingCtrl.text) ?? 0.0,
-                          'stock_quantity':
-                              double.tryParse(stockCtrl.text) ?? 0,
+                          if (!hasVariants || sharedPrices) ...{
+                            'purchase_price':
+                                double.tryParse(purchaseCtrl.text) ?? 0.0,
+                            'selling_price':
+                                double.tryParse(sellingCtrl.text) ?? 0.0,
+                          },
+                          if (!quantity.recipeStock &&
+                              (!hasVariants || sharedStock))
+                            'stock_quantity':
+                                double.tryParse(stockCtrl.text) ?? 0,
                           'category': categoryCtrl.text.trim(),
-                          'is_weight': isWeight,
+                          'is_weight': quantity.isWeight,
                           'weight_unit_grams':
                               int.tryParse(weightUnitCtrl.text) ?? 1000,
                           'weight_increment_step':
@@ -1816,16 +1878,19 @@ class PosScreenState extends State<PosScreen> {
     final imageCtrl = TextEditingController(text: product.imageUrl);
     final descriptionCtrl = TextEditingController(text: product.description);
     final purchaseCtrl = TextEditingController(
-      text: product.purchasePrice.toStringAsFixed(0),
+      text: product.purchasePrice.toString(),
     );
     final sellingCtrl = TextEditingController(
-      text: product.sellingPrice.toStringAsFixed(0),
+      text: product.sellingPrice.toString(),
     );
     final stockCtrl = TextEditingController(
       text: '${product.physicalStockQuantity ?? product.stockQuantity}',
     );
     final categoryCtrl = TextEditingController(text: product.category);
-    bool isWeight = product.isWeight;
+    final quantity = _ProductQuantityDraft(product: product);
+    final canEditRecipe =
+        appPermissions.has('inventory.recipes') &&
+        SystemSettingsService.visible('inventory');
     final weightUnitCtrl = TextEditingController(
       text: '${product.weightUnitGrams}',
     );
@@ -1853,6 +1918,7 @@ class PosScreenState extends State<PosScreen> {
         )
         .toList();
 
+    bool savingProduct = false;
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1866,12 +1932,14 @@ class PosScreenState extends State<PosScreen> {
               children: [
                 Icon(Icons.edit, color: AppColors.primaryLight),
                 const SizedBox(width: 8),
-                Text(
-                  'تعديل بيانات المنتج: ${product.name}',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: AppSizes.fontXLarge,
-                    fontWeight: FontWeight.bold,
+                Expanded(
+                  child: Text(
+                    'تعديل بيانات المنتج: ${product.name}',
+                    style: TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: AppSizes.fontXLarge,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -2081,36 +2149,6 @@ class PosScreenState extends State<PosScreen> {
                   const SizedBox(height: 10),
                   Row(
                     children: [
-                      if (!hasVariants || sharedStock) ...[
-                        Expanded(
-                          child: TextField(
-                            controller: stockCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            enabled: !(hasVariants && !sharedStock),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: (hasVariants && !sharedStock)
-                                  ? 'الكمية (تُحدد لكل قياس أدناه)'
-                                  : isWeight
-                                  ? 'الوزن في المخزن (غم)'
-                                  : 'الكمية في المخزن',
-                              helperText: (hasVariants && !sharedStock)
-                                  ? 'أدخل كمية كل قياس في الأسفل'
-                                  : null,
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
                       Expanded(
                         child: DropdownButtonFormField<String>(
                           value: categories.contains(categoryCtrl.text)
@@ -2165,86 +2203,23 @@ class PosScreenState extends State<PosScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'يباع بالوزن؟',
-                                style: TextStyle(color: AppColors.textPrimary),
-                              ),
-                              Switch(
-                                value: isWeight,
-                                activeColor: AppColors.primaryLight,
-                                onChanged: (val) {
-                                  setDialogState(() {
-                                    isWeight = val;
-                                  });
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (isWeight) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: weightUnitCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: 'الوحدة لسعر البيع (غرام)',
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: weightIncCtrl,
-                            textInputAction: TextInputAction.next,
-                            onSubmitted: (_) =>
-                                FocusScope.of(context).nextFocus(),
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              labelText: 'خطوة الوزن (+/-)',
-                              labelStyle: TextStyle(color: AppColors.textGray),
-                              filled: true,
-                              fillColor: AppColors.background,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+                  _productQuantityFields(
+                    context,
+                    quantity: quantity,
+                    canEditRecipe: canEditRecipe,
+                    showStock: !hasVariants || sharedStock,
+                    stockCtrl: stockCtrl,
+                    weightUnitCtrl: weightUnitCtrl,
+                    weightIncCtrl: weightIncCtrl,
+                    editing: true,
+                    onChanged: (mode) =>
+                        setDialogState(() => quantity.mode = mode),
                   ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
                     hasVariants: hasVariants,
+                    recipeStock: quantity.recipeStock,
+                    weighted: quantity.isWeight,
                     sharedStock: sharedStock,
                     sharedPrices: sharedPrices,
                     variantTypes: variantTypes,
@@ -2279,6 +2254,34 @@ class PosScreenState extends State<PosScreen> {
                       return true;
                     },
                   ),
+                  if (canEditRecipe)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.restaurant_menu),
+                      label: Text(
+                        quantity.recipeStock
+                            ? 'المواد الأولية والوصفة'
+                            : 'إعدادات التحضير بالمطبخ',
+                      ),
+                      onPressed: () async {
+                        final measurements = _namedMeasurements(
+                          hasVariants,
+                          variantDrafts,
+                        );
+                        try {
+                          final config = await quantity.editRecipe(
+                            ctx,
+                            measurements,
+                          );
+                          if (config != null && ctx.mounted) {
+                            setDialogState(
+                              () => quantity.saveDraft(config, measurements),
+                            );
+                          }
+                        } catch (error) {
+                          _notice('$error');
+                        }
+                      },
+                    ),
                 ],
               ),
             ),
@@ -2294,41 +2297,68 @@ class PosScreenState extends State<PosScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primarySolid,
                 ),
-                onPressed: () async {
-                  if (nameCtrl.text.trim().isEmpty) return;
-                  final variantsPayload = hasVariants
-                      ? variantDrafts
-                            .where((d) => d.nameCtrl.text.trim().isNotEmpty)
-                            .map((d) => d.toJson(sharedStock, sharedPrices))
-                            .toList()
-                      : [];
-                  final ok = await ApiService.updateProduct(product.id, {
-                    'name': nameCtrl.text.trim(),
-                    'barcode': barcodeCtrl.text.trim(),
-                    'image_url': imageCtrl.text.trim(),
-                    'description': descriptionCtrl.text.trim(),
-                    'purchase_price': double.tryParse(purchaseCtrl.text) ?? 0.0,
-                    'selling_price': double.tryParse(sellingCtrl.text) ?? 0.0,
-                    'stock_quantity': double.tryParse(stockCtrl.text) ?? 0,
-                    'category': categoryCtrl.text.trim(),
-                    'is_weight': isWeight,
-                    'weight_unit_grams':
-                        int.tryParse(weightUnitCtrl.text) ?? 1000,
-                    'weight_increment_step':
-                        double.tryParse(weightIncCtrl.text) ?? 100.0,
-                    'has_variants': hasVariants,
-                    'shared_stock': sharedStock,
-                    'shared_prices': sharedPrices,
-                    'variants': variantsPayload,
-                  });
-                  if (!mounted || !ctx.mounted) return;
-                  if (!ok) {
-                    _notice(ApiService.lastError);
-                    return;
-                  }
-                  Navigator.pop(ctx);
-                  _loadProducts();
-                },
+                onPressed: savingProduct
+                    ? null
+                    : () async {
+                        if (nameCtrl.text.trim().isEmpty) return;
+                        final measurements = _namedMeasurements(
+                          hasVariants,
+                          variantDrafts,
+                        );
+                        if (hasVariants && measurements.isEmpty) {
+                          _notice('أضف قياساً واحداً على الأقل قبل الحفظ.');
+                          return;
+                        }
+                        if (!quantity.canSave(measurements)) {
+                          _notice(
+                            'حدّد مواد الوصفة لكل قياس أو حصة قبل الحفظ.',
+                          );
+                          return;
+                        }
+                        final prepConfig = quantity.configForSave;
+                        final variantsPayload = measurements
+                            .map(
+                              (draft) =>
+                                  draft.toJson(sharedStock, sharedPrices),
+                            )
+                            .toList();
+                        setDialogState(() => savingProduct = true);
+                        final ok = await ApiService.updateProduct(product.id, {
+                          'name': nameCtrl.text.trim(),
+                          'barcode': barcodeCtrl.text.trim(),
+                          'image_url': imageCtrl.text.trim(),
+                          'description': descriptionCtrl.text.trim(),
+                          if (!hasVariants || sharedPrices) ...{
+                            'purchase_price':
+                                double.tryParse(purchaseCtrl.text) ?? 0.0,
+                            'selling_price':
+                                double.tryParse(sellingCtrl.text) ?? 0.0,
+                          },
+                          if (!quantity.recipeStock &&
+                              (!hasVariants || sharedStock))
+                            'stock_quantity':
+                                double.tryParse(stockCtrl.text) ?? 0,
+                          'category': categoryCtrl.text.trim(),
+                          'is_weight': quantity.isWeight,
+                          'weight_unit_grams':
+                              int.tryParse(weightUnitCtrl.text) ?? 1000,
+                          'weight_increment_step':
+                              double.tryParse(weightIncCtrl.text) ?? 100.0,
+                          'has_variants': hasVariants,
+                          'shared_stock': sharedStock,
+                          'shared_prices': sharedPrices,
+                          'variants': variantsPayload,
+                          if (prepConfig != null) 'prep_config': prepConfig,
+                        });
+                        if (!mounted || !ctx.mounted) return;
+                        if (!ok) {
+                          setDialogState(() => savingProduct = false);
+                          _notice(ApiService.lastError);
+                          return;
+                        }
+                        Navigator.pop(ctx);
+                        _loadProducts();
+                      },
                 child: const Text(
                   'حفظ التعديلات',
                   style: TextStyle(color: Colors.white),

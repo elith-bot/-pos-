@@ -88,6 +88,40 @@ class KitchenTests(unittest.TestCase):
                          ['waste', 'start', 'reserve', 'release', 'reserve', 'start', 'reserve', 'supply'])
         self.call('put', '/api/settings', off)
 
+    def test_update_quantity_mode_and_recipes_atomically(self):
+        self.call('post', '/api/inventory/materials', {'name': 'Coffee', 'unit': 'g'}, 201)
+        material_id = str(self.call('get', '/api/inventory/materials')['materials'][0]['id'])
+        product = self.call('post', '/api/products', dict(name='Coffee portions', is_weight=True,
+            stock_quantity=12, has_variants=True, shared_stock=True,
+            shared_prices=False, variants=[dict(name='Small', selling_price=1000)]), 201)['product']
+        path = f"/api/products/{product['id']}"
+        small_id = product['variants'][0]['id']
+        update = dict(is_weight=False, variants=[dict(name='Large', selling_price=2000),
+                                                  dict(id=small_id, name='Small', selling_price=1000)],
+                      prep_config=dict(recipe_stock=True, needs_prep=True,
+                                       recipes={'0': {material_id: 40}}))
+        self.call('put', path, update, 400)
+        original = self.call('get', '/api/products')['products'][0]
+        self.assertTrue(original['is_weight'])
+        self.assertEqual(len(original['variants']), 1)
+
+        update['prep_config']['recipes']['1'] = {material_id: 20}
+        edited = self.call('put', path, update)['product']
+        self.assertTrue(edited['recipe_stock'])
+        self.assertEqual(edited['physical_stock_quantity'], 12)
+        small, large = edited['variants']
+        self.assertEqual((small['selling_price'], large['selling_price']), (1000, 2000))
+        rules = self.call('get', f"/api/inventory/products/{product['id']}")
+        self.assertEqual(rules['recipes'], {str(small_id): {material_id: 20},
+                                            str(large['id']): {material_id: 40}})
+
+        physical = self.call('put', path, dict(is_weight=True, stock_quantity=15,
+            prep_config=dict(recipe_stock=False, needs_prep=True)))['product']
+        self.assertTrue(physical['is_weight'])
+        self.assertFalse(physical['recipe_stock'])
+        self.assertTrue(physical['needs_prep'])
+        self.assertEqual(physical['stock_quantity'], 15)
+
     def test_older_settings_and_regular_inventory(self):
         old = preset('general')
         del old['kitchen_enabled'], old['tabs']['inventory']

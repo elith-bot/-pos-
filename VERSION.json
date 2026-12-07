@@ -1,6 +1,6 @@
 {
-  "version": "1.25.0",
-  "step": 46,
-  "slug": "inventory-kitchen",
-  "description_ar": "المخزن والمطبخ والوصفات وتوريد المواد الأولية"
+  "version": "1.26.0",
+  "step": 47,
+  "slug": "product-quantity-modes",
+  "description_ar": "طرق تحديد كمية المنتج والأسعار المستقلة للقياسات"
 }

@@ -80,6 +80,8 @@ class ProductVariantsEditor extends StatefulWidget {
   final bool hasVariants;
   final bool sharedStock;
   final bool sharedPrices;
+  final bool recipeStock;
+  final bool weighted;
   final bool createAsSeparateProducts;
   final bool allowSplitProducts;
   final List<Map<String, dynamic>> variantTypes;
@@ -99,6 +101,8 @@ class ProductVariantsEditor extends StatefulWidget {
     required this.hasVariants,
     required this.sharedStock,
     required this.sharedPrices,
+    this.recipeStock = false,
+    this.weighted = false,
     this.createAsSeparateProducts = false,
     this.allowSplitProducts = false,
     this.variantTypes = const [],
@@ -363,28 +367,29 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
           ),
           if (widget.hasVariants) ...[
             const Divider(),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                'كمية مخزن مشتركة بين كل القياسات؟',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: AppSizes.fontMedium,
+            if (!widget.recipeStock)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'كمية مخزن مشتركة بين كل القياسات؟',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: AppSizes.fontMedium,
+                  ),
                 ),
-              ),
-              subtitle: Text(
-                widget.sharedStock
-                    ? 'الكمية مشتركة: كل القياسات تسحب من الكمية الإجمالية للمنتج'
-                    : 'كمية منفصلة: كل قياس له كمية مخزن مستقلة',
-                style: TextStyle(
-                  color: AppColors.textGray,
-                  fontSize: AppSizes.fontSmall,
+                subtitle: Text(
+                  widget.sharedStock
+                      ? 'الكمية مشتركة: كل القياسات تسحب من الكمية الإجمالية للمنتج'
+                      : 'كمية منفصلة: كل قياس له كمية مخزن مستقلة',
+                  style: TextStyle(
+                    color: AppColors.textGray,
+                    fontSize: AppSizes.fontSmall,
+                  ),
                 ),
+                value: widget.sharedStock,
+                activeColor: AppColors.primaryLight,
+                onChanged: widget.onSharedStockChanged,
               ),
-              value: widget.sharedStock,
-              activeColor: AppColors.primaryLight,
-              onChanged: widget.onSharedStockChanged,
-            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('سعر شراء وبيع مشترك بين كل القياسات؟'),
@@ -677,7 +682,8 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      if (!widget.sharedPrices || !widget.sharedStock) Row(
+                      if (!widget.sharedPrices ||
+                          (!widget.recipeStock && !widget.sharedStock)) Row(
                         children: [
                           if (!widget.sharedPrices) ...[
                           Expanded(
@@ -712,7 +718,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                             ),
                           ),
                           ],
-                          if (!widget.sharedStock) ...[
+                          if (!widget.recipeStock && !widget.sharedStock) ...[
                             const SizedBox(width: 6),
                             Expanded(
                               child: TextField(
@@ -722,10 +728,10 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                                   color: AppColors.textPrimary,
                                   fontSize: 13,
                                 ),
-                                decoration: const InputDecoration(
-                                  labelText: 'الكمية',
+                                decoration: InputDecoration(
+                                  labelText: widget.weighted ? 'الوزن (غم)' : 'الكمية',
                                   isDense: true,
-                                  border: OutlineInputBorder(),
+                                  border: const OutlineInputBorder(),
                                 ),
                               ),
                             ),

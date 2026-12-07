@@ -235,7 +235,7 @@ def settle_recipe_costs(items, table_id, kitchen_on):
     return ticket, unit_costs
 
 
-def configure_product(product, data, *, indexed=False):
+def configure_product(product, data, *, indexed=False, variant_order=None):
     rule = db.session.get(KitchenProduct, product.id)
     recipe_stock, needs_prep = data.get('recipe_stock'), data.get('needs_prep')
     if type(recipe_stock) is not bool or type(needs_prep) is not bool:
@@ -249,7 +249,8 @@ def configure_product(product, data, *, indexed=False):
     if recipe_stock:
         if product.is_weight:
             raise ValueError('غيّر المنتج إلى البيع بالحصص قبل ربطه بوصفة.')
-        keys = [str(v.id) for v in product.variants] or ['0']
+        variants = product.variants if variant_order is None else variant_order
+        keys = [str(v.id) for v in variants] or ['0']
         payload = data.get('recipes')
         if indexed and isinstance(payload, dict):
             payload = {keys[i]: payload[str(i)] for i in range(len(keys)) if str(i) in payload}

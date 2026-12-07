@@ -471,6 +471,7 @@ def create_app(test_config=None):
         if product.barcode:
             seen_barcodes.add(product.barcode)
         total_variant_stock = 0.0
+        synced_variants = []
 
         for v_data in variants_data:
             v_name = str(v_data.get('name') or '').strip()
@@ -517,6 +518,7 @@ def create_app(test_config=None):
                     description=v_description,
                 )
                 db.session.add(variant)
+            synced_variants.append(variant)
 
         for v_id, variant in existing_by_id.items():
             if v_id not in keep_ids:
@@ -525,6 +527,7 @@ def create_app(test_config=None):
         db.session.flush()
         if not shared_stock and product.has_variants:
             product.stock_quantity = total_variant_stock
+        return synced_variants
 
     @app.route('/api/products', methods=['GET'])
     def get_products():
@@ -692,6 +695,9 @@ def create_app(test_config=None):
 
         data = request.get_json() or {}
         try:
+            prep_config = data.get('prep_config')
+            if prep_config is not None and (not isinstance(prep_config, dict) or not has_permission('inventory.recipes')):
+                raise ValueError('ليس لديك صلاحية حفظ إعدادات الوصفة.')
             previous_variant_ids = {v.id for v in product.variants}
             previous_is_weight = product.is_weight
             previous_stock = product.stock_quantity
@@ -723,12 +729,13 @@ def create_app(test_config=None):
                 for variant in product.variants:
                     variant.purchase_price = product.purchase_price
                     variant.selling_price = product.selling_price
+            synced_variants = None
             if 'variants' in data:
-                _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock), bool(product.shared_prices))
+                synced_variants = _sync_product_variants(product, data.get('variants') or [], bool(product.shared_stock), bool(product.shared_prices))
                 db.session.expire(product, ['variants'])
             if previous_variant_ids != {v.id for v in product.variants} or previous_is_weight != product.is_weight:
                 rule = db.session.get(KitchenProduct, product.id)
-                if rule and rule.recipe_stock:
+                if rule and rule.recipe_stock and prep_config is None:
                     raise ValueError('أوقف الاحتساب حسب الوصفة أولاً قبل تغيير القياسات أو وحدة البيع.')
                 if product_has_open_prep(product.id):
                     raise ValueError('أكمل طلبات التحضير قبل تغيير القياسات أو وحدة البيع.')
@@ -737,10 +744,12 @@ def create_app(test_config=None):
                     raise ValueError('أضف قياساً واحداً على الأقل للمجموعة.')
                 if abs(product.stock_quantity - previous_stock) > 0.000001:
                     raise ValueError(f'وزّع كامل الرصيد الحالي ({previous_stock:g}) على القياسات قبل الحفظ. استخدم التوريد لإضافة كمية جديدة.')
+            if prep_config is not None:
+                configure_product(product, prep_config, indexed=True, variant_order=synced_variants)
 
             db.session.commit()
             return jsonify({'status': 'success', 'message': 'تم تحديث بيانات المنتج', 'product': product_payloads([product])[0]})
-        except ValueError as error:
+        except (ValueError, TypeError, AttributeError) as error:
             db.session.rollback()
             return failure(str(error), 400)
 

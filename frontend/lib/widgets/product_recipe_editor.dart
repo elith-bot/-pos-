@@ -9,10 +9,15 @@ Future<Map<String, dynamic>?> editProductRecipe(
   required Map<String, String> portions,
   required bool weighted,
   Map<String, dynamic>? draft,
+  bool? fixedRecipeStock,
+  int? sourceProductId,
+  Map<String, String> sourceKeys = const {},
 }) async {
-  final data = productId == null
+  final lookupId = productId ?? sourceProductId;
+  final data = lookupId == null
       ? await ApiService.businessRequest('/api/inventory/materials')
-      : await ApiService.businessRequest('/api/inventory/products/$productId');
+      : await ApiService.businessRequest('/api/inventory/products/$lookupId');
+  final initial = draft ?? data;
   if (!context.mounted) return null;
   return showDialog<Map<String, dynamic>>(
     context: context,
@@ -21,7 +26,16 @@ Future<Map<String, dynamic>?> editProductRecipe(
       portions: portions,
       weighted: weighted,
       materials: List<Map<String, dynamic>>.from(data['materials'] as List),
-      initial: draft ?? data,
+      initial: {
+        ...initial,
+        if (sourceProductId != null && draft == null)
+          'recipes': {
+            for (final entry in sourceKeys.entries)
+              entry.key: data['recipes']?[entry.value],
+          },
+        if (fixedRecipeStock != null) 'recipe_stock': fixedRecipeStock,
+      },
+      fixedRecipeStock: fixedRecipeStock,
     ),
   );
 }
@@ -33,12 +47,14 @@ class _RecipeDialog extends StatefulWidget {
     required this.weighted,
     required this.materials,
     required this.initial,
+    required this.fixedRecipeStock,
   });
   final int? productId;
   final Map<String, String> portions;
   final bool weighted;
   final List<Map<String, dynamic>> materials;
   final Map<String, dynamic> initial;
+  final bool? fixedRecipeStock;
 
   @override
   State<_RecipeDialog> createState() => _RecipeDialogState();
@@ -175,19 +191,20 @@ class _RecipeDialogState extends State<_RecipeDialog> {
               value: prep,
               onChanged: busy ? null : (value) => setState(() => prep = value),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('احتساب المخزون حسب الوصفة'),
-              value: recipeStock,
-              subtitle: Text(
-                widget.weighted
-                    ? 'غيّر البيع من الوزن إلى الحصص لتفعيل الوصفة.'
-                    : 'المتوفر ينحسب من المواد الأولية.',
+            if (widget.fixedRecipeStock == null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('احتساب المخزون حسب الوصفة'),
+                value: recipeStock,
+                subtitle: Text(
+                  widget.weighted
+                      ? 'غيّر البيع من الوزن إلى الحصص لتفعيل الوصفة.'
+                      : 'المتوفر ينحسب من المواد الأولية.',
+                ),
+                onChanged: busy || widget.weighted
+                    ? null
+                    : (value) => setState(() => recipeStock = value),
               ),
-              onChanged: busy || widget.weighted
-                  ? null
-                  : (value) => setState(() => recipeStock = value),
-            ),
             if (recipeStock && widget.materials.isEmpty)
               const Text('أضف المواد الأولية من تبويب المخزن أولاً.'),
             if (recipeStock)

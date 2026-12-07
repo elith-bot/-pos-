@@ -12,6 +12,7 @@ import 'package:starter_app/screens/analytics_screen.dart';
 import 'package:starter_app/screens/expenses_screen.dart';
 import 'package:starter_app/screens/settings_screen.dart';
 import 'package:starter_app/services/api_service.dart';
+import 'package:starter_app/services/system_settings_service.dart';
 import 'package:starter_app/services/theme_service.dart';
 
 const product = {
@@ -163,6 +164,59 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('product quantity mode and measurement switches show relevant fields', (
+    tester,
+  ) async {
+    final settings = SystemSettingsService.values;
+    SystemSettingsService.values = {'tabs': {'inventory': true}};
+    addTearDown(() {
+      SystemSettingsService.values = settings;
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPhysicalSize();
+    });
+    await http.runWithClient(() async {
+      await open(tester, 1440);
+      await tester.tap(find.byTooltip('إضافة منتج'));
+      await tester.pumpAndSettle();
+      expect(find.text('الكمية الأولية'), findsOneWidget);
+      expect(find.text('يباع بالوزن؟'), findsNothing);
+
+      Future<void> selectMode(String label) async {
+        final picker = find.byKey(const ValueKey('product-quantity-mode'));
+        await tester.ensureVisible(picker);
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      await selectMode('وزن');
+      expect(find.text('الوزن الأولي (غم)'), findsOneWidget);
+      expect(find.text('خطوة الوزن (+/-)'), findsOneWidget);
+      await selectMode('حسب المواد الأولية');
+      expect(find.text('المواد الأولية والوصفة'), findsOneWidget);
+      expect(find.text('الوزن الأولي (غم)'), findsNothing);
+      expect(find.text('الكمية الأولية'), findsNothing);
+
+      await selectMode('كمية عددية');
+      Future<void> toggle(String label) async {
+        final tile = find.widgetWithText(SwitchListTile, label);
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+      }
+
+      await toggle('إضافة قياسات / ألوان / طعم / أنواع متعددة');
+      await toggle('كمية مخزن مشتركة بين كل القياسات؟');
+      expect(find.text('الكمية الأولية'), findsNothing);
+      expect(find.text('سعر البيع'), findsOneWidget);
+      await toggle('سعر شراء وبيع مشترك بين كل القياسات؟');
+      expect(find.text('سعر الشراء'), findsNothing);
+      expect(find.text('سعر البيع'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }, client);
+  });
 
   testWidgets('Windows cart keeps its physical width and moves into a tab', (
     tester,
