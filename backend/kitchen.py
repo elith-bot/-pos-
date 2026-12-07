@@ -1,5 +1,6 @@
 """Ingredient stock, recipe availability, and kitchen orders on the POS database."""
 import json
+import re
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -164,6 +165,30 @@ def sent_lines(ticket):
     return [line for line in ticket.lines if line.state != 'cancelled'] if ticket else []
 
 
+def parked_snapshot(ticket):
+    """Use the saved prices and exclude only kitchen quantities that were cancelled."""
+    snapshot = json.loads(ticket.draft)
+    cancelled = defaultdict(float)
+    for line in ticket.lines:
+        if line.state == 'cancelled':
+            cancelled[(line.product_id, line.variant_key)] += line.quantity
+    if not cancelled:
+        return snapshot
+    subtotal = 0
+    items = []
+    for item in snapshot['items']:
+        key = item['product_id'], item['variant_id'] or 0
+        removed = min(item['quantity'], cancelled[key])
+        cancelled[key] -= removed
+        quantity = item['quantity'] - removed
+        if quantity > 1e-8:
+            items.append(dict(item, quantity=quantity))
+            subtotal += ((item['unit_selling_price'] - item['discount']) * quantity /
+                         item.get('sale_unit', 1))
+    discount = min(snapshot['global_discount'], subtotal) if items else 0
+    return dict(snapshot, items=items, global_discount=discount, total=subtotal - discount)
+
+
 def ensure_sent_quantities(items, lines):
     remaining = bucket(items)
     for line in lines:
@@ -212,9 +237,9 @@ def recipe_for(rule, variant_key, quantity):
     return {key: amount * int(quantity) for key, amount in recipe.items()}
 
 
-def settle_recipe_costs(items, table_id, kitchen_on):
+def settle_recipe_costs(items, table_id, kitchen_on, *, parked_ticket=None):
     """Return actual recipe costs by line. A prepared line has already consumed stock."""
-    ticket, _ = current_ticket(table_id)
+    ticket = parked_ticket if parked_ticket is not None else current_ticket(table_id)[0]
     lines = sent_lines(ticket)
     remaining = ensure_sent_quantities(items, lines)
     if any(line.state == 'queued' for line in lines):
@@ -410,16 +435,33 @@ def install_kitchen(app):
             if not kitchen_enabled(get_settings()):
                 raise ValueError('قسم المطبخ مخفي من الإعدادات.')
             table_id = data.get('table_id')
+            request_id = data.get('request_id')
             if table_id is not None and (type(table_id) is not int or table_id < 1):
                 raise ValueError('الطاولة غير صالحة.')
+            if request_id is not None and (table_id is not None or not isinstance(request_id, str)
+                                           or not re.fullmatch(r'[a-z0-9]{12,32}', request_id)):
+                raise ValueError('معرّف الطلب السفري غير صالح.')
             if table_id and not has_permission('tables.edit'):
                 raise ValueError('ليس لديك صلاحية تعديل طلبات الطاولات.')
             lock_cart(table_id)
+            parked = request_id is not None
+            if parked:
+                key = f'queue:{g.current_user.id}:{request_id}'
+                # Keep the request key in the saved draft after checkout for late retries.
+                existing = KitchenTicket.query.filter_by(cashier_id=g.current_user.id, active_key=key).first()
+                if existing is None:
+                    existing = KitchenTicket.query.filter_by(cashier_id=g.current_user.id).filter(
+                        KitchenTicket.draft.like(f'{{"request_key": "{key}",%')).first()
+                if existing:
+                    return dict(id=existing.id, added=0, parked=True)
             table = db.session.get(Table, table_id) if table_id else None
             if table_id and (not table or not table.is_active):
                 raise ValueError('احفظ طلب الطاولة أولاً.')
             items = normalized_items(data)
-            ticket, key = current_ticket(table_id)
+            if parked:
+                ticket = current_ticket(None)[0] if data.get('park_existing') is True else None
+            else:
+                ticket, key = current_ticket(table_id)
             remaining = ensure_sent_quantities(items, sent_lines(ticket))
             additions = []
             for product, variant, *_ in items:
@@ -434,15 +476,78 @@ def install_kitchen(app):
                         quantity=delta, recipe=json.dumps(recipe), note=str(data.get('note', ''))[:255]))
             if not ticket and not additions:
                 raise ValueError('لا توجد أصناف تحتاج تحضيراً في الطلب.')
+            discount = number(data.get('global_discount', 0))
+            total = sum((price - line_discount) * effective
+                        for _, _, _, price, line_discount, effective in items) - discount
+            if total < 0:
+                raise ValueError('الخصم أكبر من مجموع الطلب.')
             if ticket is None:
                 ticket = KitchenTicket(active_key=key, cashier_id=g.current_user.id,
                                        label=(table.name or f'طاولة {table.table_number}') if table else 'سفري')
                 db.session.add(ticket)
-            ticket.draft = json.dumps({'items': data['items'], 'global_discount': data.get('global_discount', 0)})
+            if parked:
+                ticket.active_key = key
+                snapshots = [
+                    dict(product_id=product.id, variant_id=variant.id if variant else None,
+                         title=f'{product.name} ({variant.name})' if variant else product.name,
+                         quantity=quantity, unit_selling_price=price, discount=line_discount,
+                         sale_unit=product.weight_unit_grams if product.is_weight and
+                         product.weight_unit_grams > 0 else 1)
+                    for product, variant, quantity, price, line_discount, _ in items
+                ]
+                ticket.draft = json.dumps(dict(request_key=key, items=snapshots,
+                                               global_discount=discount, total=total))
+            else:
+                ticket.draft = json.dumps({'items': data['items'], 'global_discount': discount})
             ticket.lines.extend(additions)
             db.session.flush()
-            return dict(id=ticket.id, added=len(additions))
+            return dict(id=ticket.id, added=len(additions), parked=parked)
         return change(send)
+
+    @app.get('/api/kitchen/checkout-queue')
+    def kitchen_checkout_queue():
+        can_view_tables = has_permission('tables.view')
+        own = KitchenTicket.cashier_id == g.current_user.id
+        visibility = db.or_(own, KitchenTicket.active_key.like('table:%')) if can_view_tables else own
+        paid_preparing = db.and_(own, KitchenTicket.sale_id.is_not(None),
+                                 KitchenTicket.lines.any(KitchenLine.state == 'preparing'))
+        tickets = KitchenTicket.query.filter(
+            db.or_(db.and_(KitchenTicket.active_key.is_not(None), visibility), paid_preparing)
+        ).order_by(KitchenTicket.id.desc()).all()
+        rows = []
+        for ticket in tickets:
+            key = ticket.active_key or ''
+            if key.startswith('table:') and not can_view_tables:
+                continue
+            lines = [dict(title=line.title, quantity=line.quantity, state=line.state)
+                     for line in ticket.lines]
+            states = {line['state'] for line in lines} - {'cancelled'}
+            state = next((s for s in ('queued', 'preparing', 'ready') if s in states), 'cancelled')
+            parked = key.startswith('queue:')
+            draft = parked_snapshot(ticket) if parked else {}
+            prep_keys = {(line.product_id, line.variant_key) for line in ticket.lines}
+            extras = [dict(title=item['title'], quantity=item['quantity'])
+                      for item in draft.get('items', [])
+                      if (item['product_id'], item['variant_id'] or 0) not in prep_keys]
+            rows.append(dict(id=ticket.id, label=ticket.label, state=state, lines=lines,
+                             paid=ticket.sale_id is not None,
+                             table_id=int(key.split(':')[1]) if key.startswith('table:') else None,
+                             parked=parked, total=draft.get('total'), extras=extras,
+                             payable=bool(draft.get('items'))))
+        return jsonify(orders=rows)
+
+    @app.delete('/api/kitchen/checkout-queue/<int:ticket_id>')
+    def kitchen_dismiss_cancelled(ticket_id):
+        def dismiss(_):
+            lock_cart(None)
+            ticket = db.session.get(KitchenTicket, ticket_id, with_for_update=True)
+            if not ticket or ticket.cashier_id != g.current_user.id or not (ticket.active_key or '').startswith('queue:'):
+                raise ValueError('طلب التحضير غير موجود.')
+            if sent_lines(ticket):
+                raise ValueError('ألغِ جميع الأصناف من المطبخ قبل إغلاق الطلب.')
+            ticket.active_key = None
+            return {'ok': True}
+        return change(dismiss)
 
     @app.get('/api/kitchen/orders')
     def kitchen_orders():

@@ -2,6 +2,7 @@ import '../services/system_settings_service.dart';
 import '../widgets/product_recipe_editor.dart';
 
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'dart:async';
@@ -44,70 +45,109 @@ class _ProductQuantityDraft {
 
   final ProductModel? product;
   _ProductQuantityMode mode;
-  Map<String, dynamic>? _config;
-  List<VariantDraft?> _portions = [];
+  late bool needsPrep = product?.needsPrep ?? false;
+  final recipes = <VariantDraft?, Map<String, String>>{};
+  Future<List<Map<String, dynamic>>>? materials;
+  bool _materialsLoaded = false;
+  Map<String, dynamic> _originalRecipes = {};
 
   bool get isWeight => mode == _ProductQuantityMode.weight;
   bool get recipeStock => mode == _ProductQuantityMode.recipe;
 
-  Future<Map<String, dynamic>?> editRecipe(
-    BuildContext context,
-    List<VariantDraft> measurements,
-  ) {
-    final portions = measurements.isEmpty
-        ? <VariantDraft?>[null]
-        : measurements;
-    final savedRecipes = _config?['recipes'] as Map?;
-    return editProductRecipe(
-      context,
-      weighted: isWeight,
-      fixedRecipeStock: recipeStock,
-      sourceProductId: product?.id,
-      sourceKeys: {
-        for (final (index, draft) in portions.indexed)
-          if (draft == null || draft.id != null) '$index': '${draft?.id ?? 0}',
-      },
-      portions: {
-        for (final (index, draft) in portions.indexed)
-          '$index': draft?.nameCtrl.text.trim() ?? 'الحصة الواحدة',
-      },
-      draft: _config == null
-          ? null
-          : {
-              ..._config!,
-              'recipes': {
-                for (final (index, draft) in portions.indexed)
-                  '$index': savedRecipes?['${_portions.indexOf(draft)}'],
-              },
-            },
-    );
+  Future<List<Map<String, dynamic>>> loadMaterials() async {
+    final path = product == null
+        ? '/api/inventory/materials'
+        : '/api/inventory/products/${product!.id}';
+    final data = await ApiService.businessRequest(path);
+    final materials = List<Map<String, dynamic>>.from(data['materials'] as List);
+    _originalRecipes = Map<String, dynamic>.from(data['recipes'] as Map? ?? {});
+    _materialsLoaded = true;
+    return materials;
   }
 
-  void saveDraft(Map<String, dynamic> config, List<VariantDraft> measurements) {
-    _config = config;
-    _portions = measurements.isEmpty ? [null] : measurements;
-  }
+  Map<String, String> recipeFor(VariantDraft? draft) =>
+      recipes.putIfAbsent(draft, () {
+        final key = draft == null ? '0' : '${draft.id}';
+        return (_originalRecipes[key] as Map? ?? {}).map((k, v) => MapEntry('$k', '$v'));
+      });
 
-  bool canSave(List<VariantDraft> measurements) {
-    if (!recipeStock) return true;
-    if (_config?['recipe_stock'] == true) {
-      final portions = measurements.isEmpty ? [null] : measurements;
-      return listEquals(_portions, portions);
+  bool canSave(List<VariantDraft> measurements) =>
+      !recipeStock || _materialsLoaded && _portions(measurements).every((draft) {
+        final recipe = recipeFor(draft);
+        return recipe.isNotEmpty && recipe.values.every((text) {
+          final number = double.tryParse(text);
+          return number != null && number.isFinite && number > 0;
+        });
+      });
+
+  Map<String, dynamic>? configForSave(List<VariantDraft> measurements) {
+    if (!recipeStock && product?.recipeStock != true &&
+        needsPrep == (product?.needsPrep ?? false)) {
+      return null;
     }
-    final existingIds = product?.variants.map((variant) => variant.id).toSet();
-    return product?.recipeStock == true &&
-        measurements.length == existingIds!.length &&
-        measurements.every((draft) => existingIds.contains(draft.id));
+    return {
+      'recipe_stock': recipeStock,
+      'needs_prep': needsPrep,
+      'recipes': {
+        if (recipeStock)
+          for (final (index, draft) in _portions(measurements).indexed)
+            '$index': recipeFor(draft),
+      },
+    };
   }
 
-  Map<String, dynamic>? get configForSave {
-    if (recipeStock) return _config?['recipe_stock'] == true ? _config : null;
-    if (_config == null && product?.recipeStock != true) return null;
-    return {
-      'recipe_stock': false,
-      'needs_prep': _config?['needs_prep'] ?? product?.needsPrep ?? false,
-      'recipes': <String, dynamic>{},
-    };
+  List<VariantDraft?> _portions(List<VariantDraft> measurements) =>
+      measurements.isEmpty ? [null] : measurements;
+}
+
+class _ProductRecipeFields extends StatefulWidget {
+  const _ProductRecipeFields({required this.quantity, required this.measurements,
+    required this.hasVariants});
+
+  final _ProductQuantityDraft quantity;
+  final List<VariantDraft> measurements;
+  final bool hasVariants;
+
+  @override
+  State<_ProductRecipeFields> createState() => _ProductRecipeFieldsState();
+}
+
+class _ProductRecipeFieldsState extends State<_ProductRecipeFields> {
+  @override
+  Widget build(BuildContext context) {
+    final quantity = widget.quantity;
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: quantity.materials ??= quantity.loadMaterials(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return TextButton.icon(
+            onPressed: () => setState(() => quantity.materials = quantity.loadMaterials()),
+            icon: const Icon(Icons.refresh),
+            label: const Text('تعذّر تحميل المواد الأولية. إعادة المحاولة'),
+          );
+        }
+        if (!snapshot.hasData) return const LinearProgressIndicator();
+        final materials = snapshot.data!;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('المواد الأولية والوصفة'),
+            if (materials.isEmpty)
+              const Text('أضف المواد الأولية من تبويب المخزن أولاً.')
+            else if (widget.hasVariants && widget.measurements.isEmpty)
+              const Text('أضف أسماء القياسات أدناه حتى تحدد وصفة كل قياس.')
+            else
+              for (final draft in quantity._portions(widget.measurements))
+                RecipePortionFields(
+                  key: ObjectKey(draft ?? quantity),
+                  title: draft?.nameCtrl.text.trim() ?? 'الحصة الواحدة',
+                  materials: materials,
+                  recipe: quantity.recipeFor(draft),
+                ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -242,6 +282,7 @@ class PosScreenState extends State<PosScreen> {
 
   double? _customTotalSellingPrice;
   List<ProductModel> _products = [];
+  int _productLoad = 0;
   final ValueNotifier<List<CartItemModel>> _cartNotifier = ValueNotifier([]);
   List<CartItemModel> get _cart => _cartNotifier.value;
 
@@ -273,9 +314,18 @@ class PosScreenState extends State<PosScreen> {
   Timer? _saveDebounce;
   bool _busy = false;
   String? _checkoutKey;
+  String? _kitchenRequestId;
+  String? _kitchenRequestSnapshot;
   Map<(int, int), double> _sentToKitchen = {};
   String? _kitchenStatus;
   bool _hasDirectDraft = false;
+  static const _kitchenSection = 3;
+  Timer? _kitchenQueueTimer;
+  List<Map<String, dynamic>> _kitchenQueue = [];
+  String? _kitchenQueueError;
+  bool _loadingKitchenQueue = false;
+  bool get _showKitchenQueue =>
+      SystemSettingsService.kitchenEnabled && appPermissions.has('kitchen.send');
   Future<bool> _saveTail = Future.value(true);
   void _notice(String text) {
     if (mounted)
@@ -379,6 +429,7 @@ class PosScreenState extends State<PosScreen> {
     SystemSettingsService.revision.removeListener(_settingsChanged);
     _productSearch.dispose();
     _searchDebounce?.cancel();
+    _kitchenQueueTimer?.cancel();
     _saveDebounce?.cancel();
     ThemeService.themeModeNotifier.removeListener(_onThemeChanged);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
@@ -517,6 +568,10 @@ class PosScreenState extends State<PosScreen> {
     if (!mounted) return;
     setState(() {
       if (!SystemSettingsService.visible('tables') && _selectedTabIndex == 1) _selectedTabIndex = 0;
+      if (!_showKitchenQueue && _selectedTabIndex == _kitchenSection) {
+        _kitchenQueueTimer?.cancel();
+        _selectedTabIndex = 0;
+      }
     });
   }
 
@@ -669,17 +724,47 @@ class PosScreenState extends State<PosScreen> {
     _saveDebounce?.cancel();
     setState(() => _busy = true);
     try {
-      if (_activeTable != null && !await _queueSave()) return;
+      final tableId = _activeTable?['id'];
+      if (tableId != null && !await _queueSave()) return;
+      final request = {
+        'table_id': tableId,
+        'items': _cart.map((item) => item.toJson()).toList(),
+        'global_discount': _globalDiscount,
+        'note': note,
+      };
+      if (tableId == null) {
+        final snapshot = jsonEncode(request);
+        if (snapshot != _kitchenRequestSnapshot) {
+          final random = Random.secure();
+          _kitchenRequestId = List.generate(4, (_) => random.nextInt(1 << 30).toRadixString(36).padLeft(6, '0')).join();
+          _kitchenRequestSnapshot = snapshot;
+        }
+        request['request_id'] = _kitchenRequestId;
+        request['park_existing'] = _hasDirectDraft;
+      }
       final result = await ApiService.businessRequest(
         '/api/kitchen/send',
         method: 'POST',
-        body: {
-          'table_id': _activeTable?['id'],
-          'items': _cart.map((item) => item.toJson()).toList(),
-          'global_discount': _globalDiscount,
-          'note': note,
-        },
+        body: request,
       );
+      if (!mounted) return;
+      if (tableId != null || result['parked'] == true) {
+        setState(() {
+          _activeTable = null;
+          _hasDirectDraft = false;
+          _cartNotifier.value = [];
+          _cardQuantitiesNotifier.value = {};
+          _globalDiscount = 0;
+          _customTotalSellingPrice = null;
+          _checkoutKey = null;
+          _kitchenStatus = null;
+          _sentToKitchen = {};
+          _kitchenRequestId = null;
+          _kitchenRequestSnapshot = null;
+          _selectedTabIndex = 0;
+        });
+        if (tableId != null) await _loadTables();
+      }
       _notice(
         result['added'] == 0
             ? 'الأصناف مرسلة من قبل.'
@@ -718,6 +803,8 @@ class PosScreenState extends State<PosScreen> {
     _cardQuantitiesNotifier.value = {};
     _globalDiscount = 0;
     _customTotalSellingPrice = null;
+    _kitchenRequestId = null;
+    _kitchenRequestSnapshot = null;
     _debouncedSaveTableOrder();
   }
 
@@ -736,12 +823,151 @@ class PosScreenState extends State<PosScreen> {
   Future<void> _selectSection(int index) async {
     FocusScope.of(context).unfocus();
     if (_busy) return;
+    _kitchenQueueTimer?.cancel();
     if (index == 1 && _activeTable != null) {
       await _returnToTables();
       return;
     }
     setState(() => _selectedTabIndex = index);
     if (index == 1) await _loadTables();
+    if (index == _kitchenSection) {
+      _kitchenQueueTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+        if (_selectedTabIndex == _kitchenSection && !_busy) _loadKitchenQueue();
+      });
+      await _loadKitchenQueue();
+    }
+  }
+
+  Future<void> _loadKitchenQueue() async {
+    if (_loadingKitchenQueue || !_showKitchenQueue) return;
+    setState(() => _loadingKitchenQueue = true);
+    try {
+      final result = await ApiService.businessRequest('/api/kitchen/checkout-queue');
+      if (!mounted) return;
+      setState(() {
+        _kitchenQueue = List<Map<String, dynamic>>.from(result['orders'] as List);
+        _kitchenQueueError = null;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _kitchenQueueError = '$error');
+    } finally {
+      if (mounted) setState(() => _loadingKitchenQueue = false);
+    }
+  }
+
+  Future<void> _finishKitchenOrder(int id, {bool dismiss = false}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (dismiss) {
+        await ApiService.businessRequest('/api/kitchen/checkout-queue/$id', method: 'DELETE');
+        _notice('تم إغلاق الطلب الملغى.');
+      } else {
+        await ApiService.businessRequest('/api/sales', method: 'POST', body: {
+          'kitchen_ticket_id': id,
+          'payment_method': 'نقداً',
+        });
+        _notice('تم إكمال حساب الطلب $id.');
+      }
+      if (!mounted) return;
+      await Future.wait([_loadKitchenQueue(), _loadProducts()]);
+    } catch (error) {
+      _notice('$error');
+      if (mounted) await _loadKitchenQueue();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _buildKitchenQueue() {
+    const states = {
+      'queued': 'بانتظار التحضير',
+      'preparing': 'قيد التحضير',
+      'ready': 'جاهز',
+      'cancelled': 'ملغى',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Row(
+            children: [
+              Expanded(child: Text('طلبات المطبخ (${_kitchenQueue.length})',
+                style: const TextStyle(fontWeight: FontWeight.bold))),
+              IconButton(
+                tooltip: 'تحديث طلبات التحضير',
+                onPressed: _loadingKitchenQueue ? null : _loadKitchenQueue,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ),
+        ),
+        if (_loadingKitchenQueue && _kitchenQueue.isEmpty) const LinearProgressIndicator(),
+        if (_kitchenQueueError != null)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(_kitchenQueueError!, style: TextStyle(color: AppColors.danger)),
+          ),
+        Expanded(
+          child: _kitchenQueue.isEmpty
+              ? Center(child: Text(_loadingKitchenQueue ? 'جاري تحميل الطلبات' : 'ماكو طلبات تحضير مفتوحة.'))
+              : ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    for (final order in _kitchenQueue)
+                      Card(
+                        key: ValueKey('kitchen-order-${order['id']}'),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('طلب ${order['id']} • ${order['label']}',
+                                style: const TextStyle(fontWeight: FontWeight.bold)),
+                              Text('${states[order['state']] ?? ''}${order['paid'] == true ? ' • مدفوع' : ''}'),
+                              const SizedBox(height: 6),
+                              for (final line in order['lines'] as List)
+                                Text('${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())} • ${states[line['state']] ?? ''}'),
+                              for (final line in order['extras'] as List)
+                                Text('${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())}'),
+                              if (order['parked'] == true && order['paid'] != true) ...[
+                                if (order['payable'] == true)
+                                  FilledButton.tonal(
+                                    onPressed: _busy || !appPermissions.has('sales.create') ||
+                                        order['state'] == 'queued' ? null : () => _finishKitchenOrder(order['id']),
+                                    child: Text('إكمال الحساب • ${_formatQty((order['total'] as num).toDouble())} د.ع'),
+                                  ),
+                                if (order['state'] == 'cancelled')
+                                  TextButton(
+                                    onPressed: _busy ? null : () => _finishKitchenOrder(order['id'], dismiss: true),
+                                    child: const Text('إغلاق الطلب الملغى'),
+                                  ),
+                              ],
+                              if (order['table_id'] != null || order['parked'] == false && order['paid'] != true)
+                                TextButton(
+                                  onPressed: () async {
+                                    if (order['table_id'] == null) {
+                                      await _refreshKitchenDraft(restore: true);
+                                      if (mounted) await _selectSection(0);
+                                    } else {
+                                      await _loadTables();
+                                      if (!mounted) return;
+                                      final table = _tables.where((table) => table['id'] == order['table_id']).firstOrNull;
+                                      if (table != null) await _openTable(table);
+                                    }
+                                  },
+                                  child: Text(order['table_id'] == null ? 'فتح السلة المحفوظة' : 'فتح الطاولة'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
   }
 
   Widget _buildTablesGrid() {
@@ -1017,6 +1243,7 @@ class PosScreenState extends State<PosScreen> {
   );
 
   Future<void> _loadProducts() async {
+    final request = ++_productLoad;
     setState(() => _isLoading = true);
     final prods = await ApiService.getProducts(
       search: _searchQuery,
@@ -1024,7 +1251,7 @@ class PosScreenState extends State<PosScreen> {
       maxPrice: _maxPrice,
       minStock: _minStock,
     );
-    if (mounted) {
+    if (mounted && request == _productLoad) {
       setState(() {
         _products = prods;
         _isLoading = false;
@@ -1674,8 +1901,22 @@ class PosScreenState extends State<PosScreen> {
                     onChanged: (mode) =>
                         setDialogState(() => quantity.mode = mode),
                   ),
+                  if (canEditRecipe && quantity.recipeStock)
+                    _ProductRecipeFields(
+                      quantity: quantity,
+                      hasVariants: hasVariants,
+                      measurements: _namedMeasurements(hasVariants, variantDrafts),
+                    ),
+                  if (canEditRecipe)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('يحتاج تحضير بالمطبخ'),
+                      value: quantity.needsPrep,
+                      onChanged: (value) => setDialogState(() => quantity.needsPrep = value),
+                    ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
+                    onDraftsChanged: () => setDialogState(() {}),
                     hasVariants: hasVariants,
                     recipeStock: quantity.recipeStock,
                     weighted: quantity.isWeight,
@@ -1721,34 +1962,6 @@ class PosScreenState extends State<PosScreen> {
                       return true;
                     },
                   ),
-                  if (canEditRecipe)
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.restaurant_menu),
-                      label: Text(
-                        quantity.recipeStock
-                            ? 'المواد الأولية والوصفة'
-                            : 'إعدادات التحضير بالمطبخ',
-                      ),
-                      onPressed: () async {
-                        final measurements = _namedMeasurements(
-                          hasVariants,
-                          variantDrafts,
-                        );
-                        try {
-                          final config = await quantity.editRecipe(
-                            ctx,
-                            measurements,
-                          );
-                          if (config != null && ctx.mounted) {
-                            setDialogState(
-                              () => quantity.saveDraft(config, measurements),
-                            );
-                          }
-                        } catch (error) {
-                          _notice('$error');
-                        }
-                      },
-                    ),
                 ],
               ),
             ),
@@ -1776,13 +1989,15 @@ class PosScreenState extends State<PosScreen> {
                           _notice('أضف قياساً واحداً على الأقل قبل الحفظ.');
                           return;
                         }
-                        if (!quantity.canSave(measurements)) {
+                        if (canEditRecipe && !quantity.canSave(measurements)) {
                           _notice(
                             'حدّد مواد الوصفة لكل قياس أو حصة قبل الحفظ.',
                           );
                           return;
                         }
-                        final prepConfig = quantity.configForSave;
+                        final prepConfig = canEditRecipe
+                            ? quantity.configForSave(measurements)
+                            : null;
                         final variantsPayload = measurements
                             .map(
                               (draft) =>
@@ -2215,8 +2430,22 @@ class PosScreenState extends State<PosScreen> {
                     onChanged: (mode) =>
                         setDialogState(() => quantity.mode = mode),
                   ),
+                  if (canEditRecipe && quantity.recipeStock)
+                    _ProductRecipeFields(
+                      quantity: quantity,
+                      hasVariants: hasVariants,
+                      measurements: _namedMeasurements(hasVariants, variantDrafts),
+                    ),
+                  if (canEditRecipe)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('يحتاج تحضير بالمطبخ'),
+                      value: quantity.needsPrep,
+                      onChanged: (value) => setDialogState(() => quantity.needsPrep = value),
+                    ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
+                    onDraftsChanged: () => setDialogState(() {}),
                     hasVariants: hasVariants,
                     recipeStock: quantity.recipeStock,
                     weighted: quantity.isWeight,
@@ -2254,34 +2483,6 @@ class PosScreenState extends State<PosScreen> {
                       return true;
                     },
                   ),
-                  if (canEditRecipe)
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.restaurant_menu),
-                      label: Text(
-                        quantity.recipeStock
-                            ? 'المواد الأولية والوصفة'
-                            : 'إعدادات التحضير بالمطبخ',
-                      ),
-                      onPressed: () async {
-                        final measurements = _namedMeasurements(
-                          hasVariants,
-                          variantDrafts,
-                        );
-                        try {
-                          final config = await quantity.editRecipe(
-                            ctx,
-                            measurements,
-                          );
-                          if (config != null && ctx.mounted) {
-                            setDialogState(
-                              () => quantity.saveDraft(config, measurements),
-                            );
-                          }
-                        } catch (error) {
-                          _notice('$error');
-                        }
-                      },
-                    ),
                 ],
               ),
             ),
@@ -2309,13 +2510,15 @@ class PosScreenState extends State<PosScreen> {
                           _notice('أضف قياساً واحداً على الأقل قبل الحفظ.');
                           return;
                         }
-                        if (!quantity.canSave(measurements)) {
+                        if (canEditRecipe && !quantity.canSave(measurements)) {
                           _notice(
                             'حدّد مواد الوصفة لكل قياس أو حصة قبل الحفظ.',
                           );
                           return;
                         }
-                        final prepConfig = quantity.configForSave;
+                        final prepConfig = canEditRecipe
+                            ? quantity.configForSave(measurements)
+                            : null;
                         final variantsPayload = measurements
                             .map(
                               (draft) =>
@@ -3223,19 +3426,29 @@ class PosScreenState extends State<PosScreen> {
                       ),
                   ],
                 ),
-              if (product.hasVariants && product.variants.isNotEmpty)
+              if (product.hasVariants && product.variants.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('القياسات والخيارات', style: TextStyle(
+                  color: AppColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 12,
+                )),
                 ...product.variants.map(
                   (variant) => Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      '${variant.name} • ${(product.sharedPrices ? product.sellingPrice : variant.sellingPrice).toStringAsFixed(0)} د.ع • المخزون: ${_formatQty(product.sharedStock ? product.stockQuantity : variant.stockQuantity)}',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                      ),
+                    child: Wrap(
+                      spacing: 6,
+                      children: [
+                        Text(variant.name, style: TextStyle(
+                          color: AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 12,
+                        )),
+                        Text(
+                          '${(product.sharedPrices ? product.sellingPrice : variant.sellingPrice).toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''} • المخزون: ${_formatQty(product.sharedStock ? product.stockQuantity : variant.stockQuantity)}${product.isWeight ? ' غم' : ''}',
+                          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                        ),
+                      ],
                     ),
                   ),
                 ),
+              ],
               if ((!product.hasVariants || product.sharedPrices) &&
                   (appPermissions.canViewPurchasePrice ||
                       appPermissions.canViewProfit))
@@ -3379,7 +3592,7 @@ class PosScreenState extends State<PosScreen> {
                   );
                 },
                 decoration: InputDecoration(
-                  hintText: 'ابحث عن منتج أو تصنيف',
+                  hintText: 'ابحث بالاسم أو القياس أو الفئة أو السعر أو الباركود',
                   prefixIcon: const Icon(Icons.search),
                   filled: true,
                   fillColor: AppColors.background,
@@ -3668,6 +3881,8 @@ class PosScreenState extends State<PosScreen> {
                   (0, Icons.grid_view_rounded, 'المنتجات'),
                   if (SystemSettingsService.visible('tables') && appPermissions.has('tables.view'))
                     (1, Icons.table_restaurant_outlined, 'الطاولات'),
+                  if (_showKitchenQueue)
+                    (_kitchenSection, Icons.soup_kitchen_outlined, 'قيد التحضير'),
                   if (compact)
                     (2, Icons.shopping_bag_outlined, 'السلة (${cart.length})'),
                 ])
@@ -3810,6 +4025,7 @@ class PosScreenState extends State<PosScreen> {
                                   _panel(_buildProductsArea()),
                                   _panel(_buildTablesGrid()),
                                   _buildCartPanel(cartWidth, cartScale),
+                                  if (_showKitchenQueue) _panel(_buildKitchenQueue()),
                                 ],
                               )
                             : Row(
@@ -3818,10 +4034,13 @@ class PosScreenState extends State<PosScreen> {
                                   Expanded(
                                     child: _panel(
                                       IndexedStack(
-                                        index: _selectedTabIndex == 1 ? 1 : 0,
+                                        index: _selectedTabIndex == _kitchenSection && _showKitchenQueue
+                                            ? 2
+                                            : _selectedTabIndex == 1 ? 1 : 0,
                                         children: [
                                           _buildProductsArea(),
                                           _buildTablesGrid(),
+                                          if (_showKitchenQueue) _buildKitchenQueue(),
                                         ],
                                       ),
                                     ),

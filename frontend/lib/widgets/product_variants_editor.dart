@@ -94,6 +94,7 @@ class ProductVariantsEditor extends StatefulWidget {
   final ValueChanged<bool> onSharedStockChanged;
   final ValueChanged<bool> onSharedPricesChanged;
   final ValueChanged<bool>? onCreateAsSeparateProductsChanged;
+  final VoidCallback? onDraftsChanged;
   final Future<bool> Function(String name, List<String> values)? onSaveVariantType;
 
   const ProductVariantsEditor({
@@ -115,6 +116,7 @@ class ProductVariantsEditor extends StatefulWidget {
     required this.onSharedStockChanged,
     required this.onSharedPricesChanged,
     this.onCreateAsSeparateProductsChanged,
+    this.onDraftsChanged,
     this.onSaveVariantType,
   });
 
@@ -220,6 +222,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
         );
       });
     }
+    widget.onDraftsChanged?.call();
   }
 
   Future<void> _saveAxisAsType(_AttributeAxis axis) async {
@@ -328,6 +331,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
         ),
       );
     });
+    widget.onDraftsChanged?.call();
   }
 
   @override
@@ -616,6 +620,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                             flex: 2,
                             child: TextField(
                               controller: d.nameCtrl,
+                              onChanged: (_) => widget.onDraftsChanged?.call(),
                               style: TextStyle(
                                 color: AppColors.textPrimary,
                                 fontSize: 13,
@@ -677,6 +682,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                                 widget.drafts[idx].dispose();
                                 widget.drafts.removeAt(idx);
                               });
+                              widget.onDraftsChanged?.call();
                             },
                           ),
                         ],

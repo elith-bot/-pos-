@@ -1,5 +1,6 @@
 import os
 import json
+from catalog_search import catalog_search
 import random
 from datetime import datetime, timedelta
 from werkzeug.exceptions import BadRequest
@@ -538,16 +539,6 @@ def create_app(test_config=None):
 
         q = Product.query
 
-        if query_str:
-            # Smart search ignoring spaces and case
-            clean_search = f"%{query_str}%"
-            q = q.filter(
-                Product.name.ilike(clean_search)
-                | Product.category.ilike(clean_search)
-                | Product.barcode.ilike(clean_search)
-                | Product.variants.any(ProductVariant.barcode.ilike(clean_search) | ProductVariant.name.ilike(clean_search))
-            )
-
         if min_price is not None:
             q = q.filter(Product.selling_price >= min_price)
         if max_price is not None:
@@ -555,6 +546,8 @@ def create_app(test_config=None):
         products = product_payloads(q.order_by(Product.id.desc()).all())
         if min_stock is not None:
             products = [p for p in products if p['stock_quantity'] >= min_stock]
+        if query_str:
+            products = catalog_search(products, query_str, view_costs=has_permission('financial.costs'))
         return jsonify({'status': 'success', 'count': len(products), 'products': products})
 
     @app.route('/api/products', methods=['POST'])

@@ -6,8 +6,8 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from models import db, Product, ProductVariant, Sale, SaleItem, Table, ActiveOrder, ActiveOrderItem
 from security import failure
 from role_access import has_permission
-from kitchen import (current_ticket, ensure_sent_quantities, kitchen_enabled, lock_cart,
-                     sent_lines, settle_recipe_costs)
+from kitchen import (KitchenTicket, current_ticket, ensure_sent_quantities, kitchen_enabled, lock_cart,
+                     parked_snapshot, sent_lines, settle_recipe_costs)
 from system_settings import get_settings
 
 def number(value):
@@ -19,7 +19,7 @@ def number(value):
         raise ValueError('المبالغ والكميات يجب أن تكون أرقاماً محدودة.')
     return result
 
-def normalized_items(data):
+def normalized_items(data, *, saved_prices=False):
     items = data.get('items', [])
     if not isinstance(items, list) or len(items) > 1000:
         raise ValueError('قائمة المنتجات غير صالحة.')
@@ -36,15 +36,15 @@ def normalized_items(data):
         qty = number(item.get('quantity', 0))
         price = number(item.get('unit_selling_price', expected_price))
         discount = number(item.get('discount', 0))
-        if not has_permission('sales.price') and abs(price-expected_price)>0.000001:
+        if not saved_prices and not has_permission('sales.price') and abs(price-expected_price)>0.000001:
             raise ValueError('لا تملك صلاحية تغيير سعر البيع.')
-        if not has_permission('sales.discount') and discount != 0:
+        if not saved_prices and not has_permission('sales.discount') and discount != 0:
             raise ValueError('لا تملك صلاحية تطبيق الخصم.')
         if qty <= 0 or price < 0 or discount > price:
             raise ValueError('الكمية يجب أن تكون موجبة، والسعر النهائي لا يمكن أن يكون سالباً.')
         effective = qty / product.weight_unit_grams if product.is_weight and product.weight_unit_grams > 0 else qty
         result.append((product, variant, qty, price, discount, effective))
-    if not has_permission('sales.discount') and number(data.get('global_discount',0)) != 0:
+    if not saved_prices and not has_permission('sales.discount') and number(data.get('global_discount',0)) != 0:
         raise ValueError('لا تملك صلاحية تعديل مجموع الطلب.')
     return result
 
@@ -108,9 +108,18 @@ def save_table_transaction(table_id):
 
 def create_sale_transaction():
     data = request.get_json() or {}
+    ticket_id = data.get('kitchen_ticket_id')
+    if ticket_id is not None:
+        if type(ticket_id) is not int or ticket_id < 1 or data.get('table_id') is not None:
+            return failure('معرّف طلب التحضير غير صالح.', 400)
+        if not has_permission('kitchen.send'):
+            return failure('ليس لديك صلاحية إكمال هذا الطلب.', 403)
+        data['checkout_key'] = f'kitchen-queue:{ticket_id}'
     key = data.get('checkout_key')
     if not isinstance(key, str) or not key or len(key) > 80:
         return failure('حدّث الواجهة ثم أعد المحاولة.', 400)
+    if ticket_id is None and key.startswith('kitchen-queue:'):
+        return failure('معرّف البيع محجوز لطلبات التحضير.', 400)
     existing = Sale.query.filter_by(checkout_key=key).first()
     if existing:
         if existing.cashier_id != g.current_user.id:
@@ -127,7 +136,15 @@ def create_sale_transaction():
             if existing.cashier_id != g.current_user.id:
                 return failure('معرّف البيع مستخدم بالفعل.', 409)
             return jsonify(status='success', sale=existing.to_dict())
-        items = normalized_items(data)
+        parked_ticket = None
+        if ticket_id is not None:
+            parked_ticket = db.session.get(KitchenTicket, ticket_id, with_for_update=True)
+            if (not parked_ticket or parked_ticket.cashier_id != g.current_user.id or
+                    not (parked_ticket.active_key or '').startswith('queue:')):
+                raise ValueError('طلب التحضير غير موجود.')
+            snapshot = parked_snapshot(parked_ticket)
+            data.update(items=snapshot['items'], global_discount=snapshot['global_discount'])
+        items = normalized_items(data, saved_prices=parked_ticket is not None)
         if not items:
             raise ValueError('السلة فارغة.')
         discount = number(data.get('global_discount', 0))
@@ -141,7 +158,8 @@ def create_sale_transaction():
             raise ValueError('لا يمكن توزيع تعديل المجموع على طلب قيمته صفر.')
         if revenue < 0:
             raise ValueError('الخصم أكبر من مجموع الطلب.')
-        ticket, recipe_costs = settle_recipe_costs(items, table_id, kitchen_enabled(get_settings()))
+        ticket, recipe_costs = settle_recipe_costs(items, table_id, kitchen_enabled(get_settings()),
+                                                   parked_ticket=parked_ticket)
         def unit_cost(product, variant):
             return recipe_costs.get((product.id, variant.id if variant else 0),
                                     variant.purchase_price if variant else product.purchase_price)

@@ -40,6 +40,11 @@ void main() {
       return response({
         'products': [product],
       });
+    if (path == '/api/inventory/materials') {
+      return response({
+        'materials': [{'id': 1, 'name': 'دقيق', 'unit': 'g'}],
+      });
+    }
     if (path.endsWith('/tables'))
       return response({
         'tables': [
@@ -196,6 +201,9 @@ void main() {
       expect(find.text('خطوة الوزن (+/-)'), findsOneWidget);
       await selectMode('حسب المواد الأولية');
       expect(find.text('المواد الأولية والوصفة'), findsOneWidget);
+      expect(find.text('إضافة مادة للوصفة'), findsOneWidget);
+      expect(find.widgetWithText(SwitchListTile, 'يحتاج تحضير بالمطبخ'), findsOneWidget);
+      expect(find.text('إعدادات التحضير بالمطبخ'), findsNothing);
       expect(find.text('الوزن الأولي (غم)'), findsNothing);
       expect(find.text('الكمية الأولية'), findsNothing);
 
@@ -216,6 +224,64 @@ void main() {
       expect(find.text('سعر البيع'), findsNothing);
       expect(tester.takeException(), isNull);
     }, client);
+  });
+
+  testWidgets('sending two kitchen orders clears the cart after each send', (
+    tester,
+  ) async {
+    final settings = SystemSettingsService.values;
+    SystemSettingsService.values = {
+      'tabs': {'inventory': true}, 'kitchen_enabled': true,
+    };
+    addTearDown(() {
+      SystemSettingsService.values = settings;
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPhysicalSize();
+    });
+    final sent = <String>{};
+    await http.runWithClient(() async {
+      await open(tester, 1800);
+      for (var count = 1; count <= 2; count++) {
+        await tester.tap(find.byKey(const ValueKey('add-product-1')));
+        await tester.pumpAndSettle();
+        final send = find.text('إرسال للمطبخ');
+        await tester.tap(send);
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        await tester.tap(find.descendant(of: dialog, matching: find.text('إرسال')));
+        await tester.pumpAndSettle();
+        expect(sent.length, count);
+        expect(find.byKey(const ValueKey('cart-1')), findsNothing);
+      }
+      await tester.tap(find.byKey(const ValueKey('pos-section-3')));
+      await tester.pumpAndSettle();
+      expect(find.text('طلبات المطبخ (2)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('kitchen-order-2')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, () => MockClient((request) async {
+      switch (request.url.path) {
+        case '/api/products':
+          return response({'products': [{...product, 'needs_prep': true}]});
+        case '/api/kitchen/draft':
+          return response({'draft': null, 'sent': []});
+        case '/api/kitchen/send':
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          sent.add(body['request_id'] as String);
+          return response({'id': sent.length, 'added': 1, 'parked': true});
+        case '/api/kitchen/checkout-queue':
+          return response({
+            'orders': [
+              for (var id = 1; id <= sent.length; id++)
+                {
+                  'id': id, 'state': 'queued', 'label': 'سفري', 'parked': true,
+                  'lines': [], 'extras': [], 'total': 1500,
+                },
+            ],
+          });
+        default:
+          return response({});
+      }
+    }));
   });
 
   testWidgets('Windows cart keeps its physical width and moves into a tab', (
@@ -272,7 +338,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('توريد المخزون'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('XL'));
+        await tester.tap(find.descendant(
+          of: find.byType(SimpleDialog), matching: find.text('XL'),
+        ));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextField, 'الكمية المضافة للمخزن'),
