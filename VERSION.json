@@ -1,6 +1,6 @@
 {
-  "version": "1.26.0",
-  "step": 47,
-  "slug": "product-quantity-modes",
-  "description_ar": "طرق تحديد كمية المنتج والأسعار المستقلة للقياسات"
+  "version": "1.26.1",
+  "step": 48,
+  "slug": "demo-product-scenarios",
+  "description_ar": "سيناريوهات تجربة المنتجات والمخزون والمطبخ"
 }
