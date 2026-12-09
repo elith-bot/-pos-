@@ -1,6 +1,6 @@
 {
-  "version": "1.27.0",
-  "step": 49,
-  "slug": "kitchen-queue-and-search",
-  "description_ar": "قيد التحضير ووصفات المنتج والبحث المرن في الكتالوج"
+  "version": "1.27.1",
+  "step": 50,
+  "slug": "frontend-launcher-reuse",
+  "description_ar": "فتح واجهة الكاشير المشغّلة عند تشغيل ملف الواجهة مرة ثانية"
 }
