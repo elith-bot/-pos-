@@ -76,7 +76,7 @@ ENDPOINTS = {
  'kitchen_checkout_queue':'kitchen.send', 'kitchen_dismiss_cancelled':'kitchen.send',
  'register':'employees.create','get_users':'employees.view','update_user_role':'employees.roles','toggle_user_active':'employees.status','reset_employee_password':'employees.password',
  'get_products':'products.view','get_product_by_barcode':'products.view','create_product':'products.create','update_product':'products.edit','delete_product':'products.delete','restock_product':'products.restock','get_restock_history':'stock.history','label_printers':'products.print_labels','preview_product_sticker':'products.print_labels','print_product_stickers':'products.print_labels','catalog_categories':{'GET':'products.view','POST':'catalog.manage'},'catalog_category':{'PUT':'catalog.manage','DELETE':'catalog.manage'},'catalog_variant_types':{'GET':'products.view','POST':'catalog.manage'},'catalog_variant_type':{'PUT':'catalog.manage','DELETE':'catalog.manage'},
- 'create_sale':'sales.create','get_sales':'sales.view_all','get_stats':'reports.view',
+ 'create_sale':'sales.create','checkout_target':'sales.create','get_sales':'sales.view_all','get_stats':'reports.view',
  'get_tables':'tables.view','get_table_order':'tables.view','save_table_order':'tables.edit','create_tables':'tables.create','delete_table':'tables.delete',
  'get_expenses':'expenses.view','create_expense':'expenses.create','update_expense':'expenses.edit','delete_expense':'expenses.delete',
  'hr_staff':{'GET':'hr.view','POST':'hr.edit'},'hr_update_staff':'hr.edit',

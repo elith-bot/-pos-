@@ -6,9 +6,104 @@ import 'package:http/testing.dart';
 import 'package:starter_app/models/user_model.dart';
 import 'package:starter_app/screens/main_navigation_screen.dart';
 import 'package:starter_app/services/api_service.dart';
+import 'package:starter_app/services/pending_checkout.dart';
 import 'package:starter_app/widgets/product_masonry.dart';
 
 void main() {
+  testWidgets(
+    'pending checkout survives reopening and retries the original sale',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1400, 1000);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      ApiService.authToken = 'pending-test';
+      ApiService.currentUser = UserModel(
+        id: 17,
+        username: 'pending-widget-${DateTime.now().microsecondsSinceEpoch}',
+        fullName: 'كاشير تجريبي',
+        role: 'admin',
+        isActive: true,
+        createdAt: '',
+      );
+      final scope = ApiService.checkoutScope!;
+      addTearDown(() {
+        PendingCheckout.firstFor(scope)?.remove();
+        ApiService.authToken = null;
+        ApiService.currentUser = null;
+      });
+      final submissions = <String>[];
+      var connected = false;
+      http.Response reply(Object body, [int status = 200]) => http.Response(
+        jsonEncode(body),
+        status,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+
+      await http.runWithClient(
+        () async {
+          const app = MaterialApp(home: MainNavigationScreen());
+          await tester.pumpWidget(app);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('add-product-1')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('checkout')));
+          await tester.pumpAndSettle();
+          expect(find.text('بيع بانتظار التأكيد'), findsOneWidget);
+          expect(submissions, hasLength(1));
+          expect(PendingCheckout.firstFor(scope)?.key, isNotNull);
+
+          await tester.pumpWidget(const SizedBox());
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(app);
+          await tester.pumpAndSettle();
+          expect(find.text('بيع بانتظار التأكيد'), findsOneWidget);
+          expect(submissions, hasLength(2));
+          connected = true;
+          await tester.pump(const Duration(seconds: 10));
+          await tester.pumpAndSettle();
+          expect(submissions, hasLength(3));
+          expect(submissions.toSet(), hasLength(1));
+          expect(PendingCheckout.firstFor(scope), isNull);
+          expect(find.text('بيع بانتظار التأكيد'), findsNothing);
+          await tester.pumpWidget(const SizedBox());
+        },
+        () => MockClient((request) async {
+          switch (request.url.path) {
+            case '/api/products':
+              return reply({
+                'products': [
+                  {
+                    'id': 1,
+                    'name': 'منتج اختبار',
+                    'selling_price': 1500,
+                    'stock_quantity': 10,
+                  },
+                ],
+              });
+            case '/api/tables':
+              return reply({'tables': []});
+            case '/api/sales/checkout-target':
+              return reply({'target': 'pending-test-authority'});
+            case '/api/sales':
+              expect(
+                PendingCheckout.firstFor(scope)?.body,
+                jsonDecode(request.body),
+              );
+              submissions.add(request.body);
+              if (!connected) return reply({'message': 'تعذر الاتصال'}, 503);
+              return reply({
+                'status': 'success',
+                'sale': {'id': 1},
+              });
+            default:
+              return reply({});
+          }
+        }),
+      );
+    },
+  );
+
   testWidgets(
     'cards fill the shortest column and reflow after height changes',
     (tester) async {
@@ -61,9 +156,14 @@ void main() {
       tester.view.physicalSize = const Size(1400, 1000);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+      ApiService.authToken = 'checkout-widget-test';
+      addTearDown(() {
+        ApiService.authToken = null;
+        ApiService.currentUser = null;
+      });
       ApiService.currentUser = UserModel(
         id: 1,
-        username: 'manager',
+        username: 'checkout-widget-${DateTime.now().microsecondsSinceEpoch}',
         fullName: 'مدير',
         role: 'admin',
         isActive: true,
@@ -133,9 +233,14 @@ void main() {
               });
             case '/api/tables':
               return reply({'tables': []});
+            case '/api/sales/checkout-target':
+              return reply({'target': 'test-checkout-target'});
             case '/api/sales':
               sales++;
-              return reply({'status': 'success'}, 201);
+              return reply({
+                'status': 'success',
+                'sale': {'id': sales},
+              }, 201);
             case '/api/expenses':
               return reply({'status': 'success'}, 201);
             case '/api/stats':

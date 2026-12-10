@@ -1,6 +1,6 @@
 {
-  "version": "1.28.0",
-  "step": 51,
-  "slug": "local-cashier-link",
-  "description_ar": "ربط الكاشيرات والطوابق من الإعدادات وصلاحيات الأدوار"
+  "version": "1.29.0",
+  "step": 52,
+  "slug": "pending-sales",
+  "description_ar": "حفظ البيع محلياً لحين تأكيد الكاشير الرئيسي"
 }

@@ -15,7 +15,8 @@ from models import db, User, OTPCode, Product, ProductVariant, ProductCategory, 
 from core_system import core
 import actions
 from security import install_security, issue_session, manageable, revoke, failure, normalize_owner_phone
-from transactions import create_sale_transaction, save_table_transaction
+from transactions import (create_sale_transaction, get_checkout_target, save_table_transaction,
+                          table_order_revision)
 from transactions import number
 from hr_finance import install_hr_finance
 from report_exports import install_exports
@@ -967,6 +968,10 @@ def create_app(test_config=None):
         return jsonify({'status': 'success', 'message': message, 'barcode': details[3]})
 
     # ================= SALES & POS APIs =================
+    @app.get('/api/sales/checkout-target')
+    def checkout_target():
+        return jsonify(target=get_checkout_target())
+
     @app.route('/api/sales', methods=['POST'])
     def create_sale():
         return create_sale_transaction()
@@ -1075,10 +1080,9 @@ def create_app(test_config=None):
             return jsonify({'status': 'error', 'message': 'الطاولة غير موجودة'}), 404
             
         active_order = ActiveOrder.query.filter_by(table_id=table_id).first()
-        if active_order:
-            return jsonify({'status': 'success', 'has_order': True, 'order': active_order.to_dict()})
-        else:
-            return jsonify({'status': 'success', 'has_order': False})
+        return jsonify(status='success', has_order=active_order is not None,
+                       order=active_order.to_dict() if active_order else None,
+                       revision=table_order_revision(table, active_order))
 
     @app.route('/api/tables/<int:table_id>/order', methods=['POST'])
     def save_table_order(table_id):

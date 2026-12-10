@@ -64,10 +64,19 @@ class CashierNetworkTest(unittest.TestCase):
         for device, headers in ((main, main_headers), (floor, floor_headers)):
             self.assertEqual(device[1].get('/api/products/barcode/FLOOR-TEST-1',
                                            headers=headers).status_code, 200)
-        sale = till[1].post('/api/sales', headers=till_headers, json={
+        target_path = '/api/sales/checkout-target'
+        target = main[1].get(target_path, headers=main_headers).json['target']
+        for device, headers in ((floor, floor_headers), (till, till_headers)):
+            self.assertEqual(device[1].get(target_path, headers=headers).json['target'], target)
+        checkout = {
             'items': [{'product_id': product, 'quantity': 1}], 'checkout_key': 'network-floor-test',
-        })
+            'checkout_target': target,
+        }
+        sale = till[1].post('/api/sales', headers=till_headers, json=checkout)
         self.assertEqual(sale.status_code, 201, sale.json)
+        retry = till[1].post('/api/sales', headers=till_headers, json=checkout)
+        self.assertEqual(retry.status_code, 200, retry.json)
+        self.assertEqual(retry.json['sale']['id'], sale.json['sale']['id'])
         with main[0].app_context():
             self.assertEqual(db.session.get(Product, product).stock_quantity, 0)
         self.assertEqual(main[1].put(f'/api/products/{product}', headers=main_headers,

@@ -13,6 +13,7 @@ import '../services/file_picker_helper.dart';
 import '../models/product_model.dart';
 import '../models/cart_item_model.dart';
 import '../services/api_service.dart';
+import '../services/pending_checkout.dart';
 import '../services/permissions_service.dart';
 import '../widgets/product_masonry.dart';
 import '../widgets/product_photo_body.dart';
@@ -313,7 +314,12 @@ class PosScreenState extends State<PosScreen> {
   Timer? _searchDebounce;
   Timer? _saveDebounce;
   bool _busy = false;
-  String? _checkoutKey;
+  PendingCheckout? _pendingCheckout;
+  String? _checkoutMessage;
+  Future<String>? _checkoutTarget;
+  Timer? _checkoutTimer;
+  bool _sendingCheckout = false;
+  String? _tableRevision;
   String? _kitchenRequestId;
   String? _kitchenRequestSnapshot;
   Map<(int, int), double> _sentToKitchen = {};
@@ -359,13 +365,19 @@ class PosScreenState extends State<PosScreen> {
         .toList();
     final discount = _globalDiscount;
     _saveTail = _saveTail.then((_) async {
-      final ok = await ApiService.saveTableOrder(
+      final result = await ApiService.saveTableOrder(
         id,
         items,
         globalDiscount: discount,
       );
-      if (!ok) _notice('لم تُحفظ الطاولة: ${ApiService.lastError}');
-      return ok;
+      if (result == null) {
+        _notice('لم تُحفظ الطاولة: ${ApiService.lastError}');
+        return false;
+      }
+      if (_activeTable?['id'] == id) {
+        _tableRevision = result['revision'] as String?;
+      }
+      return true;
     });
     return _saveTail;
   }
@@ -399,7 +411,6 @@ class PosScreenState extends State<PosScreen> {
       _globalDiscount = 0.0;
       _customTotalSellingPrice = null;
       _selectedTabIndex = 1;
-      _checkoutKey = null;
       _sentToKitchen = {};
       _kitchenStatus = null;
     });
@@ -430,6 +441,7 @@ class PosScreenState extends State<PosScreen> {
     _productSearch.dispose();
     _searchDebounce?.cancel();
     _kitchenQueueTimer?.cancel();
+    _checkoutTimer?.cancel();
     _saveDebounce?.cancel();
     ThemeService.themeModeNotifier.removeListener(_onThemeChanged);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
@@ -557,7 +569,10 @@ class PosScreenState extends State<PosScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadProducts().then((_) => _refreshKitchenDraft(restore: true)));
+    _initializeCheckout();
+    unawaited(_loadProducts().then((_) => _refreshKitchenDraft(
+      restore: _pendingCheckout == null,
+    )));
     _loadTables();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     ThemeService.themeModeNotifier.addListener(_onThemeChanged);
@@ -587,6 +602,10 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _openTable(Map<String, dynamic> table) async {
+    if (_pendingCheckout?.body['table_id'] == table['id']) {
+      _notice('حساب هذه الطاولة بانتظار التأكيد أو المراجعة.');
+      return;
+    }
     if (_busy) return;
     if (!await prepareToLeave()) return;
     if (_activeTable == null && (_cart.isNotEmpty || _hasDirectDraft)) {
@@ -607,7 +626,7 @@ class PosScreenState extends State<PosScreen> {
     _cardQuantitiesNotifier.value = {};
     _globalDiscount = 0.0;
     _customTotalSellingPrice = null;
-    _checkoutKey = null;
+    _tableRevision = orderData['revision'] as String?;
     _sentToKitchen = {};
     _kitchenStatus = null;
 
@@ -715,6 +734,10 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _sendToKitchen() async {
+    if (_pendingCheckout != null) {
+      _notice('راجع عملية البيع المعلّقة قبل إرسال طلب جديد للمطبخ.');
+      return;
+    }
     if (_busy || _cart.isEmpty) return;
     final note = await showDialog<String>(
       context: context,
@@ -756,7 +779,6 @@ class PosScreenState extends State<PosScreen> {
           _cardQuantitiesNotifier.value = {};
           _globalDiscount = 0;
           _customTotalSellingPrice = null;
-          _checkoutKey = null;
           _kitchenStatus = null;
           _sentToKitchen = {};
           _kitchenRequestId = null;
@@ -857,18 +879,14 @@ class PosScreenState extends State<PosScreen> {
 
   Future<void> _finishKitchenOrder(int id, {bool dismiss = false}) async {
     if (_busy) return;
+    if (!dismiss) {
+      await _queueCheckout({'kitchen_ticket_id': id, 'payment_method': 'نقداً'});
+      return;
+    }
     setState(() => _busy = true);
     try {
-      if (dismiss) {
-        await ApiService.businessRequest('/api/kitchen/checkout-queue/$id', method: 'DELETE');
-        _notice('تم إغلاق الطلب الملغى.');
-      } else {
-        await ApiService.businessRequest('/api/sales', method: 'POST', body: {
-          'kitchen_ticket_id': id,
-          'payment_method': 'نقداً',
-        });
-        _notice('تم إكمال حساب الطلب $id.');
-      }
+      await ApiService.businessRequest('/api/kitchen/checkout-queue/$id', method: 'DELETE');
+      _notice('تم إغلاق الطلب الملغى.');
       if (!mounted) return;
       await Future.wait([_loadKitchenQueue(), _loadProducts()]);
     } catch (error) {
@@ -3173,46 +3191,236 @@ class PosScreenState extends State<PosScreen> {
     );
   }
 
-  Future<void> _completeCheckout() async {
-    if (_busy || _cart.isEmpty) return;
-    _saveDebounce?.cancel();
-    setState(() => _busy = true);
-    if (_activeTable != null && !await _queueSave()) {
-      if (mounted) setState(() => _busy = false);
-      return;
+  void _initializeCheckout() {
+    final scope = ApiService.checkoutScope;
+    if (scope == null || !appPermissions.has('sales.create')) return;
+    try {
+      _pendingCheckout = PendingCheckout.firstFor(scope);
+      _scheduleCheckoutRetry();
+      unawaited(_submitPendingCheckout());
+    } catch (_) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _notice('تعذرت قراءة طلبات البيع المحفوظة على هذا الجهاز.');
+      });
     }
-    _checkoutKey ??=
-        '${ApiService.currentUser?.id}-${DateTime.now().microsecondsSinceEpoch}';
-    final success = await ApiService.checkoutSale(
-      _cart,
-      'نقداً',
-      _globalDiscount,
-      tableId: _activeTable?['id'],
-      checkoutKey: _checkoutKey!,
-    );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      if (success) {
-        _sentToKitchen = {};
-        _kitchenStatus = null;
-        _hasDirectDraft = false;
-        _activeTable = null;
-        _checkoutKey = null;
-        _cartNotifier.value = [];
-        _cardQuantitiesNotifier.value = {};
-        _globalDiscount = 0;
-        _customTotalSellingPrice = null;
-      }
-    });
-    _notice(
-      success ? 'تم إكمال البيع وتحديث المخزون بنجاح' : ApiService.lastError,
-    );
-    if (success) {
-      await _loadProducts();
-      if (mounted) await _loadTables();
+    unawaited(_warmCheckoutTarget(scope));
+  }
+
+  Future<void> _warmCheckoutTarget(String scope) async {
+    try {
+      await _identifyCheckoutTarget(scope);
+    } catch (_) {
+      // A verified target from an earlier session can still be used offline.
     }
   }
+
+  Future<String> _identifyCheckoutTarget(String scope) {
+    return _checkoutTarget ??= ApiService.getCheckoutTarget().then((target) {
+      if (ApiService.checkoutScope == scope) {
+        PendingCheckout.cacheTarget(scope, target);
+      }
+      return target;
+    }).whenComplete(() => _checkoutTarget = null);
+  }
+
+  void _scheduleCheckoutRetry() {
+    _checkoutTimer?.cancel();
+    if (_pendingCheckout == null || _pendingCheckout!.review != null) return;
+    _checkoutTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(_submitPendingCheckout());
+    });
+  }
+
+  Future<void> _completeCheckout() async {
+    if (_cart.isEmpty) return;
+    await _queueCheckout({
+      'payment_method': 'نقداً',
+      'global_discount': _globalDiscount,
+      'table_id': _activeTable?['id'],
+      'items': _cart.map((item) => item.toJson()).toList(),
+    });
+  }
+
+  Future<void> _queueCheckout(Map<String, dynamic> body) async {
+    final scope = ApiService.checkoutScope;
+    if (_busy || scope == null) return;
+    setState(() => _busy = true);
+    try {
+      final previous = PendingCheckout.firstFor(scope);
+      if (previous != null) {
+        setState(() => _pendingCheckout = previous);
+        _scheduleCheckoutRetry();
+        _notice('راجع عملية البيع المعلّقة قبل إكمال حساب جديد.');
+        return;
+      }
+      var target = PendingCheckout.cachedTarget(scope);
+      if (target == null) {
+        try {
+          target = await _identifyCheckoutTarget(scope);
+        } catch (_) {
+          _notice('اتصل بالكاشير الرئيسي أولاً حتى يقدر الجهاز يحفظ الطلبات عند الانقطاع.');
+          return;
+        }
+      }
+      if (!mounted || ApiService.checkoutScope != scope) return;
+      if (body['table_id'] != null) {
+        _saveDebounce?.cancel();
+        // Only wait for writes already sent. A new save after a confirmed
+        // checkout could recreate a table order after a lost reply.
+        await _saveTail;
+        if (!mounted || ApiService.checkoutScope != scope) return;
+        if (_tableRevision == null) {
+          _notice('تعذر تحديد نسخة طلب الطاولة. حدّث الاتصال ثم أعد فتح الطاولة.');
+          return;
+        }
+        body['table_revision'] = _tableRevision;
+      }
+      final pending = PendingCheckout.create(scope, {...body, 'checkout_target': target});
+      pending.save();
+      setState(() {
+        _pendingCheckout = pending;
+        _checkoutMessage = null;
+        if (body['kitchen_ticket_id'] == null) {
+          _sentToKitchen = {};
+          _kitchenStatus = null;
+          _hasDirectDraft = false;
+          _activeTable = null;
+          _tableRevision = null;
+          _cartNotifier.value = [];
+          _cardQuantitiesNotifier.value = {};
+          _globalDiscount = 0.0;
+          _customTotalSellingPrice = null;
+        }
+      });
+      _scheduleCheckoutRetry();
+    } catch (_) {
+      _notice('تعذر حفظ طلب البيع على الجهاز. بقي الطلب في مكانه.');
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) await _submitPendingCheckout();
+  }
+
+  Future<void> _submitPendingCheckout({bool manual = false}) async {
+    var pending = _pendingCheckout;
+    if (pending == null || _sendingCheckout ||
+        pending.scope != ApiService.checkoutScope ||
+        (!manual && pending.review != null)) return;
+    if (pending.review != null) {
+      final retry = PendingCheckout(pending.key, pending.scope, pending.body);
+      try {
+        retry.save();
+      } catch (_) {
+        _notice('تعذر تحديث الطلب المحفوظ على هذا الجهاز.');
+        return;
+      }
+      pending = retry;
+      _pendingCheckout = retry;
+      _scheduleCheckoutRetry();
+    }
+    final checkout = pending;
+    setState(() => _sendingCheckout = true);
+    try {
+      final result = await ApiService.submitCheckout(checkout.body);
+      if (result.confirmed) {
+        checkout.remove();
+        if (!mounted) return;
+        setState(() {
+          _pendingCheckout = PendingCheckout.firstFor(checkout.scope);
+          _checkoutMessage = null;
+        });
+        _scheduleCheckoutRetry();
+        _notice('تم إكمال البيع وتحديث المخزون بنجاح');
+        await Future.wait([
+          _loadProducts(), _loadTables(), if (_showKitchenQueue) _loadKitchenQueue(),
+        ]);
+      } else if (result.review) {
+        final review = checkout.forReview(result.message);
+        review.save();
+        if (!mounted) return;
+        setState(() {
+          _pendingCheckout = review;
+          _checkoutMessage = null;
+        });
+        _scheduleCheckoutRetry();
+      } else if (mounted) {
+        setState(() => _checkoutMessage = result.message);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _checkoutMessage = 'تعذر الحصول على تأكيد السيرفر. ستتم إعادة المحاولة.');
+      }
+    } finally {
+      if (mounted) setState(() => _sendingCheckout = false);
+    }
+  }
+
+  Future<void> _removeRejectedCheckout() async {
+    final pending = _pendingCheckout;
+    if (pending == null || pending.review == null || _sendingCheckout) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('إزالة الطلب المرفوض؟'),
+        content: const Text('ستُزال مسودة البيع من قائمة الانتظار على هذا الجهاز.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('إزالة')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _sendingCheckout ||
+        _pendingCheckout != pending) return;
+    try {
+      pending.remove();
+      setState(() {
+        _pendingCheckout = PendingCheckout.firstFor(pending.scope);
+        _checkoutMessage = null;
+      });
+      _scheduleCheckoutRetry();
+    } catch (_) {
+      _notice('تعذرت إزالة الطلب من قائمة الانتظار.');
+    }
+  }
+
+  Widget _buildPendingCheckout() {
+    final pending = _pendingCheckout!;
+    final ticket = pending.body['kitchen_ticket_id'];
+    final lines = pending.body['items'] as List?;
+    final summary = ticket != null
+        ? 'طلب المطبخ $ticket'
+        : lines?.map((line) => line['product_name']).take(3).join('، ') ?? '';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(pending.review == null ? 'بيع بانتظار التأكيد' : 'بيع يحتاج مراجعة',
+              style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (summary.isNotEmpty) Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if ((pending.review ?? _checkoutMessage) case final message?) Text(message),
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: _sendingCheckout ? null : () => _submitPendingCheckout(manual: true),
+                  icon: const Icon(Icons.refresh),
+                  label: Text(_sendingCheckout ? 'جارٍ الاتصال' : 'إعادة المحاولة'),
+                ),
+                if (pending.review != null)
+                  TextButton(
+                    onPressed: _sendingCheckout ? null : _removeRejectedCheckout,
+                    child: const Text('إزالة الطلب المرفوض'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
 
   Widget? _buildProductImage(String imageUrl) {
     final source = imageUrl.trim();
@@ -3975,6 +4183,7 @@ class PosScreenState extends State<PosScreen> {
                         ),
                         const SizedBox(height: 16),
                       ],
+                      if (_pendingCheckout != null) _buildPendingCheckout(),
                       if (_activeTable != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),

@@ -1,6 +1,8 @@
 """Validated table drafts and atomic sales; quantities are grams for weighted products."""
 import json
 import math
+from hashlib import sha256
+from uuid import uuid4
 from flask import request, jsonify, g
 from sqlalchemy.exc import IntegrityError, OperationalError
 from models import db, Product, ProductVariant, Sale, SaleItem, Table, ActiveOrder, ActiveOrderItem
@@ -9,6 +11,38 @@ from role_access import has_permission
 from kitchen import (KitchenTicket, current_ticket, ensure_sent_quantities, kitchen_enabled, lock_cart,
                      parked_snapshot, sent_lines, settle_recipe_costs)
 from system_settings import get_settings
+
+
+class CheckoutTarget(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    identity = db.Column(db.String(32), nullable=False)
+
+
+def get_checkout_target():
+    target = db.session.get(CheckoutTarget, 1)
+    if target is None:
+        target = CheckoutTarget(id=1, identity=uuid4().hex)
+        db.session.add(target)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            target = db.session.get(CheckoutTarget, 1)
+            if target is None:
+                raise
+    return target.identity
+
+
+def table_order_revision(table, order):
+    snapshot = [str(table.created_at), order.id if order else None,
+                str(order.created_at) if order else None,
+                order.cart_state if order else None]
+    return sha256(json.dumps(snapshot).encode()).hexdigest()
+
+
+def checkout_review(message):
+    return jsonify(status='error', message=message, checkout_result='review'), 400
+
 
 def number(value):
     try:
@@ -70,8 +104,9 @@ def save_table_transaction(table_id):
             if order:
                 db.session.delete(order)
             table.is_active = False
+            revision = table_order_revision(table, None)
             db.session.commit()
-            return jsonify(status='success')
+            return jsonify(status='success', revision=revision)
         if not order:
             order = ActiveOrder(table_id=table_id)
             db.session.add(order)
@@ -97,8 +132,9 @@ def save_table_transaction(table_id):
         order.cart_state = json.dumps({'items': snapshots, 'global_discount': extra_discount})
         order.total_amount = total
         table.is_active = True
+        revision = table_order_revision(table, order)
         db.session.commit()
-        return jsonify(status='success')
+        return jsonify(status='success', revision=revision)
     except (OperationalError, IntegrityError):
         db.session.rollback()
         return failure('تغيّر الطلب على جهاز آخر. أعد المحاولة.', 409)
@@ -108,6 +144,10 @@ def save_table_transaction(table_id):
 
 def create_sale_transaction():
     data = request.get_json() or {}
+    target = data.get('checkout_target')
+    if 'checkout_target' in data and target != get_checkout_target():
+        return jsonify(status='error', checkout_result='different_target',
+                       message='هذا الطلب محفوظ لكاشير رئيسي مختلف.'), 409
     ticket_id = data.get('kitchen_ticket_id')
     if ticket_id is not None:
         if type(ticket_id) is not int or ticket_id < 1 or data.get('table_id') is not None:
@@ -149,8 +189,15 @@ def create_sale_transaction():
             raise ValueError('السلة فارغة.')
         discount = number(data.get('global_discount', 0))
         table = db.session.get(Table, table_id) if table_id else None
-        if table_id and (not table or not table.is_active):
-            return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
+        order = ActiveOrder.query.filter_by(table_id=table_id).first() if table else None
+        if table_id:
+            if target is not None:
+                if not has_permission('tables.edit'):
+                    return checkout_review('ليس لديك صلاحية تعديل الطاولة.')
+                if not table or data.get('table_revision') != table_order_revision(table, order):
+                    return checkout_review('تغيّر طلب الطاولة على جهاز آخر. أعد فتح الطاولة وراجع طلبها.')
+            elif not table or not table.is_active:
+                return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
         gross = sum(price * effective for _, _, _, price, _, effective in items)
         item_discounts = sum(d * q for _, _, _, _, d, q in items)
         revenue = gross - item_discounts - discount
@@ -206,7 +253,6 @@ def create_sale_transaction():
                 unit_selling_price=price, discount=line_discount + share / effective,
                 total_price=line_total - share, profit=line_total - share - purchase_price * effective))
         if table:
-            order = ActiveOrder.query.filter_by(table_id=table_id).first()
             if order:
                 db.session.delete(order)
             table.is_active = False
@@ -220,5 +266,5 @@ def create_sale_transaction():
         return failure('تعارض أثناء حفظ البيع. أعد المحاولة.', 409)
     except (ValueError, TypeError, AttributeError) as error:
         db.session.rollback()
-        return failure(str(error), 400)
+        return checkout_review(str(error))
 

@@ -101,6 +101,36 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(Sale.query.count(),0)
             self.assertEqual(db.session.get(Product,self.product).stock_quantity,5000)
 
+    def test_queued_table_checkout_is_bound_to_database_and_table_revision(self):
+        headers = self.tokens['cash']
+        path = '/api/sales/checkout-target'
+        self.assertEqual(self.client.get(path).status_code, 401)
+        target = self.client.get(path, headers=headers).json['target']
+        self.assertEqual(self.client.get(path, headers=headers).json['target'], target)
+        table_path = '/api/tables/1/order'
+        first = self.client.get(table_path, headers=headers).json
+        body = dict(self.cart(), table_id=1, checkout_key='pending-table',
+                    table_revision=first['revision'], checkout_target='other-store')
+        wrong_store = self.client.post('/api/sales', headers=headers, json=body)
+        self.assertEqual(wrong_store.json['checkout_result'], 'different_target')
+        self.assertEqual(Sale.query.count(), 0)
+
+        saved = self.client.post(table_path, headers=headers, json=self.cart())
+        body['checkout_target'] = target
+        stale = self.client.post('/api/sales', headers=headers, json=body)
+        self.assertEqual(stale.json['checkout_result'], 'review')
+        self.assertEqual(Sale.query.count(), 0)
+        self.assertTrue(db.session.get(Table, 1).is_active)
+
+        body.update(table_revision=saved.json['revision'], checkout_key='fresh-table')
+        sold = self.client.post('/api/sales', headers=headers, json=body)
+        self.assertEqual(sold.status_code, 201, sold.json)
+        replay = self.client.post('/api/sales', headers=headers, json=body)
+        self.assertEqual(replay.status_code, 200, replay.json)
+        self.assertEqual(replay.json['sale']['id'], sold.json['sale']['id'])
+        self.assertEqual(db.session.get(Product, self.product).stock_quantity, 4500)
+        self.assertFalse(db.session.get(Table, 1).is_active)
+
     def test_today_report_after_checkout_and_local_day_boundary(self):
         def report(period='today'):
             response = self.client.get('/api/stats', query_string={

@@ -592,7 +592,7 @@ class ApiService {
     return null;
   }
 
-  static Future<bool> saveTableOrder(
+  static Future<Map<String, dynamic>?> saveTableOrder(
     int tableId,
     List<CartItemModel> cartItems, {
     double globalDiscount = 0,
@@ -608,39 +608,48 @@ class ApiService {
         headers: {'Content-Type': 'application/json; charset=UTF-8'},
         body: json.encode(body),
       );
-      return response.statusCode == 200;
+      if (response.statusCode == 200) {
+        return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      }
     } catch (_) {
-      return false;
+      return null;
     }
+    return null;
   }
 
   // --- SALES ---
-  static Future<bool> checkoutSale(
-    List<CartItemModel> cartItems,
-    String paymentMethod,
-    double globalDiscount, {
-    int? tableId,
-    required String checkoutKey,
-  }) async {
-    try {
-      final body = {
-        'cashier_id': currentUser?.id,
-        'cashier_name': currentUser?.fullName ?? 'كاشير',
-        'payment_method': paymentMethod,
-        'global_discount': globalDiscount,
-        'table_id': tableId,
-        'checkout_key': checkoutKey,
-        'items': cartItems.map((item) => item.toJson()).toList(),
-      };
-      final response = await _post(
-        Uri.parse('$baseUrl/api/sales'),
-        headers: {'Content-Type': 'application/json; charset=UTF-8'},
-        body: json.encode(body),
-      );
-      return response.statusCode == 201 || response.statusCode == 200;
-    } catch (_) {
-      return false;
+  static String? get checkoutScope {
+    final user = currentUser;
+    if (user == null || authToken == null) return null;
+    return jsonEncode([baseUrl, user.id, user.username]);
+  }
+
+  static Future<String> getCheckoutTarget() async {
+    final result = await businessRequest('/api/sales/checkout-target');
+    final target = result['target'];
+    if (target is String && target.isNotEmpty) return target;
+    throw StateError('تعذر تحديد الكاشير الرئيسي.');
+  }
+
+  static Future<({bool confirmed, bool review, String message})> submitCheckout(
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _post(
+      Uri.parse('$baseUrl/api/sales'),
+      headers: {'Content-Type': 'application/json; charset=UTF-8'},
+      body: jsonEncode(body),
+    );
+    final result = jsonDecode(utf8.decode(response.bodyBytes));
+    if (result is! Map<String, dynamic>) {
+      throw const FormatException('Invalid checkout response');
     }
+    final confirmed = (response.statusCode == 200 || response.statusCode == 201) &&
+        result['status'] == 'success' && result['sale'] is Map;
+    return (
+      confirmed: confirmed,
+      review: response.statusCode == 400 && result['checkout_result'] == 'review',
+      message: result['message'] as String? ?? 'الطلب بانتظار تأكيد الكاشير الرئيسي.',
+    );
   }
 
   static Future<List<Map<String, dynamic>>> getSales({
