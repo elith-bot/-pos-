@@ -28,6 +28,7 @@ from kitchen import (KitchenLine, KitchenProduct, configure_product, install_kit
 from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
+from cashier_network import install_cashier_network
 from db_replication import replication_bp
 
 def create_app(test_config=None):
@@ -39,6 +40,7 @@ def create_app(test_config=None):
     CORS(app)
     db.init_app(app)
     install_licensing(app)
+    install_cashier_network(app)
     install_peer_gateway(app)
     install_security(app)
     install_settings(app)

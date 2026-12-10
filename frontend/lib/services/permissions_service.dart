@@ -31,7 +31,8 @@ class PermissionsService {
     if (key.startsWith('hr.') ||
         key.startsWith('attendance.') ||
         key.startsWith('payroll.') ||
-        key.startsWith('fixed.'))
+        key.startsWith('fixed.') ||
+        key.startsWith('network.'))
       return rank >= 2;
     if ({
       'products.view',

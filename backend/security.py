@@ -61,20 +61,28 @@ def manageable(user, new_role=None):
 def revoke(user_id):
     AuthSession.query.filter_by(user_id=user_id).delete()
 
+
+def session_principal(header):
+    token = header[7:] if header.startswith('Bearer ') else ''
+    session = db.session.get(AuthSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
+    if not session or session.expires_at <= datetime.utcnow():
+        return None, None
+    user = db.session.get(User, session.user_id)
+    return (session, user) if user and user.is_active else (session, None)
+
+
 def install_security(app):
     @app.before_request
     def authenticate():
-        if request.method == 'OPTIONS' or request.endpoint in {'health_check', 'login', 'license_status', 'activate_license', 'activate_license_online', 'replication.get_snapshot'}:
+        if request.method == 'OPTIONS' or request.endpoint in {'health_check', 'login', 'license_status', 'activate_license', 'activate_license_online', 'replication.get_snapshot', 'cashier_link_settings', 'cashier_link_recover'}:
             return None
         if not request.path.startswith('/api/') or request.endpoint is None:
             return None
         header = request.headers.get('Authorization', '')
-        token = header[7:] if header.startswith('Bearer ') else ''
-        session = db.session.get(AuthSession, hashlib.sha256(token.encode()).hexdigest()) if token else None
-        if not session or session.expires_at <= datetime.utcnow():
+        session, user = session_principal(header)
+        if not session:
             return failure('انتهت الجلسة أو لم تسجل الدخول. سجل الدخول مجدداً.', 401)
-        user = db.session.get(User, session.user_id)
-        if not user or not user.is_active:
+        if not user:
             return failure('الحساب معطل. راجع الإدارة.', 401)
         g.current_user = user
         g.auth_session = session

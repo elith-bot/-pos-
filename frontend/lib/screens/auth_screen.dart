@@ -16,6 +16,7 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   bool _isLogin = true;
   bool _isLoading = false;
+  bool _cashierLinkOffline = false;
   String? _errorMessage;
   String? _successMessage;
 
@@ -77,6 +78,7 @@ class _AuthScreenState extends State<AuthScreen> {
           }
           setState(() {
             _errorMessage = res['message'] ?? 'فشل تسجيل الدخول';
+            _cashierLinkOffline = res['code'] == 'cashier_link_offline';
           });
         }
       }
@@ -96,6 +98,50 @@ class _AuthScreenState extends State<AuthScreen> {
           });
         }
       }
+    }
+  }
+
+  Future<void> _recoverCashierLink() async {
+    final username = _usernameController.text.trim();
+    final password = _passwordController.text;
+    if (username.isEmpty || password.isEmpty) {
+      setState(() => _errorMessage = 'أدخل اسم المستخدم وكلمة المرور لحساب هذا الجهاز.');
+      return;
+    }
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('فصل ربط الكاشير'),
+        content: const Text(
+          'تأكد أن البيانات المكتوبة تخص حساباً مخوّلاً على هذا الجهاز. '
+          'بعد الفصل ترجع لقاعدة بيانات الجهاز، والأجهزة التابعة تحتاج ربطاً جديداً.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('فصل الربط')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      await ApiService.businessRequest(
+        '/api/cashier-link/recover',
+        method: 'POST',
+        body: {'username': username, 'password': password},
+      );
+      if (!mounted) return;
+      setState(() {
+        _cashierLinkOffline = false;
+        _successMessage = 'تم فصل الربط. سجل الدخول بحساب هذا الجهاز.';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _errorMessage = ApiService.lastError);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -235,6 +281,12 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                         const SizedBox(height: 14),
                       ],
+
+                      if (_isLogin && _cashierLinkOffline)
+                        TextButton(
+                          onPressed: _isLoading ? null : _recoverCashierLink,
+                          child: const Text('فصل الربط بحساب هذا الجهاز'),
+                        ),
 
                       if (_successMessage != null) ...[
                         Container(

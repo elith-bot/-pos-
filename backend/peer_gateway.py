@@ -55,6 +55,9 @@ def install_peer_gateway(app):
 
     @app.before_request
     def peer_forwarder():
+        link = app.extensions.get('cashier_link')
+        if link and link.state['managed']:
+            return None
         path = request.path
         if request.method == 'OPTIONS':
             return None

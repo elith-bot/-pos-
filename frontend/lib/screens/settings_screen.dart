@@ -5,6 +5,7 @@ import '../services/session_service.dart';
 import '../services/permissions_service.dart';
 import '../services/theme_service.dart';
 import 'auth_screen.dart';
+import 'cashier_network_settings.dart';
 import 'support_screen.dart';
 import '../services/system_settings_service.dart';
 
@@ -327,6 +328,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
+          if (appPermissions.has('network.host') ||
+              appPermissions.has('network.connect'))
+            _panel('ربط الكاشيرات', const CashierNetworkSettings()),
           if (_busy) const LinearProgressIndicator(),
           if (_error != null) ...[
             Text(_error!, style: const TextStyle(color: AppColors.danger)),

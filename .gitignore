@@ -36,3 +36,8 @@ backend/logs/
 **/pos-signing-backup.pem
 # Local inventory demo database and SQLite sidecar files.
 /backend/inventory-demo.sqlite3*
+/backend/instance/*-cashier-link/
+**/cashier-link.json
+**/cashier-link.tmp
+**/cashier-link-cert.pem
+**/cashier-link-key.pem

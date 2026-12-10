@@ -6,6 +6,7 @@ from models import db, CustomRole
 BUILTINS = {'cashier': 'كاشير', 'admin': 'مدير', 'owner': 'مالك', 'developer': 'مطور'}
 RANKS = {'cashier': 0, 'admin': 1, 'owner': 2, 'developer': 3}
 GROUPS = {
+ 'ربط الكاشيرات': {'network.host':'إظهار وإدارة خيار الكاشير الرئيسي', 'network.connect':'إظهار وإدارة خيار الاتصال بكاشير رئيسي'},
  'المخزن والمطبخ': {'inventory.view':'عرض المخزن والمواد', 'inventory.manage':'إضافة مواد أولية', 'inventory.supply':'توريد المواد وعرض التوريد', 'inventory.recipes':'تعديل وصفات وإعدادات تحضير المنتجات', 'kitchen.view':'عرض طلبات المطبخ', 'kitchen.send':'إرسال الطلبات للمطبخ', 'kitchen.prepare':'بدء التحضير وتجهيز الطلبات', 'kitchen.cancel':'إلغاء صنف من طلب مطبخ'},
  'المنتجات والمخزون': {'products.view':'عرض المنتجات', 'products.create':'إضافة منتج', 'products.edit':'تعديل منتج', 'products.delete':'حذف منتج', 'products.restock':'توريد المخزون', 'stock.history':'عرض سجل التوريد', 'products.print_labels':'طباعة ستيكرات الباركود', 'catalog.manage':'إدارة الفئات وأنواع القياسات'},
  'المبيعات والطاولات': {'sales.create':'إكمال البيع', 'sales.discount':'تطبيق الخصومات وتعديل المجاميع', 'sales.price':'تغيير سعر البيع', 'sales.view_all':'عرض طلبات جميع الموظفين', 'tables.view':'عرض الطاولات', 'tables.edit':'حفظ وتعديل طلب الطاولة', 'tables.create':'إضافة طاولات', 'tables.delete':'حذف طاولة'},
@@ -16,7 +17,7 @@ GROUPS = {
 }
 CAPABILITIES = {key: label for group in GROUPS.values() for key, label in group.items()}
 BASE = {'products.view','sales.create','sales.discount','sales.price','tables.view','tables.edit','exports.orders','exports.cart','kitchen.send'}
-OWNER_ONLY = {'hr.view','hr.edit','attendance.view','attendance.edit','payroll.view','payroll.prepare','payroll.pay','fixed.view','fixed.edit','fixed.pay'}
+OWNER_ONLY = {'network.host','network.connect','hr.view','hr.edit','attendance.view','attendance.edit','payroll.view','payroll.prepare','payroll.pay','fixed.view','fixed.edit','fixed.pay'}
 DEFAULTS = {'cashier': BASE, 'admin': set(CAPABILITIES)-OWNER_ONLY,
             'owner': set(CAPABILITIES)|{'roles.manage','settings.manage'},
             'developer': set(CAPABILITIES)|{'roles.manage','settings.manage','system.core'}}

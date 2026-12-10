@@ -44,7 +44,7 @@ def main():
             raise RuntimeError('ملفات هذه النسخة غير صحيحة. أعد التنصيب من النسخة الأصلية.')
 
         # If terminal node: enforce startup sync gate before allowing POS to open
-        if mode == 'terminal' and topology.get('server_address'):
+        if mode == 'terminal' and topology.get('server_address') and not app.extensions['cashier_link'].state['managed']:
             from db_replication import perform_startup_sync
             server_addr = topology['server_address']
             group_id = topology.get('group_id', '')

@@ -101,7 +101,8 @@ def install_licensing(app):
         # Enforce LAN network topology boundaries
         topology = app.config.get('TOPOLOGY') or (manager.deployment.get('topology') if manager else {})
         mode = topology.get('mode', 'standalone')
-        if mode == 'server' and request.remote_addr not in {'127.0.0.1', '::1', 'localhost'}:
+        if (mode == 'server' and not request.environ.get('pos.cashier_link')
+                and request.remote_addr not in {'127.0.0.1', '::1', 'localhost'}):
             group_id = topology.get('group_id')
             client_group = request.headers.get('X-POS-Group-ID')
             if group_id and client_group != group_id:
