@@ -17,6 +17,7 @@ SHARED_API_PREFIXES = (
     '/api/stats',
     '/api/users',
     '/api/auth/login',
+    '/api/auth/me',
     '/api/hr',
     '/api/roles',
     '/api/exports',

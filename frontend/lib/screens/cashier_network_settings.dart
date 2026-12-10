@@ -181,6 +181,7 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
     final connectAllowed = appPermissions.has('network.connect');
     final hosting = _state['host'] == true;
     final connected = _state['upstream'] as String?;
+    final legacyConnection = _state['legacy_upstream'] == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -226,8 +227,10 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
         if (_loaded && connectAllowed) ...[
           if (hostAllowed) const Divider(),
           Text('الاتصال بكاشير رئيسي', style: Theme.of(context).textTheme.titleSmall),
-          if (connected != null) ...[
-            Text('الجهاز المرتبط: $connected'),
+          if (connected != null || legacyConnection) ...[
+            Text(connected == null
+                ? 'الجهاز متصل بالرئيسي المحدد وقت تجهيز النسخة.'
+                : 'الجهاز المرتبط: $connected'),
             OutlinedButton(onPressed: _busy ? null : () => _perform(_disconnect), child: const Text('فصل الاتصال')),
           ],
           OutlinedButton.icon(

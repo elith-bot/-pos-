@@ -227,7 +227,8 @@ class CashierLink:
                     break
                 except ValueError:
                     continue
-        self.found = found
+        with self.lock:
+            self.found = found
         return list(found.values())
 
     def path(self, visited):
@@ -334,17 +335,36 @@ class CashierLink:
         status, body, _ = send(peer, 'POST', '/link/pair', encoded({'id': self.state['id']}),
                                {'Content-Type': 'application/json'})
         result = json.loads(body)
+        if not isinstance(result, dict):
+            raise ValueError('الرد من الكاشير الرئيسي غير صالح.')
         if status != 200 or result.get('id') != key:
             raise ValueError(result.get('message', 'تعذر إكمال ربط الكاشير.'))
-        if self.state['id'] in result['path']:
+        path, token = result.get('path'), result.get('token')
+        if (not isinstance(path, list) or not path or path[0] != key or len(path) >= MAX_HOPS
+                or any(not isinstance(hop, str) or not HEX.fullmatch(hop) for hop in path)
+                or not isinstance(token, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{43}', token)):
+            raise ValueError('مسار الربط من الكاشير الرئيسي غير صالح.')
+        if self.state['id'] in path or len(set(path)) != len(path):
             raise ValueError('تم إيقاف مسار ربط دائري.')
-        self.update(upstream=dict(peer, token=result['token']), managed=True, clients={})
+        self.update(upstream=dict(peer, token=token), managed=True, clients={})
 
     def permissions(self, header):
         upstream = self.state['upstream']
         if not upstream:
             _, user = session_principal(header)
-            return {key for key in (HOST, CONNECT) if user and has_permission(key, user)} if user else None
+            if user:
+                return {key for key in (HOST, CONNECT) if has_permission(key, user)}
+            topology = self.app.config.get('TOPOLOGY') or {}
+            if not self.state['managed'] and topology.get('mode') == 'terminal' and header.startswith('Bearer '):
+                # Resolve the session through the edition's existing signed upstream.
+                response = self.app.test_client(use_cookies=False).get(
+                    '/api/auth/me', headers={'Authorization': header},
+                )
+                if response.status_code != 401:
+                    if response.status_code != 200:
+                        raise ValueError('تعذّر التحقق من صلاحيات حساب الربط.')
+                    return set(response.json['user']['permissions'])
+            return None
         if not header.startswith('Bearer '):
             return None
         status, body, _ = send(upstream, 'GET', '/api/auth/me', headers={
@@ -372,6 +392,13 @@ def install_cashier_network(app):
 
     @app.before_request
     def forward_cashier_request():
+        topology = app.config.get('TOPOLOGY') or {}
+        if (request.method != 'OPTIONS' and
+                (allowed_path(request.path) or request.path.startswith('/api/sync/'))
+                and not request.environ.get('pos.cashier_link') and request.remote_addr not in LOCAL
+                and (link.state['upstream'] or
+                     (link.state['host'] and topology.get('mode') != 'server'))):
+            return failure('اربط جهازك من إعدادات الكاشير للوصول إلى بيانات المحل.', 403)
         if not link.restored and link.state['host'] and link.licensed():
             with link.lock:
                 if not link.restored:
@@ -425,6 +452,8 @@ def install_cashier_network(app):
                 result.update(host=state['host'], name=state['name'], listening=link.server is not None)
             if CONNECT in permissions:
                 result['upstream'] = peer['name'] if peer else None
+                result['legacy_upstream'] = (not state['managed'] and
+                    (app.config.get('TOPOLOGY') or {}).get('mode') == 'terminal')
             return jsonify(result)
         body = request.get_json(silent=True) or {}
         action = body.get('action') if isinstance(body, dict) else None
