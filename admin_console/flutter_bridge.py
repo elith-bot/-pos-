@@ -1,4 +1,6 @@
 """Vendor Flutter console and authenticated bridge to the Windows build tools."""
+import argparse
+from getpass import getpass
 import hashlib
 import hmac
 import json
@@ -12,14 +14,16 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from contextlib import closing, ExitStack
 from urllib.error import URLError
 
-from flask import Flask, jsonify, redirect, request, send_from_directory, url_for
+from flask import Flask, jsonify, redirect, request, send_from_directory, session, url_for
 from cryptography.hazmat.primitives import serialization
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from waitress import create_server
+from werkzeug.security import check_password_hash, generate_password_hash
 
 FROZEN = getattr(sys, 'frozen', False)
 ROOT = Path(sys.executable).resolve().parent / 'build-kit' if FROZEN else Path(__file__).resolve().parents[1]
@@ -36,8 +40,29 @@ from service import create_edition, issue_license, validate_roles
 from system_settings import PRESETS, TAB_LABELS, preset, validate_settings
 
 
+def web_credentials(data, replace=False):
+    with closing(sqlite3.connect(data / 'admin-login.sqlite3')) as db, db:
+        db.execute('''CREATE TABLE IF NOT EXISTS admin_login
+            (id INTEGER PRIMARY KEY CHECK(id = 1), username TEXT NOT NULL, password_hash TEXT NOT NULL)''')
+        saved = db.execute('SELECT username, password_hash FROM admin_login WHERE id = 1').fetchone()
+        if saved and not replace:
+            return saved
+        if not sys.stdin.isatty():
+            raise RuntimeError('Run local web setup from an interactive terminal.')
+        username = input('Admin username: ').strip()
+        password = getpass('Admin password (at least 12 characters): ')
+        if not 1 <= len(username) <= 100 or not 12 <= len(password) <= 256:
+            raise ValueError('Enter a username and a password of 12 to 256 characters.')
+        if password != getpass('Confirm admin password: '):
+            raise ValueError('Passwords do not match.')
+        saved = (username, generate_password_hash(password))
+        db.execute('INSERT OR REPLACE INTO admin_login VALUES (1, ?, ?)', saved)
+        return saved
+
+
 def create_bridge(root, data, token, web_root=None, key_provider=None, *,
-                  download_exports=False, request_relay=relay_call, relay_settings=None):
+                  download_exports=False, request_relay=relay_call, relay_settings=None,
+                  credentials=None):
     data.mkdir(parents=True, exist_ok=True)
     editions = data / 'editions'
     editions.mkdir(exist_ok=True)
@@ -46,7 +71,10 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
         db.execute('''CREATE TABLE IF NOT EXISTS customers
             (id TEXT PRIMARY KEY, profile TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)''')
     app = Flask(__name__)
-    app.config['MAX_CONTENT_LENGTH'] = 150000
+    app.config.update(MAX_CONTENT_LENGTH=150000, SECRET_KEY=token,
+                      SESSION_COOKIE_NAME='pos_admin_session', SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_PATH='/admin-api', SESSION_COOKIE_SAMESITE='Strict',
+                      PERMANENT_SESSION_LIFETIME=12 * 3600)
     download_grant = URLSafeTimedSerializer(token, salt='pos-admin-export')
     download_cookie = 'pos_installer'
     download_expiry = 300
@@ -138,9 +166,56 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             raise ValueError('خدمة التفعيل غير مهيأة لهذه النسخة.')
         return request_relay(config['url'], '/v1/admin/' + action, body, relay_token)
 
+    @app.get('/admin-api/login-mode')
+    def login_mode():
+        return jsonify(password_login=credentials is not None, signed_in=bool(session.get('admin')))
+
+    if credentials is not None:
+        login_attempts = {}
+        login_lock = threading.Lock()
+        username, password_hash = credentials
+
+        @app.post('/admin-api/login')
+        def login():
+            info = request.get_json(silent=True)
+            if not isinstance(info, dict):
+                return jsonify(message='أدخل اسم المستخدم وكلمة المرور.'), 400
+            name, password = info.get('username'), info.get('password')
+            if not (isinstance(name, str) and isinstance(password, str) and
+                    1 <= len(name.strip()) <= 100 and 1 <= len(password) <= 256):
+                return jsonify(message='أدخل اسم المستخدم وكلمة المرور.'), 400
+            address = request.remote_addr
+            with login_lock:
+                now = time.monotonic()
+                for expired in [ip for ip, (_, until) in login_attempts.items() if now >= until]:
+                    del login_attempts[expired]
+                count, until = login_attempts.get(address, (0, now + 60))
+                if count >= 8:
+                    return jsonify(message='محاولات دخول كثيرة. جرّب بعد دقيقة.'), 429
+                login_attempts[address] = (count + 1, until)
+            valid_password = check_password_hash(password_hash, password)
+            if not valid_password or not hmac.compare_digest(name.strip().encode(), username.encode()):
+                return jsonify(message='اسم المستخدم أو كلمة المرور غير صحيحة.'), 401
+            with login_lock:
+                login_attempts.pop(address, None)
+            session.clear()
+            session['admin'] = True
+            return jsonify(ok=True)
+
+        @app.post('/admin-api/logout')
+        def logout():
+            session.clear()
+            return jsonify(ok=True)
+
     @app.before_request
     def protect():
-        if request.path.startswith('/admin-api/'):
+        if request.path.startswith('/admin-api/') and request.endpoint not in ('login_mode', 'login'):
+            if credentials is not None:
+                if not session.get('admin'):
+                    return jsonify(message='سجّل الدخول إلى لوحة الأدمن.'), 401
+                if request.method not in ('GET', 'HEAD') and not request.is_json:
+                    return jsonify(message='صيغة الطلب غير صالحة.'), 415
+                return None
             auth = request.headers.get('Authorization', '')
             if (download_exports and request.endpoint == 'download_export' and
                     request.method == 'POST' and not auth):
@@ -403,23 +478,44 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--web', action='store_true', help='Serve the local browser admin.')
+    parser.add_argument('--host', default='127.0.0.1', help='Listen address for --web.')
+    parser.add_argument('--port', type=int, default=8093, help='Listen port for --web.')
+    parser.add_argument('--reset-login', action='store_true', help='Replace the saved local web login.')
+    args = parser.parse_args()
+    if args.reset_login and not args.web:
+        parser.error('--reset-login requires --web.')
     bundle = Path(sys._MEIPASS) if FROZEN else ROOT / 'release-build' / 'flutter-admin'
     data = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'POS Admin'
     web_token = os.environ.get('POS_ADMIN_WEB_TOKEN', '')
-    token = web_token or secrets.token_urlsafe(48)
+    token = secrets.token_urlsafe(48) if args.web else web_token or secrets.token_urlsafe(48)
     host = '127.0.0.1'
-    if web_token and len(web_token) < 32:
+    if not args.web and web_token and len(web_token) < 32:
         raise ValueError('POS_ADMIN_WEB_TOKEN must contain at least 32 characters.')
-    app = create_bridge(ROOT, data, token, bundle / 'admin-web' if web_token else None)
+    web_enabled = args.web or bool(web_token)
+    web_root = bundle / 'admin-web' if web_enabled else None
+    if args.web and not (web_root / 'index.html').is_file():
+        parser.error('Build the Flutter admin web interface first.')
+    credentials = None
+    if args.web:
+        data.mkdir(parents=True, exist_ok=True)
+        credentials = web_credentials(data, replace=args.reset_login)
+    app = create_bridge(ROOT, data, token, web_root,
+                        download_exports=web_enabled, credentials=credentials)
     with ExitStack() as running:
         try:
             running.enter_context(serve_local(app.extensions['local_activation'], app.extensions['local_signing_key']()))
             app.config['LAN_ACTIVATION_ACTIVE'] = True
         except (OSError, ValueError, RuntimeError) as error:
             app.logger.warning('LAN activation unavailable: %s', type(error).__name__)
-        if web_token:
+        if web_enabled:
             from waitress import serve
-            serve(app, host=host, port=int(os.environ.get('POS_ADMIN_WEB_PORT', '8091')))
+            if args.web:
+                print(f'POS Admin: http://localhost:{args.port}/', flush=True)
+                serve(app, host=args.host, port=args.port)
+            else:
+                serve(app, host=host, port=int(os.environ.get('POS_ADMIN_WEB_PORT', '8091')))
             return
         server = create_server(app, host=host, port=0)
         running.callback(server.close)

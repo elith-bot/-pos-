@@ -10,10 +10,59 @@ from werkzeug.test import Client
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'admin_console'))
 from cloud_admin import create_cloud_app
+from flutter_bridge import create_bridge, web_credentials
 from license_protocol import check_binding, make_request, public_pem, verify, LicenseError
 
 
 class CloudAdminTests(unittest.TestCase):
+    def test_local_password_login_and_installer_download(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data = root / 'data'
+            data.mkdir()
+            password = 'local-test-password'
+            with (patch('flutter_bridge.sys.stdin.isatty', return_value=True),
+                  patch('builtins.input', return_value='مدير'),
+                  patch('flutter_bridge.getpass', side_effect=[password, password])):
+                credentials = web_credentials(data)
+            self.assertNotEqual(credentials[1], password)
+            self.assertEqual(web_credentials(data), credentials)
+            app = create_bridge(root, data, 'test-server-secret', download_exports=True,
+                                credentials=credentials)
+            client = app.test_client()
+            export_id = 'e' * 32
+            export_folder = data / 'exports' / export_id
+            export_folder.mkdir(parents=True)
+            content = b'MZlocal-test-installer'
+            (export_folder / 'Test-Setup.exe').write_bytes(content)
+            url = '/admin-api/exports/' + export_id
+            self.assertEqual(client.get('/admin-api/login-mode').json,
+                             {'password_login': True, 'signed_in': False})
+            self.assertEqual(client.get(url).status_code, 401)
+            self.assertEqual(client.get('/admin-api/customers', headers={
+                'Authorization': 'Bearer test-server-secret',
+            }).status_code, 401)
+            self.assertEqual(client.post('/admin-api/login', json={
+                'username': 'مدير', 'password': 'wrong',
+            }).status_code, 401)
+            login = client.post('/admin-api/login', json={'username': 'مدير', 'password': password})
+            self.assertEqual(login.status_code, 200)
+            self.assertIn('HttpOnly', login.headers['Set-Cookie'])
+            self.assertTrue(client.get('/admin-api/login-mode').json['signed_in'])
+            self.assertEqual(client.get('/admin-api/customers').status_code, 200)
+            with client.head(url) as metadata:
+                self.assertEqual(metadata.content_length, len(content))
+            with client.get(url) as download:
+                self.assertEqual(download.get_data(), content)
+            self.assertEqual(client.post('/admin-api/logout').status_code, 415)
+            self.assertEqual(client.post('/admin-api/logout', json={}).status_code, 200)
+            self.assertEqual(client.get(url).status_code, 401)
+            restarted = create_bridge(root, data, 'another-server-secret',
+                                      credentials=web_credentials(data)).test_client()
+            self.assertEqual(restarted.post('/admin-api/login', json={
+                'username': 'مدير', 'password': password,
+            }).status_code, 200)
+
     def test_export_and_online_approval_bind_the_customer_device(self):
         signer = rsa.generate_private_key(public_exponent=65537, key_size=3072)
         with tempfile.TemporaryDirectory() as temporary:

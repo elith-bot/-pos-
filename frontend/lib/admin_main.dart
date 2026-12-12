@@ -17,7 +17,8 @@ class VendorAdmin extends StatefulWidget {
 
 class _VendorAdminState extends State<VendorAdmin> {
   final client = http.Client();
-  final session = TextEditingController(text: adminSession);
+  final username = TextEditingController();
+  final password = TextEditingController();
   final requestCode = TextEditingController();
   List<Map<String, dynamic>> customers = [];
   List<Map<String, dynamic>> pending = [];
@@ -28,6 +29,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   bool loadingPending = false;
   Timer? pendingTimer;
   bool authenticated = false;
+  bool passwordLogin = adminSession.isEmpty;
   bool busy = false;
   bool showArchived = false;
   bool reuse = true;
@@ -40,7 +42,11 @@ class _VendorAdminState extends State<VendorAdmin> {
   @override
   void initState() {
     super.initState();
-    if (adminSession.isNotEmpty) unawaited(run(load));
+    if (adminSession.isNotEmpty) {
+      unawaited(run(load));
+    } else if (adminUrl.isNotEmpty) {
+      unawaited(run(checkLogin));
+    }
     pendingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (authenticated && section == 1 && !busy) unawaited(refreshPending());
     });
@@ -50,7 +56,8 @@ class _VendorAdminState extends State<VendorAdmin> {
   void dispose() {
     pendingTimer?.cancel();
     client.close();
-    session.dispose();
+    username.dispose();
+    password.dispose();
     requestCode.dispose();
     super.dispose();
   }
@@ -64,7 +71,12 @@ class _VendorAdminState extends State<VendorAdmin> {
       throw const FormatException('افتح لوحة الأدمن من ملف التشغيل.');
     }
     final req = http.Request(method, Uri.parse('$adminUrl/admin-api/$path'));
-    req.headers['Authorization'] = 'Bearer ${session.text.trim()}';
+    if (!passwordLogin) {
+      final token = adminSession.isNotEmpty
+          ? adminSession
+          : password.text.trim();
+      req.headers['Authorization'] = 'Bearer $token';
+    }
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.bodyBytes = utf8.encode(jsonEncode(body));
@@ -76,9 +88,53 @@ class _VendorAdminState extends State<VendorAdmin> {
     final data =
         jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
     if (response.statusCode >= 400) {
+      if (response.statusCode == 401 &&
+          authenticated &&
+          passwordLogin &&
+          mounted) {
+        clearLogin();
+      }
       throw FormatException('${data['message'] ?? 'تعذر إكمال العملية.'}');
     }
     return data;
+  }
+
+  Future<void> checkLogin() async {
+    final mode = await api('login-mode');
+    if (!mounted) return;
+    setState(() => passwordLogin = mode['password_login'] == true);
+    if (passwordLogin && mode['signed_in'] == true) await load();
+  }
+
+  Future<void> signIn() async {
+    if (passwordLogin) {
+      await api(
+        'login',
+        method: 'POST',
+        body: {'username': username.text.trim(), 'password': password.text},
+      );
+      if (!mounted) return;
+      password.clear();
+    }
+    await load();
+  }
+
+  void clearLogin() {
+    requestCode.clear();
+    setState(() {
+      authenticated = false;
+      customers = [];
+      pending = [];
+      result = null;
+      installerDownload = null;
+      license = null;
+      section = 0;
+    });
+  }
+
+  Future<void> signOut() async {
+    await api('logout', method: 'POST', body: {});
+    if (mounted) clearLogin();
   }
 
   Future<void> run(Future<void> Function() operation) async {
@@ -419,7 +475,16 @@ class _VendorAdminState extends State<VendorAdmin> {
         Directionality(textDirection: TextDirection.rtl, child: child!),
     home: Builder(
       builder: (context) => Scaffold(
-        appBar: AppBar(title: const Text('إدارة الكاشير')),
+        appBar: AppBar(
+          title: const Text('إدارة الكاشير'),
+          actions: [
+            if (authenticated && passwordLogin)
+              TextButton(
+                onPressed: busy ? null : () => run(signOut),
+                child: const Text('تسجيل الخروج'),
+              ),
+          ],
+        ),
         body: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
@@ -442,26 +507,49 @@ class _VendorAdminState extends State<VendorAdmin> {
                   SelectableText(result!),
                   if (installerDownload case final id?)
                     TextButton.icon(
-                      onPressed: busy ? null : () => run(() => downloadInstaller(
-                        id, session.text.trim(),
-                      )),
+                      onPressed: busy
+                          ? null
+                          : () => run(
+                              () => downloadInstaller(
+                                id,
+                                passwordLogin ? '' : password.text.trim(),
+                              ),
+                            ),
                       icon: const Icon(Icons.download),
                       label: const Text('تنزيل ملف التنصيب'),
                     ),
                   const SizedBox(height: 12),
                 ],
                 if (!authenticated) ...[
-                  TextField(
-                    controller: session,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'رمز دخول لوحة الأدمن',
+                  if (passwordLogin) ...[
+                    TextField(
+                      controller: username,
+                      enabled: !busy,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(
+                        labelText: 'اسم المستخدم',
+                      ),
                     ),
-                    onSubmitted: (_) => run(load),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    controller: password,
+                    enabled: !busy,
+                    obscureText: true,
+                    autofillHints: passwordLogin
+                        ? const [AutofillHints.password]
+                        : null,
+                    decoration: InputDecoration(
+                      labelText: passwordLogin
+                          ? 'كلمة المرور'
+                          : 'رمز دخول لوحة الأدمن',
+                    ),
+                    onSubmitted: (_) => run(signIn),
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: busy ? null : () => run(load),
+                    onPressed: busy ? null : () => run(signIn),
                     child: const Text('دخول'),
                   ),
                 ] else ...[
