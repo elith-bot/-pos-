@@ -36,7 +36,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   String? error;
   String? license;
   String? result;
-  String? installerDownload;
+  ({String id, String filename})? installerDownload;
   int section = 0;
 
   @override
@@ -276,8 +276,8 @@ class _VendorAdminState extends State<VendorAdmin> {
       setState(() {
         if (data['download_id'] case final String id) {
           final filename = data['filename'] as String;
-          installerDownload = id;
-          result = filename;
+          installerDownload = (id: id, filename: filename);
+          result = null;
         } else {
           result = 'ملف التنصيب على جهاز الأدمن\n${data['file']}';
         }
@@ -505,19 +505,23 @@ class _VendorAdminState extends State<VendorAdmin> {
                   ),
                 if (result != null) ...[
                   SelectableText(result!),
-                  if (installerDownload case final id?)
-                    TextButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () => run(
-                              () => downloadInstaller(
-                                id,
-                                passwordLogin ? '' : password.text.trim(),
-                              ),
+                  const SizedBox(height: 12),
+                ],
+                if (installerDownload case final installer?) ...[
+                  SelectableText(installer.filename),
+                  TextButton.icon(
+                    onPressed: busy
+                        ? null
+                        : () => run(
+                            () => downloadInstaller(
+                              installer.id,
+                              installer.filename,
+                              passwordLogin ? '' : password.text.trim(),
                             ),
-                      icon: const Icon(Icons.download),
-                      label: const Text('تنزيل ملف التنصيب'),
-                    ),
+                          ),
+                    icon: const Icon(Icons.download),
+                    label: const Text('تنزيل ملف التنصيب'),
+                  ),
                   const SizedBox(height: 12),
                 ],
                 if (!authenticated) ...[

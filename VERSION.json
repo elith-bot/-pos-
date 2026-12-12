@@ -1,6 +1,6 @@
 {
-  "version": "1.31.0",
-  "step": 55,
-  "slug": "admin-password-login",
-  "description_ar": "دخول لوحة الأدمن المحلية باسم مستخدم وكلمة مرور"
+  "version": "1.31.1",
+  "step": 56,
+  "slug": "chrome-installer-download",
+  "description_ar": "تصحيح حفظ ملف التنصيب في المتصفح"
 }
