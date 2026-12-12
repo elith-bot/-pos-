@@ -19,25 +19,25 @@ class _VendorAdminState extends State<VendorAdmin> {
   final client = http.Client();
   final username = TextEditingController();
   final password = TextEditingController();
-  final requestCode = TextEditingController();
+  final openCustomers = <String>{};
+  final exportDetails = <String, Map<String, dynamic>>{};
+  final activationNotices = <String, String>{};
+  final licenses = <String, String>{};
   List<Map<String, dynamic>> customers = [];
   List<Map<String, dynamic>> pending = [];
   List<String> versions = [];
   Map<String, dynamic> activity = {};
   bool relayReady = false;
-  bool lanReady = false;
   bool loadingPending = false;
+  bool loadingExports = false;
+  bool customerExports = false;
   Timer? pendingTimer;
+  Timer? exportTimer;
   bool authenticated = false;
   bool passwordLogin = adminSession.isEmpty;
   bool busy = false;
   bool showArchived = false;
-  bool reuse = true;
   String? error;
-  String? license;
-  String? result;
-  ({String id, String filename})? installerDownload;
-  int section = 0;
 
   @override
   void initState() {
@@ -48,17 +48,22 @@ class _VendorAdminState extends State<VendorAdmin> {
       unawaited(run(checkLogin));
     }
     pendingTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (authenticated && section == 1 && !busy) unawaited(refreshPending());
+      if (authenticated) unawaited(refreshPending());
+    });
+    exportTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (authenticated && customerExports && openCustomers.isNotEmpty) {
+        unawaited(refreshExports());
+      }
     });
   }
 
   @override
   void dispose() {
     pendingTimer?.cancel();
+    exportTimer?.cancel();
     client.close();
     username.dispose();
     password.dispose();
-    requestCode.dispose();
     super.dispose();
   }
 
@@ -120,15 +125,14 @@ class _VendorAdminState extends State<VendorAdmin> {
   }
 
   void clearLogin() {
-    requestCode.clear();
     setState(() {
       authenticated = false;
       customers = [];
       pending = [];
-      result = null;
-      installerDownload = null;
-      license = null;
-      section = 0;
+      openCustomers.clear();
+      exportDetails.clear();
+      licenses.clear();
+      activationNotices.clear();
     });
   }
 
@@ -166,16 +170,36 @@ class _VendorAdminState extends State<VendorAdmin> {
       versions = List<String>.from(data['versions'] as List);
       activity = Map<String, dynamic>.from(data['activity'] as Map? ?? {});
       relayReady = data['online'] == true;
+      customerExports = data['customer_exports'] == true;
     });
+    await refreshPending();
   }
 
   Future<void> loadPending() async {
     final data = await api('pending');
-    if (mounted)
+    if (mounted && authenticated)
       setState(() {
         pending = List<Map<String, dynamic>>.from(data['requests'] as List);
-        lanReady = data['lan'] == true;
       });
+  }
+
+  Future<void> loadExports(String identity) async {
+    final data = await api('customers/$identity/exports');
+    if (mounted && authenticated) {
+      setState(() => exportDetails[identity] = data);
+    }
+  }
+
+  Future<void> refreshExports() async {
+    if (loadingExports) return;
+    loadingExports = true;
+    try {
+      await Future.wait(openCustomers.toList().map(loadExports));
+    } catch (_) {
+      // Keep the last reported build state until the server is available.
+    } finally {
+      loadingExports = false;
+    }
   }
 
   Future<void> refreshPending() async {
@@ -266,22 +290,12 @@ class _VendorAdminState extends State<VendorAdmin> {
     );
     if (version == null || !mounted) return;
     await run(() async {
-      setState(() => installerDownload = null);
-      final data = await api(
+      await api(
         'customers/${item['id']}/export',
         method: 'POST',
-        body: {'version': version},
+        body: {'version': version, 'background': true},
       );
-      if (!mounted) return;
-      setState(() {
-        if (data['download_id'] case final String id) {
-          final filename = data['filename'] as String;
-          installerDownload = (id: id, filename: filename);
-          result = null;
-        } else {
-          result = 'ملف التنصيب على جهاز الأدمن\n${data['file']}';
-        }
-      });
+      await loadExports(item['id'] as String);
     });
   }
 
@@ -294,12 +308,18 @@ class _VendorAdminState extends State<VendorAdmin> {
     await load();
   });
 
-  Future<void> issue({Map<String, dynamic>? item}) => run(() async {
+  Future<void> issue(
+    String identity, {
+    Map<String, dynamic>? item,
+    String? code,
+    bool reuse = true,
+  }) => run(() async {
     final data = await api(
       'activation',
       method: 'POST',
       body: {
-        'request': item?['request'] ?? requestCode.text.trim(),
+        'customer_id': identity,
+        'request': item?['request'] ?? code,
         'reuse': reuse,
         'online': item != null && item['source'] != 'lan',
         if (item?['source'] == 'lan') 'local_id': item!['id'],
@@ -307,11 +327,60 @@ class _VendorAdminState extends State<VendorAdmin> {
     );
     if (!mounted) return;
     setState(() {
-      license = item == null ? data['token'] as String : null;
-      result = item == null ? null : 'تم إرسال التفعيل إلى جهاز الزبون.';
+      if (item == null) {
+        licenses[identity] = data['token'] as String;
+      } else {
+        activationNotices[identity] = 'تم إرسال التفعيل إلى جهاز الزبون.';
+      }
     });
     if (item != null) await loadPending();
   });
+
+  Future<void> offlineActivation(BuildContext context, String identity) async {
+    var code = '';
+    var reuse = true;
+    final choice = await showDialog<({String code, bool reuse})>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('تفعيل يدوي'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                maxLines: 3,
+                textDirection: TextDirection.ltr,
+                decoration: const InputDecoration(labelText: 'كود طلب التفعيل'),
+                onChanged: (value) => update(() => code = value.trim()),
+              ),
+              SwitchListTile(
+                value: reuse,
+                title: const Text('إعادة استخدام رمز صالح لنفس الجهاز'),
+                onChanged: (value) => update(() => reuse = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: code.isEmpty
+                  ? null
+                  : () => Navigator.pop(dialogContext, (
+                      code: code,
+                      reuse: reuse,
+                    )),
+              child: const Text('إصدار رمز'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice != null && mounted)
+      await issue(identity, code: choice.code, reuse: choice.reuse);
+  }
 
   Widget customersPage(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -341,125 +410,227 @@ class _VendorAdminState extends State<VendorAdmin> {
         ],
       ),
       const SizedBox(height: 16),
+      if (customers.isEmpty) const Text('ماكو زبائن بعد.'),
       for (final item in customers.where(
         (item) => showArchived || item['archived'] != true,
       ))
-        Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${item['profile']['customer_name'] ?? item['profile']['name']}',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                Text(
-                  '${item['profile']['name']} · ${item['profile']['phone'] ?? ''}',
-                ),
-                for (final key in ['address', 'email', 'subscription', 'notes'])
-                  if ('${item['profile'][key] ?? ''}'.isNotEmpty)
-                    Text('${item['profile'][key]}'),
-                Text('المالك ${item['owner_name']} · ${item['owner_phone']}'),
-                if (item['archived'] == true) const Text('مؤرشف'),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (item['archived'] != true) ...[
-                      OutlinedButton(
-                        onPressed: busy
-                            ? null
-                            : () => customerForm(context, item),
-                        child: const Text('تعديل'),
-                      ),
-                      FilledButton.tonalIcon(
-                        onPressed: busy || versions.isEmpty
-                            ? null
-                            : () => export(context, item),
-                        icon: const Icon(Icons.archive_outlined),
-                        label: const Text('تصدير EXE'),
-                      ),
-                    ],
-                    TextButton(
-                      onPressed: busy ? null : () => archive(item),
-                      child: Text(
-                        item['archived'] == true ? 'استعادة' : 'أرشفة',
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
+        customerCard(context, item),
     ],
   );
 
-  Widget activationPage() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      TextField(
-        controller: requestCode,
-        maxLines: 3,
-        textDirection: TextDirection.ltr,
-        decoration: const InputDecoration(
-          labelText: 'كود طلب التفعيل الأوفلاين',
+  Widget customerCard(BuildContext context, Map<String, dynamic> item) {
+    final identity = item['id'] as String;
+    final archived = item['archived'] == true;
+    final requests = pending
+        .where((request) => request['edition'] == identity)
+        .toList();
+    final title =
+        '${item['profile']['customer_name'] ?? item['profile']['name']}';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ExpansionTile(
+        key: PageStorageKey(identity),
+        leading: const Icon(Icons.storefront_outlined),
+        title: Text(title, style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Text(
+          archived
+              ? 'مؤرشف'
+              : '${item['profile']['name']}${requests.isEmpty ? '' : ' • طلبات التفعيل (${requests.length})'}',
         ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: reuse,
-        title: const Text('إعادة استخدام رمز صالح لنفس الجهاز'),
-        subtitle: const Text('أطفئ الخيار لإصدار رمز جديد.'),
-        onChanged: busy ? null : (v) => setState(() => reuse = v),
-      ),
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: FilledButton(
-          onPressed: busy ? null : () => issue(),
-          child: const Text('إصدار رمز أوفلاين'),
-        ),
-      ),
-      if (license != null) ...[
-        SelectableText(license!, textDirection: TextDirection.ltr),
-        TextButton(
-          onPressed: () => Clipboard.setData(ClipboardData(text: license!)),
-          child: const Text('نسخ الرمز'),
-        ),
-      ],
-      const Divider(height: 44),
-      ...[
-        OutlinedButton.icon(
-          onPressed: busy ? null : () => run(loadPending),
-          icon: const Icon(Icons.refresh),
-          label: const Text('تحديث طلبات التفعيل'),
-        ),
-        Text(
-          lanReady
-              ? 'خدمة الشبكة المحلية جاهزة'
-              : 'خدمة الشبكة المحلية غير متاحة حالياً',
-        ),
-        for (final item in pending)
-          Card(
-            child: ListTile(
-              title: Text('${item['customer']}'),
-              subtitle: Text(
-                item['source'] == 'lan'
-                    ? 'الشبكة المحلية • معرّف الجهاز ${item['fingerprint']}'
-                    : 'الإنترنت • ${item['created_at']}',
+        onExpansionChanged: (open) {
+          if (open) {
+            openCustomers.add(identity);
+            if (customerExports) unawaited(refreshExports());
+          } else {
+            openCustomers.remove(identity);
+          }
+        },
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('المالك ${item['owner_name']} · ${item['owner_phone']}'),
+          for (final key in [
+            'phone',
+            'address',
+            'email',
+            'subscription',
+            'notes',
+          ])
+            if ('${item['profile'][key] ?? ''}'.isNotEmpty)
+              Text('${item['profile'][key]}'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (!archived)
+                OutlinedButton(
+                  onPressed: busy ? null : () => customerForm(context, item),
+                  child: const Text('تعديل'),
+                ),
+              TextButton(
+                onPressed: busy ? null : () => archive(item),
+                child: Text(archived ? 'استعادة' : 'أرشفة'),
               ),
-              trailing: FilledButton(
-                onPressed: busy ? null : () => issue(item: item),
-                child: const Text('موافقة'),
-              ),
+            ],
+          ),
+          const Divider(height: 24),
+          exportPanel(context, item, identity, archived),
+          if (!archived) ...[
+            const Divider(height: 24),
+            activationPanel(context, identity, requests),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget exportPanel(
+    BuildContext context,
+    Map<String, dynamic> item,
+    String identity,
+    bool archived,
+  ) {
+    final details = exportDetails[identity];
+    final job = details?['job'] as Map? ?? {};
+    final working = job['status'] == 'running';
+    final step = job['step'] as int? ?? 0;
+    const stages = [
+      'تهيئة ملفات الزبون',
+      'ترجمة الباك إند',
+      'تجميع ملفات ويندوز',
+      'التحقق من ملفات النسخة',
+      'ضغط ملف التنصيب',
+    ];
+    final files = details?['exports'] as List? ?? [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              'ملفات التنصيب',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
+            if (!archived)
+              FilledButton.tonalIcon(
+                onPressed:
+                    busy || working || versions.isEmpty || !customerExports
+                    ? null
+                    : () => export(context, item),
+                icon: const Icon(Icons.archive_outlined),
+                label: const Text('تصدير EXE'),
+              ),
+          ],
+        ),
+        if (working) ...[
+          const SizedBox(height: 8),
+          Text(
+            '${job['version']} • ${step == 1 && versions.isNotEmpty && job['version'] != versions.first ? 'بناء الإصدار السابق' : stages[step]}',
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(value: step / stages.length),
+          const SizedBox(height: 4),
+          Text('اكتملت $step من ${stages.length} مراحل'),
+        ],
+        if (job['status'] == 'failed')
+          Text(
+            '${job['message']}',
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (customerExports && details != null && !working && files.isEmpty)
+          const Text('ماكو ملف تنصيب محفوظ لهذا الزبون.'),
+        for (final file in files)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.description_outlined),
+            title: Text('${file['filename']}'),
+            subtitle: Text(
+              [
+                if (file['version'] != null) 'v${file['version']}',
+                MaterialLocalizations.of(context).formatCompactDate(
+                  DateTime.fromMillisecondsSinceEpoch(
+                    (file['created_at'] as int) * 1000,
+                  ),
+                ),
+                if (file['file'] != null) '${file['file']}',
+              ].join(' · '),
+            ),
+            trailing: file['download_id'] is String
+                ? IconButton(
+                    tooltip: 'تنزيل ملف التنصيب',
+                    icon: const Icon(Icons.download),
+                    onPressed: busy
+                        ? null
+                        : () => run(
+                            () => downloadInstaller(
+                              file['download_id'] as String,
+                              file['filename'] as String,
+                              passwordLogin ? '' : password.text.trim(),
+                            ),
+                          ),
+                  )
+                : null,
           ),
       ],
-    ],
-  );
+    );
+  }
+
+  Widget activationPanel(
+    BuildContext context,
+    String identity,
+    List<Map<String, dynamic>> requests,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text('التفعيل', style: Theme.of(context).textTheme.titleMedium),
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => offlineActivation(context, identity),
+              child: const Text('تفعيل يدوي'),
+            ),
+          ],
+        ),
+        if (requests.isEmpty) const Text('ماكو طلب تفعيل بانتظار الموافقة.'),
+        for (final request in requests)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              request['source'] == 'lan'
+                  ? 'طلب من الشبكة المحلية'
+                  : 'طلب أونلاين',
+            ),
+            subtitle: Text(
+              request['source'] == 'lan'
+                  ? 'معرّف الجهاز ${request['fingerprint']}'
+                  : '${request['created_at']}',
+            ),
+            trailing: FilledButton(
+              onPressed: busy ? null : () => issue(identity, item: request),
+              child: const Text('موافقة'),
+            ),
+          ),
+        if (activationNotices[identity] case final notice?) Text(notice),
+        if (licenses[identity] case final license?) ...[
+          SelectableText(license, textDirection: TextDirection.ltr),
+          TextButton(
+            onPressed: () => Clipboard.setData(ClipboardData(text: license)),
+            child: const Text('نسخ الرمز'),
+          ),
+        ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -503,27 +674,6 @@ class _VendorAdminState extends State<VendorAdmin> {
                       ),
                     ),
                   ),
-                if (result != null) ...[
-                  SelectableText(result!),
-                  const SizedBox(height: 12),
-                ],
-                if (installerDownload case final installer?) ...[
-                  SelectableText(installer.filename),
-                  TextButton.icon(
-                    onPressed: busy
-                        ? null
-                        : () => run(
-                            () => downloadInstaller(
-                              installer.id,
-                              installer.filename,
-                              passwordLogin ? '' : password.text.trim(),
-                            ),
-                          ),
-                    icon: const Icon(Icons.download),
-                    label: const Text('تنزيل ملف التنصيب'),
-                  ),
-                  const SizedBox(height: 12),
-                ],
                 if (!authenticated) ...[
                   if (passwordLogin) ...[
                     TextField(
@@ -557,30 +707,11 @@ class _VendorAdminState extends State<VendorAdmin> {
                     child: const Text('دخول'),
                   ),
                 ] else ...[
-                  SegmentedButton<int>(
-                    segments: const [
-                      ButtonSegment(
-                        value: 0,
-                        icon: Icon(Icons.people_outline),
-                        label: Text('الزبائن'),
-                      ),
-                      ButtonSegment(
-                        value: 1,
-                        icon: Icon(Icons.verified_user_outlined),
-                        label: Text('التفعيل'),
-                      ),
-                    ],
-                    selected: {section},
-                    onSelectionChanged: (value) {
-                      setState(() => section = value.first);
-                      if (section == 1) unawaited(refreshPending());
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  if (section == 0)
-                    customersPage(context)
-                  else
-                    activationPage(),
+                  if (!customerExports)
+                    const Text(
+                      'أعد تشغيل سيرفر الأدمن لتظهر ملفات التنصيب وتحديثات التصدير.',
+                    ),
+                  customersPage(context),
                 ],
               ],
             ),

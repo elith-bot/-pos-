@@ -60,6 +60,29 @@ def web_credentials(data, replace=False):
         return saved
 
 
+def follow_build_log(path, done, progress):
+    with path.open(encoding='utf-8', errors='replace') as log:
+        pending = ''
+        while True:
+            finished = done.is_set()
+            pending += log.read()
+            lines = pending.split('\n')
+            pending = lines.pop()
+            if finished and pending:
+                lines.append(pending)
+            for line in lines:
+                if marker := re.fullmatch(r'POS_EXPORT_STEP ([1-4])', line):
+                    progress(int(marker[1]))
+                elif sys.stdout is not None:
+                    try:
+                        print(line, flush=True)
+                    except UnicodeEncodeError:
+                        print(line.encode('ascii', 'replace').decode(), flush=True)
+            if finished:
+                break
+            done.wait(0.2)
+
+
 def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                   download_exports=False, request_relay=relay_call, relay_settings=None,
                   credentials=None):
@@ -67,9 +90,25 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
     editions = data / 'editions'
     editions.mkdir(exist_ok=True)
     database = data / 'customer-catalog.sqlite3'
+    log = data / 'last-flutter-build.log'
     with closing(sqlite3.connect(database)) as db, db:
         db.execute('''CREATE TABLE IF NOT EXISTS customers
             (id TEXT PRIMARY KEY, profile TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)''')
+        db.execute('''CREATE TABLE IF NOT EXISTS customer_exports
+            (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, version TEXT, filename TEXT NOT NULL,
+             local_path TEXT, created_at INTEGER NOT NULL)''')
+        if download_exports and log.is_file():
+            previous_log = log.read_text(encoding='utf-8', errors='replace')
+            editions_in_log = set(re.findall(r'[\\/]release-build[\\/]([a-f0-9]{32})-[a-f0-9]{8}[\\/]', previous_log))
+            exports_in_log = set(re.findall(r'[\\/]exports[\\/]([a-f0-9]{32})[\\/]', previous_log))
+            if len(editions_in_log) == len(exports_in_log) == 1:
+                customer_id, previous_id = next(iter(editions_in_log)), next(iter(exports_in_log))
+                if (editions / customer_id / 'deployment.pos').is_file():
+                    saved_files = list((data / 'exports' / previous_id).glob('*-Setup.exe'))
+                    if len(saved_files) == 1 and saved_files[0].is_file():
+                        saved = saved_files[0]
+                        db.execute('INSERT OR IGNORE INTO customer_exports VALUES (?, ?, ?, ?, ?, ?)',
+                                   (previous_id, customer_id, None, saved.name, None, int(saved.stat().st_mtime)))
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=150000, SECRET_KEY=token,
                       SESSION_COOKIE_NAME='pos_admin_session', SESSION_COOKIE_HTTPONLY=True,
@@ -79,6 +118,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
     download_cookie = 'pos_installer'
     download_expiry = 300
     build_lock = threading.Lock()
+    export_jobs = {}
+    jobs_lock = threading.Lock()
     sign_lock = threading.Lock()
     key_provider = key_provider or (lambda: managed_key(data))
     online_url, relay_token = relay_settings or (
@@ -268,7 +309,20 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                                      tabs=[dict(id=k, label=v) for k, v in TAB_LABELS.items()],
                                      role_groups=[dict(label=k, permissions=v) for k, v in GROUPS.items()],
                                      roles=default_roles),
-                       online=bool(online_url and relay_token))
+                       online=bool(online_url and relay_token), customer_exports=True)
+
+    @app.get('/admin-api/customers/<identity>/exports')
+    def customer_exports(identity):
+        folder_for(identity)
+        with closing(sqlite3.connect(database)) as db:
+            rows = db.execute('''SELECT id, version, filename, local_path, created_at FROM customer_exports
+                WHERE customer_id = ? AND (local_path IS NULL) = ?
+                ORDER BY created_at DESC, rowid DESC''', (identity, download_exports)).fetchall()
+        with jobs_lock:
+            job = export_jobs.get(identity, {}).copy()
+        return jsonify(exports=[dict(download_id=None if path else export_id, version=version,
+                                     filename=filename, file=path, created_at=created)
+                                for export_id, version, filename, path, created in rows], job=job)
 
     @app.post('/admin-api/customers')
     def create_customer():
@@ -319,17 +373,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                        (identity, json.dumps(edition['customer'], ensure_ascii=False), int(archived)))
         return jsonify(ok=True)
 
-    @app.post('/admin-api/customers/<identity>/export')
-    def export_customer(identity):
-        profile = active_profile(identity)
-        info = request.get_json() or {}
-        catalog = release_catalog()
-        version = info.get('version') or next(iter(catalog), None)
-        if version not in catalog:
-            raise ValueError('الإصدار المختار غير موجود في حزمة البناء.')
-        folder = folder_for(identity)
-        if not build_lock.acquire(blocking=False):
-            return jsonify(message='يوجد تصدير جارٍ.'), 409
+    def build_export(folder, profile, catalog, version, progress):
+        identity = folder.name
         try:
             with sign_lock:
                 key = key_provider()
@@ -380,14 +425,18 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                 command = [python, str(kit / 'packaging/build_customer.py'), str(work)]
                 if kit == root:
                     command.extend(['--output-dir', str(export_dir)])
-                log = data / 'last-flutter-build.log'
+                progress(1)
                 with log.open('w', encoding='utf-8') as output:
+                    done = threading.Event()
+                    watcher = threading.Thread(target=follow_build_log, args=(log, done, progress), daemon=True)
+                    watcher.start()
                     try:
                         built = subprocess.run(command, cwd=kit, stdout=output, stderr=subprocess.STDOUT,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                             timeout=20 * 60 if download_exports else None, check=False)
-                    except subprocess.TimeoutExpired:
-                        return jsonify(message='تجاوز بناء النسخة الوقت المحدد.'), 504
+                    finally:
+                        done.set()
+                        watcher.join()
                 if built.returncode:
                     raise ValueError('تعذر بناء ملف التنصيب. راجع سجل البناء على جهاز الأدمن.')
                 result = export_dir / (name + '-Setup.exe')
@@ -397,11 +446,66 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                     shutil.copy2(installer, result)
                 if not result.is_file():
                     raise ValueError('لم يتم العثور على ملف التنصيب الناتج.')
+                with result.open('rb') as binary:
+                    if binary.read(2) != b'MZ' or result.stat().st_size <= 2:
+                        raise ValueError('ملف التنصيب غير مكتمل.')
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute('INSERT INTO customer_exports VALUES (?, ?, ?, ?, ?, ?)',
+                               (export_id, identity, version, result.name,
+                                None if download_exports else str(result), int(time.time())))
                 if download_exports:
-                    return jsonify(download_id=export_id, filename=result.name)
-                return jsonify(file=str(result))
-        finally:
+                    return dict(download_id=export_id, filename=result.name)
+                return dict(file=str(result))
+        except subprocess.TimeoutExpired as error:
+            raise TimeoutError('تجاوز بناء النسخة الوقت المحدد.') from error
+
+    @app.post('/admin-api/customers/<identity>/export')
+    def export_customer(identity):
+        profile = active_profile(identity)
+        info = request.get_json() or {}
+        catalog = release_catalog()
+        version = info.get('version') or next(iter(catalog), None)
+        if version not in catalog:
+            raise ValueError('الإصدار المختار غير موجود في حزمة البناء.')
+        folder = folder_for(identity)
+        if not build_lock.acquire(blocking=False):
+            return jsonify(message='يوجد تصدير جارٍ.'), 409
+        if info.get('background') is not True:
+            try:
+                return jsonify(build_export(folder, profile, catalog, version, lambda _: None))
+            except TimeoutError as error:
+                return jsonify(message=str(error)), 504
+            finally:
+                build_lock.release()
+
+        def update_job(**changes):
+            with jobs_lock:
+                export_jobs[identity].update(changes)
+
+        job = dict(status='running', step=0, version=version)
+        with jobs_lock:
+            export_jobs[identity] = job
+
+        def worker():
+            try:
+                result = build_export(folder, profile, catalog, version,
+                                      lambda step: update_job(step=step))
+                update_job(status='complete', step=5, **result)
+            except (OSError, ValueError) as error:
+                update_job(status='failed', message=str(error))
+            except Exception:
+                app.logger.exception('Customer export failed')
+                update_job(status='failed', message='تعذّر بناء ملف التنصيب. راجع سجل البناء.')
+            finally:
+                build_lock.release()
+
+        try:
+            threading.Thread(target=worker, daemon=True).start()
+        except RuntimeError:
             build_lock.release()
+            update_job(status='failed', message='تعذّر بدء التصدير.')
+            return jsonify(message='تعذّر بدء التصدير.'), 503
+        return jsonify(status='running', step=0, version=version), 202
 
     if download_exports:
         @app.route('/admin-api/exports/<export_id>', methods=['GET', 'POST'])
@@ -421,7 +525,13 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                                             max_age=download_expiry, path=path, httponly=True,
                                             secure=request.is_secure, samesite='Strict')
                         return response
-                    return send_from_directory(directory, installer.name, as_attachment=True)
+                    raw = request.headers.get('X-POS-Installer') == 'binary'
+                    response = send_from_directory(directory, installer.name,
+                                                   mimetype='application/octet-stream', as_attachment=not raw,
+                                                   conditional=not raw)
+                    if raw:
+                        response.headers.pop('Content-Disposition', None)
+                    return response
             return jsonify(message='ملف التنصيب غير موجود.'), 404
 
     @app.post('/admin-api/activation')
@@ -430,6 +540,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
         local_id = info.get('local_id')
         code = info.get('request') if local_id is None else local.request_for(local_id)
         identity = parse_request(code)
+        if 'customer_id' in info and info['customer_id'] != identity['edition_id']:
+            raise ValueError('طلب التفعيل يخص زبوناً آخر.')
         folder = folder_for(identity['edition_id'])
         active_profile(folder.name)
         with sign_lock:

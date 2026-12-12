@@ -9,7 +9,7 @@ String get adminSession => '';
 
 Future<void> downloadInstaller(String id, String filename, String token) async {
   final path = '/admin-api/exports/${Uri.encodeComponent(id)}';
-  final headers = web.Headers();
+  final headers = web.Headers()..set('X-POS-Installer', 'binary');
   if (token.isNotEmpty) headers.set('Authorization', 'Bearer $token');
   final response = await web.window
       .fetch(path.toJS, web.RequestInit(headers: headers))
@@ -21,7 +21,7 @@ Future<void> downloadInstaller(String id, String filename, String token) async {
     throw const FormatException('ملف التنصيب غير موجود. أعد تصدير النسخة.');
   }
   final size = int.tryParse(response.headers.get('Content-Length') ?? '');
-  if (!response.ok || (size != null && size <= 2)) {
+  if (response.status != 200 || (size != null && size <= 2)) {
     throw const FormatException(
       'تعذّر تنزيل ملف تنصيب مكتمل. أعد تصدير النسخة.',
     );

@@ -1,5 +1,7 @@
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -54,6 +56,9 @@ class CloudAdminTests(unittest.TestCase):
                 self.assertEqual(metadata.content_length, len(content))
             with client.get(url) as download:
                 self.assertEqual(download.get_data(), content)
+            with client.get(url, headers={'X-POS-Installer': 'binary'}) as download:
+                self.assertEqual(download.get_data(), content)
+                self.assertNotIn('Content-Disposition', download.headers)
             self.assertEqual(client.post('/admin-api/logout').status_code, 415)
             self.assertEqual(client.post('/admin-api/logout', json={}).status_code, 200)
             self.assertEqual(client.get(url).status_code, 401)
@@ -124,6 +129,48 @@ class CloudAdminTests(unittest.TestCase):
             saved_file.write_bytes(b'')
             self.assertEqual(client.head(url, headers=headers).status_code, 409)
 
+            building = threading.Event()
+            release_build = threading.Event()
+
+            def paused_build(command, **kwargs):
+                kwargs['stdout'].write('POS_EXPORT_STEP 2\n')
+                kwargs['stdout'].flush()
+                building.set()
+                if not release_build.wait(10):
+                    raise RuntimeError('The progress test did not release the build.')
+                return build(command, **kwargs)
+
+            history_url = f'/admin-api/customers/{identity}/exports'
+            with (
+                patch('flutter_bridge.validate_native_release'),
+                patch('flutter_bridge.application_name', return_value='Test'),
+                patch('flutter_bridge.subprocess.run', side_effect=paused_build),
+            ):
+                try:
+                    response = client.post(f'/admin-api/customers/{identity}/export',
+                                           headers=headers, json={'background': True})
+                    self.assertEqual(response.status_code, 202)
+                    self.assertTrue(building.wait(5))
+                    for _ in range(60):
+                        progress = client.get(history_url, headers=headers).json['job']
+                        if progress['step'] == 2:
+                            break
+                        time.sleep(0.05)
+                    self.assertEqual((progress['status'], progress['step']), ('running', 2))
+                finally:
+                    release_build.set()
+                for _ in range(100):
+                    history = client.get(history_url, headers=headers).json
+                    if history['job']['status'] == 'complete':
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(history['job']['status'], 'complete')
+                new_export = history['job']['download_id']
+                self.assertIn(new_export, [entry['download_id'] for entry in history['exports']])
+                restarted = Client(create_cloud_app(root, data, root, 'a' * 32, 'b' * 32,
+                                                    'https://activation.example.test'))
+                self.assertEqual(restarted.get(history_url, headers=headers).json['exports'], history['exports'])
+
             signed = (data / 'editions' / identity / 'deployment.pos').read_text()
             deployment = verify(signed, public_pem(signer), 'deployment')
             secret = deployment['activation_relay']['secret']
@@ -132,8 +179,11 @@ class CloudAdminTests(unittest.TestCase):
             self.assertEqual(client.post('/v1/device', json={'request': code}).status_code, 403)
             self.assertIsNone(client.post('/v1/device', headers=device, json={'request': code}).json['token'])
             self.assertEqual(client.get('/admin-api/pending', headers=headers).json['requests'][0]['request'], code)
+            self.assertEqual(client.post('/admin-api/activation', headers=headers, json={
+                'request': code, 'online': True, 'customer_id': 'e' * 32,
+            }).status_code, 400)
             issued = client.post('/admin-api/activation', headers=headers,
-                                 json={'request': code, 'online': True})
+                                 json={'request': code, 'online': True, 'customer_id': identity})
             self.assertEqual(issued.status_code, 200, issued.json)
             token = client.post('/v1/device', headers=device, json={'request': code}).json['token']
             self.assertEqual(token, issued.json['token'])

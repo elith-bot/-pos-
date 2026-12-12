@@ -1,6 +1,6 @@
 {
-  "version": "1.31.1",
-  "step": 56,
-  "slug": "chrome-installer-download",
-  "description_ar": "تصحيح حفظ ملف التنصيب في المتصفح"
+  "version": "1.32.0",
+  "step": 57,
+  "slug": "customer-export-activation",
+  "description_ar": "ملفات التنصيب وموافقات التفعيل داخل كارت الزبون"
 }

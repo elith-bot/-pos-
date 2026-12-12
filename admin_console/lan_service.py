@@ -46,6 +46,7 @@ class LocalRequests:
                 if len(self.items) >= 128:
                     raise ValueError('قائمة طلبات التفعيل ممتلئة.')
                 item = dict(id=secrets.token_hex(16), customer=customer, request=code,
+                            edition=identity['edition_id'],
                             created_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
                             fingerprint=identity['fingerprint'][-8:], token=None)
                 self.items[key] = item
@@ -57,7 +58,7 @@ class LocalRequests:
     def pending(self):
         with self.lock:
             self.prune()
-            return [{field: item[field] for field in ('id', 'customer', 'request', 'created_at', 'fingerprint')}
+            return [{field: item[field] for field in ('id', 'customer', 'request', 'created_at', 'fingerprint', 'edition')}
                     | {'source': 'lan'} for item in self.items.values() if item['token'] is None]
 
     def request_for(self, identity):

@@ -41,10 +41,12 @@ def build(edition, compiler=None, output_dir=None):
     # Public trust anchor is embedded in compiled Python bytecode, not loaded from an editable PEM.
     (work / 'trusted_license.py').write_text(f'PUBLIC_KEY = {public_key!r}\nEDITION_ID = {edition_id!r}\nAPP_NAME = {display_name!r}\n', encoding='utf-8')
     shutil.copyfile(ROOT / 'packaging' / 'customer_entry.py', work / 'customer_entry.py')
+    print('POS_EXPORT_STEP 1', flush=True)
     compiled, hidden_imports = compile_backend(work)
     (work/'trusted_license.py').rename(work/'trusted_license.py.source')
     env = dict(os.environ)
     env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'release-build' / 'tooling'), str(compiled), str(work)])
+    print('POS_EXPORT_STEP 2', flush=True)
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--uac-admin',
         '--name', 'POSCashier', '--exclude-module', 'tkinter', '--exclude-module', '_tkinter', '--distpath', str(work / 'dist'), '--workpath', str(work / 'build'), '--specpath', str(work),
         '--paths', str(compiled), '--paths', str(work),
@@ -54,6 +56,7 @@ def build(edition, compiler=None, output_dir=None):
         '--add-data', str(native_release) + ';native',
         '--add-data', str(ROOT / 'frontend' / 'assets' / 'fonts' / 'NotoSansArabic.ttf') + ';fonts',
         str(work / 'customer_entry.py')], check=True, env=env, cwd=ROOT)
+    print('POS_EXPORT_STEP 3', flush=True)
     from PyInstaller.archive.readers import CArchiveReader
     archive = CArchiveReader(str(work/'dist/POSCashier/POSCashier.exe'))
     pyz_name = next(name for name in archive.toc if name.endswith('.pyz'))
@@ -102,6 +105,7 @@ Name: "{{autodesktop}}\\{display_name}"; Filename: "{{app}}\\{display_name}.exe"
 [Run]
 Filename: "{{app}}\\{display_name}.exe"; Description: "تشغيل {display_name}"; Flags: nowait postinstall skipifsilent runascurrentuser
 ''', encoding='utf-8-sig')
+    print('POS_EXPORT_STEP 4', flush=True)
     subprocess.run([compiler, str(script)], check=True, cwd=ROOT)
     return output / f'{display_name}-Setup.exe'
 
