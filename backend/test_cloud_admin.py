@@ -40,7 +40,7 @@ class CloudAdminTests(unittest.TestCase):
             def build(command, **kwargs):
                 destination = Path(command[command.index('--output-dir') + 1])
                 destination.mkdir(parents=True)
-                (destination / 'Test-Setup.exe').write_bytes(b'installer')
+                (destination / 'Test-Setup.exe').write_bytes(b'MZinstaller')
                 return CompletedProcess(command, 0)
 
             with (
@@ -54,9 +54,26 @@ class CloudAdminTests(unittest.TestCase):
             self.assertNotIn('file', exported.json)
             url = '/admin-api/exports/' + exported.json['download_id']
             self.assertEqual(client.get(url).status_code, 401)
+            with client.head(url, headers=headers) as metadata:
+                self.assertEqual(metadata.status_code, 200)
+                self.assertEqual(metadata.headers['Content-Length'], '11')
+                self.assertEqual(metadata.get_data(), b'')
             with client.get(url, headers=headers) as download:
-                self.assertEqual(download.get_data(), b'installer')
+                self.assertEqual(download.get_data(), b'MZinstaller')
                 self.assertIn('attachment', download.headers['Content-Disposition'])
+            self.assertEqual(client.post(url, data={'download_token': 'incorrect'}).status_code, 401)
+            ticket = client.post(url, data={'download_token': 'a' * 32})
+            self.assertEqual(ticket.status_code, 303)
+            self.assertEqual(ticket.location, url)
+            self.assertIn('HttpOnly', ticket.headers['Set-Cookie'])
+            with client.get(ticket.location) as download:
+                self.assertEqual(download.get_data(), b'MZinstaller')
+                self.assertIn('attachment', download.headers['Content-Disposition'])
+            self.assertEqual(client.get('/admin-api/exports/' + 'e' * 32).status_code, 401)
+            self.assertEqual(client.get('/admin-api/customers').status_code, 401)
+            saved_file = data / 'exports' / exported.json['download_id'] / 'Test-Setup.exe'
+            saved_file.write_bytes(b'')
+            self.assertEqual(client.head(url, headers=headers).status_code, 409)
 
             signed = (data / 'editions' / identity / 'deployment.pos').read_text()
             deployment = verify(signed, public_pem(signer), 'deployment')

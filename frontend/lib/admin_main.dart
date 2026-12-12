@@ -34,7 +34,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   String? error;
   String? license;
   String? result;
-  ({String id, String filename})? installerDownload;
+  String? installerDownload;
   int section = 0;
 
   @override
@@ -220,7 +220,7 @@ class _VendorAdminState extends State<VendorAdmin> {
       setState(() {
         if (data['download_id'] case final String id) {
           final filename = data['filename'] as String;
-          installerDownload = (id: id, filename: filename);
+          installerDownload = id;
           result = filename;
         } else {
           result = 'ملف التنصيب على جهاز الأدمن\n${data['file']}';
@@ -440,10 +440,10 @@ class _VendorAdminState extends State<VendorAdmin> {
                   ),
                 if (result != null) ...[
                   SelectableText(result!),
-                  if (installerDownload case final installer?)
+                  if (installerDownload case final id?)
                     TextButton.icon(
                       onPressed: busy ? null : () => run(() => downloadInstaller(
-                        installer.id, installer.filename, session.text.trim(),
+                        id, session.text.trim(),
                       )),
                       icon: const Icon(Icons.download),
                       label: const Text('تنزيل ملف التنصيب'),

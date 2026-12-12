@@ -5,7 +5,7 @@ import 'package:file_selector/file_selector.dart';
 String get adminUrl => Platform.environment['POS_ADMIN_URL'] ?? '';
 String get adminSession => Platform.environment['POS_ADMIN_SESSION'] ?? '';
 
-Future<void> downloadInstaller(String id, String filename, String token) async {
+Future<void> downloadInstaller(String id, String token) async {
   throw UnsupportedError('افتح لوحة الأدمن بالمتصفح لتنزيل الملف.');
 }
 

@@ -16,8 +16,9 @@ import uuid
 from contextlib import closing, ExitStack
 from urllib.error import URLError
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, redirect, request, send_from_directory, url_for
 from cryptography.hazmat.primitives import serialization
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from waitress import create_server
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -46,6 +47,9 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             (id TEXT PRIMARY KEY, profile TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)''')
     app = Flask(__name__)
     app.config['MAX_CONTENT_LENGTH'] = 150000
+    download_grant = URLSafeTimedSerializer(token, salt='pos-admin-export')
+    download_cookie = 'pos_installer'
+    download_expiry = 300
     build_lock = threading.Lock()
     sign_lock = threading.Lock()
     key_provider = key_provider or (lambda: managed_key(data))
@@ -138,6 +142,18 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
     def protect():
         if request.path.startswith('/admin-api/'):
             auth = request.headers.get('Authorization', '')
+            if (download_exports and request.endpoint == 'download_export' and
+                    request.method == 'POST' and not auth):
+                auth = 'Bearer ' + request.form.get('download_token', '')
+            if (download_exports and request.endpoint == 'download_export' and
+                    request.method in ('GET', 'HEAD') and not auth):
+                grant = request.cookies.get(download_cookie)
+                if grant:
+                    try:
+                        if download_grant.loads(grant, max_age=download_expiry) == request.view_args['export_id']:
+                            return None
+                    except BadSignature:
+                        pass
             if not hmac.compare_digest(auth.encode(), ('Bearer ' + token).encode()):
                 return jsonify(message='رمز دخول لوحة الأدمن غير صالح.'), 401
 
@@ -313,13 +329,24 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             build_lock.release()
 
     if download_exports:
-        @app.get('/admin-api/exports/<export_id>')
+        @app.route('/admin-api/exports/<export_id>', methods=['GET', 'POST'])
         def download_export(export_id):
             if re.fullmatch(r'[a-f0-9]{32}', export_id):
                 directory = data / 'exports' / export_id
                 files = [p for p in directory.glob('*-Setup.exe') if p.is_file()]
                 if len(files) == 1:
-                    return send_from_directory(directory, files[0].name, as_attachment=True)
+                    installer = files[0]
+                    with installer.open('rb') as binary:
+                        if binary.read(2) != b'MZ' or installer.stat().st_size <= 2:
+                            return jsonify(message='ملف التنصيب غير مكتمل. أعد تصدير النسخة.'), 409
+                    if request.method == 'POST':
+                        path = url_for('download_export', export_id=export_id)
+                        response = redirect(path, 303)
+                        response.set_cookie(download_cookie, download_grant.dumps(export_id),
+                                            max_age=download_expiry, path=path, httponly=True,
+                                            secure=request.is_secure, samesite='Strict')
+                        return response
+                    return send_from_directory(directory, installer.name, as_attachment=True)
             return jsonify(message='ملف التنصيب غير موجود.'), 404
 
     @app.post('/admin-api/activation')

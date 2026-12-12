@@ -1,6 +1,6 @@
 {
-  "version": "1.30.0",
-  "step": 53,
-  "slug": "cloud-admin",
-  "description_ar": "تشغيل لوحة الأدمن في المتصفح وتجهيز التصدير والتفعيل السحابي"
+  "version": "1.30.1",
+  "step": 54,
+  "slug": "installer-download",
+  "description_ar": "إصلاح تنزيل ملف تنصيب الزبون من لوحة الأدمن"
 }
