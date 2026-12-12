@@ -34,6 +34,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   String? error;
   String? license;
   String? result;
+  ({String id, String filename})? installerDownload;
   int section = 0;
 
   @override
@@ -209,13 +210,22 @@ class _VendorAdminState extends State<VendorAdmin> {
     );
     if (version == null || !mounted) return;
     await run(() async {
+      setState(() => installerDownload = null);
       final data = await api(
         'customers/${item['id']}/export',
         method: 'POST',
         body: {'version': version},
       );
-      if (mounted)
-        setState(() => result = 'ملف التنصيب على جهاز الأدمن\n${data['file']}');
+      if (!mounted) return;
+      setState(() {
+        if (data['download_id'] case final String id) {
+          final filename = data['filename'] as String;
+          installerDownload = (id: id, filename: filename);
+          result = filename;
+        } else {
+          result = 'ملف التنصيب على جهاز الأدمن\n${data['file']}';
+        }
+      });
     });
   }
 
@@ -430,6 +440,14 @@ class _VendorAdminState extends State<VendorAdmin> {
                   ),
                 if (result != null) ...[
                   SelectableText(result!),
+                  if (installerDownload case final installer?)
+                    TextButton.icon(
+                      onPressed: busy ? null : () => run(() => downloadInstaller(
+                        installer.id, installer.filename, session.text.trim(),
+                      )),
+                      icon: const Icon(Icons.download),
+                      label: const Text('تنزيل ملف التنصيب'),
+                    ),
                   const SizedBox(height: 12),
                 ],
                 if (!authenticated) ...[

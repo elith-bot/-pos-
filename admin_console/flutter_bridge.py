@@ -35,7 +35,8 @@ from service import create_edition, issue_license, validate_roles
 from system_settings import PRESETS, TAB_LABELS, preset, validate_settings
 
 
-def create_bridge(root, data, token, web_root=None, key_provider=None):
+def create_bridge(root, data, token, web_root=None, key_provider=None, *,
+                  download_exports=False, request_relay=relay_call, relay_settings=None):
     data.mkdir(parents=True, exist_ok=True)
     editions = data / 'editions'
     editions.mkdir(exist_ok=True)
@@ -48,8 +49,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
     build_lock = threading.Lock()
     sign_lock = threading.Lock()
     key_provider = key_provider or (lambda: managed_key(data))
-    relay_token = os.environ.get('POS_RELAY_TOKEN', '')
-    online_url = os.environ.get('POS_RELAY_URL', '')
+    online_url, relay_token = relay_settings or (
+        os.environ.get('POS_RELAY_URL', ''), os.environ.get('POS_RELAY_TOKEN', ''))
     default_roles = [dict(id=k, name=v, permissions=sorted(DEFAULTS[k] & set(CAPABILITIES)))
                      for k, v in BUILTINS.items()]
 
@@ -131,7 +132,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
         config = edition.get('activation_relay')
         if not relay_token or not config:
             raise ValueError('خدمة التفعيل غير مهيأة لهذه النسخة.')
-        return relay_call(config['url'], '/v1/admin/' + action, body, relay_token)
+        return request_relay(config['url'], '/v1/admin/' + action, body, relay_token)
 
     @app.before_request
     def protect():
@@ -242,7 +243,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
             with sign_lock:
                 key = key_provider()
                 edition = payload(folder, key)
-                upgrade_online = ('activation_relay' not in edition and online_url and relay_token
+                upgrade_online = (not edition.get('activation_relay') and online_url and relay_token
                                   and catalog[version] == root)
                 if upgrade_online:
                     edition['activation_relay'] = {'url': relay_url(online_url),
@@ -282,15 +283,20 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                 else:
                     validate_native_release(root)
                 name = application_name(manifest)
-                export_dir = root / 'dist' / 'customers' / name / version / uuid.uuid4().hex[:12]
+                export_id = uuid.uuid4().hex
+                export_dir = (data / 'exports' / export_id if download_exports else
+                              root / 'dist' / 'customers' / name / version / export_id[:12])
                 command = [python, str(kit / 'packaging/build_customer.py'), str(work)]
                 if kit == root:
                     command.extend(['--output-dir', str(export_dir)])
                 log = data / 'last-flutter-build.log'
                 with log.open('w', encoding='utf-8') as output:
-                    built = subprocess.run(command,
-                        cwd=kit, stdout=output, stderr=subprocess.STDOUT,
-                        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), check=False)
+                    try:
+                        built = subprocess.run(command, cwd=kit, stdout=output, stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                            timeout=20 * 60 if download_exports else None, check=False)
+                    except subprocess.TimeoutExpired:
+                        return jsonify(message='تجاوز بناء النسخة الوقت المحدد.'), 504
                 if built.returncode:
                     raise ValueError('تعذر بناء ملف التنصيب. راجع سجل البناء على جهاز الأدمن.')
                 result = export_dir / (name + '-Setup.exe')
@@ -300,9 +306,21 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
                     shutil.copy2(installer, result)
                 if not result.is_file():
                     raise ValueError('لم يتم العثور على ملف التنصيب الناتج.')
+                if download_exports:
+                    return jsonify(download_id=export_id, filename=result.name)
                 return jsonify(file=str(result))
         finally:
             build_lock.release()
+
+    if download_exports:
+        @app.get('/admin-api/exports/<export_id>')
+        def download_export(export_id):
+            if re.fullmatch(r'[a-f0-9]{32}', export_id):
+                directory = data / 'exports' / export_id
+                files = [p for p in directory.glob('*-Setup.exe') if p.is_file()]
+                if len(files) == 1:
+                    return send_from_directory(directory, files[0].name, as_attachment=True)
+            return jsonify(message='ملف التنصيب غير موجود.'), 404
 
     @app.post('/admin-api/activation')
     def activation():
@@ -339,7 +357,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None):
         if not online_url or not relay_token:
             return jsonify(requests=requests, lan=app.config['LAN_ACTIVATION_ACTIVE'])
         try:
-            cloud = relay_call(online_url, '/v1/admin/pending', {}, relay_token).get('requests', [])
+            cloud = request_relay(online_url, '/v1/admin/pending', {}, relay_token).get('requests', [])
         except (OSError, ValueError):
             return jsonify(requests=requests, lan=app.config['LAN_ACTIVATION_ACTIVE'], cloud_unavailable=True)
         for item in cloud:

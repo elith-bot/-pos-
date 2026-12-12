@@ -1,0 +1,77 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives.asymmetric import rsa
+from werkzeug.test import Client
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'admin_console'))
+from cloud_admin import create_cloud_app
+from license_protocol import check_binding, make_request, public_pem, verify, LicenseError
+
+
+class CloudAdminTests(unittest.TestCase):
+    def test_export_and_online_approval_bind_the_customer_device(self):
+        signer = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'release'
+            root.mkdir()
+            (root / 'VERSION.json').write_text('{"version":"1.30.0","step":53}')
+            data = Path(temporary) / 'persistent'
+            (root / 'index.html').write_text('<h1>POSAdmin</h1>')
+            app = create_cloud_app(root, data, root, 'a' * 32, 'b' * 32,
+                                   'https://activation.example.test', key_provider=lambda: signer)
+            client = Client(app)
+            headers = {'Authorization': 'Bearer ' + 'a' * 32}
+            with client.get('/') as page:
+                self.assertEqual(page.get_data(), b'<h1>POSAdmin</h1>')
+            self.assertEqual(client.get('/admin-api/customers').status_code, 401)
+            self.assertEqual(client.post('/v1/admin/pending', headers=headers).status_code, 405)
+            created = client.post('/admin-api/customers', headers=headers, json={
+                'name': 'Test', 'customer_name': 'Test customer', 'owner_name': 'Owner',
+                'owner_phone': '07700000000', 'password': 'synthetic-password',
+            })
+            self.assertEqual(created.status_code, 201, created.json)
+            identity = created.json['id']
+
+            def build(command, **kwargs):
+                destination = Path(command[command.index('--output-dir') + 1])
+                destination.mkdir(parents=True)
+                (destination / 'Test-Setup.exe').write_bytes(b'installer')
+                return CompletedProcess(command, 0)
+
+            with (
+                patch('flutter_bridge.validate_native_release'),
+                patch('flutter_bridge.application_name', return_value='Test'),
+                patch('flutter_bridge.subprocess.run', side_effect=build),
+            ):
+                exported = client.post(f'/admin-api/customers/{identity}/export',
+                                       headers=headers, json={})
+            self.assertEqual(exported.status_code, 200, exported.json)
+            self.assertNotIn('file', exported.json)
+            url = '/admin-api/exports/' + exported.json['download_id']
+            self.assertEqual(client.get(url).status_code, 401)
+            with client.get(url, headers=headers) as download:
+                self.assertEqual(download.get_data(), b'installer')
+                self.assertIn('attachment', download.headers['Content-Disposition'])
+
+            signed = (data / 'editions' / identity / 'deployment.pos').read_text()
+            deployment = verify(signed, public_pem(signer), 'deployment')
+            secret = deployment['activation_relay']['secret']
+            device = {'Authorization': f'Bearer {secret}'}
+            code = make_request(identity, 'c' * 64)
+            self.assertEqual(client.post('/v1/device', json={'request': code}).status_code, 403)
+            self.assertIsNone(client.post('/v1/device', headers=device, json={'request': code}).json['token'])
+            self.assertEqual(client.get('/admin-api/pending', headers=headers).json['requests'][0]['request'], code)
+            issued = client.post('/admin-api/activation', headers=headers,
+                                 json={'request': code, 'online': True})
+            self.assertEqual(issued.status_code, 200, issued.json)
+            token = client.post('/v1/device', headers=device, json={'request': code}).json['token']
+            self.assertEqual(token, issued.json['token'])
+            claims = verify(token, public_pem(signer), 'license')
+            check_binding(claims, identity, 'c' * 64)
+            with self.assertRaises(LicenseError):
+                check_binding(claims, identity, 'd' * 64)

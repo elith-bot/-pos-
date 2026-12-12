@@ -1,6 +1,6 @@
 {
-  "version": "1.29.0",
-  "step": 52,
-  "slug": "pending-sales",
-  "description_ar": "حفظ البيع محلياً لحين تأكيد الكاشير الرئيسي"
+  "version": "1.30.0",
+  "step": 53,
+  "slug": "cloud-admin",
+  "description_ar": "تشغيل لوحة الأدمن في المتصفح وتجهيز التصدير والتفعيل السحابي"
 }
