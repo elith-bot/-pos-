@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,15 +70,16 @@ def validate_server_url(value, platforms):
         return ''
     try:
         parts = urlsplit(value)
-        if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None
+        authority = r'(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(?::[0-9]+)?'
+        if (parts.scheme not in ('http', 'https') or not re.fullmatch(authority, parts.netloc)
                 or parts.query or parts.fragment or parts.path or any(c.isspace() for c in value)
-                or '\\' in value or parts.port == 0):
+                or parts.port == 0):
             raise ValueError
     except ValueError:
         raise ValueError('أدخل أصل باك إند الكاشير، مثل http://192.168.1.10:5000.') from None
     if 'ios' in platforms and parts.scheme != 'https':
         raise ValueError('نسخة iOS تحتاج عنوان HTTPS صالحاً.')
-    return value
+    return f'{parts.scheme}://{parts.netloc}'
 
 
 def build(kit, platform, server_url, output):

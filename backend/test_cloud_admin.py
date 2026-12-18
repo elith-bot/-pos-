@@ -196,6 +196,10 @@ class CloudAdminTests(unittest.TestCase):
                     response = client.post(export_url, headers=headers, json={'platforms': platforms})
                     self.assertEqual(response.status_code, 400)
                 response = client.post(export_url, headers=headers, json={
+                    'platforms': ['web'], 'server_url': 'http://invalid_name',
+                })
+                self.assertEqual(response.status_code, 400)
+                response = client.post(export_url, headers=headers, json={
                     'platforms': ['web', 'linux'], 'server_url': 'http://192.168.1.10:5000',
                 })
                 self.assertEqual(response.status_code, 202, response.json)
