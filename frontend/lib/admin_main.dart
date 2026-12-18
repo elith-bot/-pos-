@@ -9,6 +9,15 @@ import 'admin_environment.dart';
 
 void main() => runApp(const VendorAdmin());
 
+const _platformNames = {
+  'windows': 'Windows',
+  'macos': 'macOS',
+  'linux': 'Linux',
+  'android': 'Android',
+  'ios': 'iOS',
+  'web': 'Web (Flutter)',
+};
+
 class VendorAdmin extends StatefulWidget {
   const VendorAdmin({super.key});
   @override
@@ -27,6 +36,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   List<Map<String, dynamic>> pending = [];
   List<String> versions = [];
   Map<String, dynamic> activity = {};
+  Map<String, dynamic> exportPlatforms = {};
   bool relayReady = false;
   bool loadingPending = false;
   bool loadingExports = false;
@@ -171,6 +181,9 @@ class _VendorAdminState extends State<VendorAdmin> {
       activity = Map<String, dynamic>.from(data['activity'] as Map? ?? {});
       relayReady = data['online'] == true;
       customerExports = data['customer_exports'] == true;
+      exportPlatforms = Map<String, dynamic>.from(
+        data['export_platforms'] as Map? ?? {},
+      );
     });
     await refreshPending();
   }
@@ -258,42 +271,131 @@ class _VendorAdminState extends State<VendorAdmin> {
   Future<void> export(BuildContext context, Map<String, dynamic> item) async {
     if (versions.isEmpty) return;
     var selected = versions.first;
-    final version = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('إصدار ملف التنصيب'),
-        content: DropdownButtonFormField<String>(
-          initialValue: selected,
-          isExpanded: true,
-          items: [
-            for (final version in versions)
-              DropdownMenuItem(
-                value: version,
-                child: Text(
-                  version == versions.first ? '$version (الأحدث)' : version,
+    String serverUrl = '';
+    var platforms = <String>{};
+    Map availability() =>
+        exportPlatforms[selected] as Map? ?? {'windows': null};
+    if (availability().containsKey('windows') &&
+        availability()['windows'] == null) {
+      platforms.add('windows');
+    }
+    final choice =
+        await showDialog<
+          ({String version, List<String> platforms, String serverUrl})
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (context, update) {
+              final available = availability();
+              final needsAddress = platforms.any(
+                (id) => id != 'windows' && id != 'web',
+              );
+              return AlertDialog(
+                title: const Text('تصدير نسخ الزبون'),
+                scrollable: true,
+                content: SizedBox(
+                  width: 430,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<String>(
+                        initialValue: selected,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'الإصدار'),
+                        items: [
+                          for (final version in versions)
+                            DropdownMenuItem(
+                              value: version,
+                              child: Text(version),
+                            ),
+                        ],
+                        onChanged: (value) => update(() {
+                          selected = value!;
+                          platforms = platforms
+                              .where(
+                                (id) =>
+                                    availability().containsKey(id) &&
+                                    availability()[id] == null,
+                              )
+                              .toSet();
+                        }),
+                      ),
+                      for (final entry in _platformNames.entries)
+                        if (available.containsKey(entry.key))
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: platforms.contains(entry.key),
+                            title: Text(entry.value),
+                            subtitle: available[entry.key] != null
+                                ? Text('${available[entry.key]}')
+                                : entry.key == 'android'
+                                ? const Text('APK للتثبيت التجريبي')
+                                : null,
+                            onChanged: available[entry.key] != null
+                                ? null
+                                : (checked) => update(() {
+                                    if (checked == true) {
+                                      platforms.add(entry.key);
+                                    } else {
+                                      platforms.remove(entry.key);
+                                    }
+                                  }),
+                          ),
+                      if (platforms.any((id) => id != 'windows'))
+                        TextFormField(
+                          initialValue: serverUrl,
+                          textDirection: TextDirection.ltr,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: 'عنوان باك إند الكاشير',
+                            hintText: 'http://192.168.1.10:5000',
+                            helperText: needsAddress
+                                ? 'مطلوب لتطبيقات الأجهزة.'
+                                : 'خليه فارغ إذا الويب والباك إند على نفس العنوان.',
+                            helperMaxLines: 2,
+                          ),
+                          onChanged: (value) => update(() => serverUrl = value),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
-          onChanged: (value) => selected = value!,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('إلغاء'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('إلغاء'),
+                  ),
+                  FilledButton(
+                    onPressed:
+                        platforms.isEmpty ||
+                            (needsAddress && serverUrl.trim().isEmpty)
+                        ? null
+                        : () => Navigator.pop(dialogContext, (
+                            version: selected,
+                            platforms: _platformNames.keys
+                                .where(platforms.contains)
+                                .toList(),
+                            serverUrl: serverUrl.trim(),
+                          )),
+                    child: const Text('تصدير'),
+                  ),
+                ],
+              );
+            },
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, selected),
-            child: const Text('تصدير'),
-          ),
-        ],
-      ),
-    );
-    if (version == null || !mounted) return;
+        );
+    if (choice == null || !mounted) return;
     await run(() async {
       await api(
         'customers/${item['id']}/export',
         method: 'POST',
-        body: {'version': version, 'background': true},
+        body: {
+          'version': choice.version,
+          'background': true,
+          if (exportPlatforms.isNotEmpty) ...{
+            'platforms': choice.platforms,
+            'server_url': choice.serverUrl,
+          },
+        },
       );
       await loadExports(item['id'] as String);
     });
@@ -493,6 +595,7 @@ class _VendorAdminState extends State<VendorAdmin> {
   ) {
     final details = exportDetails[identity];
     final job = details?['job'] as Map? ?? {};
+    final targets = job['targets'] as List? ?? const [];
     final working = job['status'] == 'running';
     final step = job['step'] as int? ?? 0;
     const stages = [
@@ -522,11 +625,11 @@ class _VendorAdminState extends State<VendorAdmin> {
                     ? null
                     : () => export(context, item),
                 icon: const Icon(Icons.archive_outlined),
-                label: const Text('تصدير EXE'),
+                label: const Text('تصدير نسخة'),
               ),
           ],
         ),
-        if (working) ...[
+        if (working && targets.isEmpty) ...[
           const SizedBox(height: 8),
           Text(
             '${job['version']} • ${step == 1 && versions.isNotEmpty && job['version'] != versions.first ? 'بناء الإصدار السابق' : stages[step]}',
@@ -536,7 +639,41 @@ class _VendorAdminState extends State<VendorAdmin> {
           const SizedBox(height: 4),
           Text('اكتملت $step من ${stages.length} مراحل'),
         ],
-        if (job['status'] == 'failed')
+        for (final target in targets)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              _platformNames[target['platform']] ?? '${target['platform']}',
+            ),
+            subtitle: switch (target['status']) {
+              'queued' => const Text('بالانتظار'),
+              'complete' => const Text('الملف جاهز'),
+              'failed' => Text('${target['message'] ?? 'تعذر التصدير.'}'),
+              _ => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    target['platform'] == 'windows'
+                        ? stages[(target['step'] as int).clamp(
+                            0,
+                            stages.length - 1,
+                          )]
+                        : const [
+                            'تهيئة ملفات الواجهة',
+                            'تحميل الاعتمادات',
+                            'بناء نسخة المنصة',
+                            'التحقق من ملفات النسخة',
+                            'تجهيز ملف التنزيل',
+                          ][(target['step'] as int).clamp(0, 4)],
+                  ),
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(value: (target['step'] as int) / 5),
+                ],
+              ),
+            },
+          ),
+        if (job['status'] == 'failed' && job['message'] != null)
           Text(
             '${job['message']}',
             style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -550,6 +687,7 @@ class _VendorAdminState extends State<VendorAdmin> {
             title: Text('${file['filename']}'),
             subtitle: Text(
               [
+                _platformNames[file['platform']] ?? 'Windows',
                 if (file['version'] != null) 'v${file['version']}',
                 MaterialLocalizations.of(context).formatCompactDate(
                   DateTime.fromMillisecondsSinceEpoch(

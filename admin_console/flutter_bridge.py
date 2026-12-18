@@ -31,6 +31,7 @@ ROOT = Path(sys.executable).resolve().parent / 'build-kit' if FROZEN else Path(_
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT / 'packaging'))
 from activation_transport import relay_call, relay_url
+from build_client import CLIENT_FORMATS, PLATFORMS, unavailable, validate_server_url
 from distribution_names import application_name
 from key_store import managed_key
 from lan_service import LocalRequests, serve_local
@@ -97,7 +98,9 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             (id TEXT PRIMARY KEY, profile TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0)''')
         db.execute('''CREATE TABLE IF NOT EXISTS customer_exports
             (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, version TEXT, filename TEXT NOT NULL,
-             local_path TEXT, created_at INTEGER NOT NULL)''')
+             local_path TEXT, created_at INTEGER NOT NULL, platform TEXT NOT NULL DEFAULT 'windows')''')
+        if not any(column[1] == 'platform' for column in db.execute('PRAGMA table_info(customer_exports)')):
+            db.execute("ALTER TABLE customer_exports ADD COLUMN platform TEXT NOT NULL DEFAULT 'windows'")
         if download_exports and log.is_file():
             previous_log = log.read_text(encoding='utf-8', errors='replace')
             editions_in_log = set(re.findall(r'[\\/]release-build[\\/]([a-f0-9]{32})-[a-f0-9]{8}[\\/]', previous_log))
@@ -108,7 +111,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                     saved_files = list((data / 'exports' / previous_id).glob('*-Setup.exe'))
                     if len(saved_files) == 1 and saved_files[0].is_file():
                         saved = saved_files[0]
-                        db.execute('INSERT OR IGNORE INTO customer_exports VALUES (?, ?, ?, ?, ?, ?)',
+                        db.execute('''INSERT OR IGNORE INTO customer_exports
+                                   (id, customer_id, version, filename, local_path, created_at) VALUES (?, ?, ?, ?, ?, ?)''',
                                    (previous_id, customer_id, None, saved.name, None, int(saved.stat().st_mtime)))
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=150000, SECRET_KEY=token,
@@ -310,20 +314,24 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                                      tabs=[dict(id=k, label=v) for k, v in TAB_LABELS.items()],
                                      role_groups=[dict(label=k, permissions=v) for k, v in GROUPS.items()],
                                      roles=default_roles),
-                       online=bool(online_url and relay_token), customer_exports=True)
+                       online=bool(online_url and relay_token), customer_exports=True,
+                       export_platforms={version: {platform: unavailable(kit, platform) for platform in PLATFORMS}
+                                         for version, kit in release_catalog().items()})
 
     @app.get('/admin-api/customers/<identity>/exports')
     def customer_exports(identity):
         folder_for(identity)
         with closing(sqlite3.connect(database)) as db:
-            rows = db.execute('''SELECT id, version, filename, local_path, created_at FROM customer_exports
+            rows = db.execute('''SELECT id, version, filename, local_path, created_at, platform FROM customer_exports
                 WHERE customer_id = ? AND (local_path IS NULL) = ?
                 ORDER BY created_at DESC, rowid DESC''', (identity, download_exports)).fetchall()
         with jobs_lock:
             job = export_jobs.get(identity, {}).copy()
+            if 'targets' in job:
+                job['targets'] = [entry.copy() for entry in job['targets']]
         return jsonify(exports=[dict(download_id=None if path else export_id, version=version,
-                                     filename=filename, file=path, created_at=created)
-                                for export_id, version, filename, path, created in rows], job=job)
+                                     filename=filename, file=path, created_at=created, platform=platform)
+                                for export_id, version, filename, path, created, platform in rows], job=job)
 
     @app.post('/admin-api/customers')
     def create_customer():
@@ -373,6 +381,20 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             db.execute('INSERT INTO customers VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET archived=excluded.archived',
                        (identity, json.dumps(edition['customer'], ensure_ascii=False), int(archived)))
         return jsonify(ok=True)
+
+    def run_logged_build(command, kit, build_log, progress, timeout):
+        progress(1)
+        with build_log.open('w', encoding='utf-8') as output:
+            done = threading.Event()
+            watcher = threading.Thread(target=follow_build_log, args=(build_log, done, progress), daemon=True)
+            watcher.start()
+            try:
+                return subprocess.run(command, cwd=kit, stdout=output, stderr=subprocess.STDOUT,
+                                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                                      timeout=timeout, check=False)
+            finally:
+                done.set()
+                watcher.join()
 
     def build_export(folder, profile, catalog, version, progress):
         identity = folder.name
@@ -426,18 +448,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                 command = [python, str(kit / 'packaging/build_customer.py'), str(work)]
                 if kit == root:
                     command.extend(['--output-dir', str(export_dir)])
-                progress(1)
-                with log.open('w', encoding='utf-8') as output:
-                    done = threading.Event()
-                    watcher = threading.Thread(target=follow_build_log, args=(log, done, progress), daemon=True)
-                    watcher.start()
-                    try:
-                        built = subprocess.run(command, cwd=kit, stdout=output, stderr=subprocess.STDOUT,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
-                            timeout=20 * 60 if download_exports else None, check=False)
-                    finally:
-                        done.set()
-                        watcher.join()
+                built = run_logged_build(command, kit, log, progress, 20 * 60 if download_exports else None)
                 if built.returncode:
                     raise ValueError('تعذر بناء ملف التنصيب. راجع سجل البناء على جهاز الأدمن.')
                 result = export_dir / (name + '-Setup.exe')
@@ -451,7 +462,8 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                     if binary.read(2) != b'MZ' or result.stat().st_size <= 2:
                         raise ValueError('ملف التنصيب غير مكتمل.')
                 with closing(sqlite3.connect(database)) as db, db:
-                    db.execute('INSERT INTO customer_exports VALUES (?, ?, ?, ?, ?, ?)',
+                    db.execute('''INSERT INTO customer_exports
+                               (id, customer_id, version, filename, local_path, created_at) VALUES (?, ?, ?, ?, ?, ?)''',
                                (export_id, identity, version, result.name,
                                 None if download_exports else str(result), int(time.time())))
                 if download_exports:
@@ -460,17 +472,91 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
         except subprocess.TimeoutExpired as error:
             raise TimeoutError('تجاوز بناء النسخة الوقت المحدد.') from error
 
+    def build_client_export(identity, kit, version, platform, server_url, progress):
+        python = shutil.which('python') if FROZEN else sys.executable
+        if not python:
+            raise ValueError('يلزم Python على جهاز البناء.')
+        export_id = uuid.uuid4().hex
+        directory = (data / 'exports' / export_id if download_exports else
+                     root / 'dist' / 'customers' / identity / version / export_id)
+        client_log = data / f'last-{platform}-build.log'
+        try:
+            command = [python, str(kit / 'packaging/build_client.py'),
+                       platform, str(directory), '--server-url', server_url]
+            built = run_logged_build(command, kit, client_log, progress, 30 * 60)
+        except subprocess.TimeoutExpired as error:
+            raise TimeoutError('تجاوز بناء المنصة الوقت المحدد.') from error
+        files = list(directory.glob('*' + CLIENT_FORMATS[platform]))
+        if built.returncode or len(files) != 1 or not files[0].is_file():
+            raise ValueError(f'تعذر بناء المنصة. راجع سجل {client_log.name} على جهاز الأدمن.')
+        result = files[0]
+        with closing(sqlite3.connect(database)) as db, db:
+            db.execute('INSERT INTO customer_exports VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (export_id, identity, version, result.name, None if download_exports else str(result),
+                        int(time.time()), platform))
+        return dict(download_id=export_id, filename=result.name) if download_exports else dict(file=str(result))
+
     @app.post('/admin-api/customers/<identity>/export')
     def export_customer(identity):
         profile = active_profile(identity)
         info = request.get_json() or {}
         catalog = release_catalog()
         version = info.get('version') or next(iter(catalog), None)
-        if version not in catalog:
+        if not isinstance(version, str) or version not in catalog:
             raise ValueError('الإصدار المختار غير موجود في حزمة البناء.')
         folder = folder_for(identity)
+        platforms = info.get('platforms')
+        if platforms is not None:
+            if (not isinstance(platforms, list) or not platforms or len(platforms) > len(PLATFORMS)
+                    or any(platform not in PLATFORMS for platform in platforms)
+                    or len(set(platforms)) != len(platforms)):
+                raise ValueError('اختر منصة واحدة أو أكثر من القائمة.')
+            for platform in platforms:
+                if reason := unavailable(catalog[version], platform):
+                    raise ValueError(reason)
+            server_url = validate_server_url(info.get('server_url', ''), platforms)
         if not build_lock.acquire(blocking=False):
             return jsonify(message='يوجد تصدير جارٍ.'), 409
+        if platforms is not None:
+            targets = [dict(platform=platform, status='queued', step=0) for platform in platforms]
+            with jobs_lock:
+                export_jobs[identity] = dict(status='running', version=version, targets=targets)
+
+            def batch_worker():
+                try:
+                    for target in targets:
+                        def update_target(**changes):
+                            with jobs_lock:
+                                target.update(changes)
+
+                        platform = target['platform']
+                        update_target(status='running')
+                        try:
+                            progress = lambda step: update_target(step=step)
+                            result = (build_export(folder, profile, catalog, version, progress)
+                                      if platform == 'windows' else
+                                      build_client_export(identity, catalog[version], version, platform, server_url, progress))
+                            update_target(status='complete', step=5, **result)
+                        except (ValueError, OSError) as error:
+                            update_target(status='failed', message=str(error))
+                        except Exception:
+                            app.logger.exception('Export failed for platform %s', platform)
+                            update_target(status='failed', message='تعذر التصدير. راجع سجل البناء.')
+                    with jobs_lock:
+                        complete = sum(target['status'] == 'complete' for target in targets)
+                        export_jobs[identity]['status'] = ('complete' if complete == len(targets)
+                                                          else 'partial' if complete else 'failed')
+                finally:
+                    build_lock.release()
+
+            try:
+                threading.Thread(target=batch_worker, daemon=True).start()
+            except RuntimeError:
+                with jobs_lock:
+                    export_jobs[identity].update(status='failed', message='تعذّر بدء التصدير.')
+                build_lock.release()
+                return jsonify(message='تعذّر بدء التصدير.'), 503
+            return jsonify(status='running', version=version), 202
         if info.get('background') is not True:
             try:
                 return jsonify(build_export(folder, profile, catalog, version, lambda _: None))
@@ -513,12 +599,20 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
         def download_export(export_id):
             if re.fullmatch(r'[a-f0-9]{32}', export_id):
                 directory = data / 'exports' / export_id
-                files = [p for p in directory.glob('*-Setup.exe') if p.is_file()]
+                with closing(sqlite3.connect(database)) as db:
+                    entry = db.execute('SELECT filename, platform FROM customer_exports WHERE id = ? AND local_path IS NULL',
+                                       (export_id,)).fetchone()
+                if entry and Path(entry[0]).name == entry[0]:
+                    candidate = directory / entry[0]
+                    files = [candidate] if candidate.is_file() else []
+                else:
+                    files = [p for p in directory.glob('*-Setup.exe') if p.is_file()]
                 if len(files) == 1:
                     installer = files[0]
                     with installer.open('rb') as binary:
                         size = installer.stat().st_size
-                        if binary.read(2) != b'MZ' or size <= 2:
+                        magic = b'MZ' if not entry or entry[1] == 'windows' else b'PK'
+                        if binary.read(2) != magic or size <= 2:
                             return jsonify(message='ملف التنصيب غير مكتمل. أعد تصدير النسخة.'), 409
                         if request.method == 'GET' and 'part' in request.args:
                             offset = request.args.get('part', type=int)

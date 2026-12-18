@@ -2,6 +2,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from base64 import b64decode
 import unittest
 from pathlib import Path
@@ -178,6 +179,39 @@ class CloudAdminTests(unittest.TestCase):
                 restarted = Client(create_cloud_app(root, data, root, 'a' * 32, 'b' * 32,
                                                     'https://activation.example.test'))
                 self.assertEqual(restarted.get(history_url, headers=headers).json['exports'], history['exports'])
+
+            def build_clients(command, **kwargs):
+                if command[2] == 'linux':
+                    return CompletedProcess(command, 1)
+                destination = Path(command[3])
+                destination.mkdir(parents=True)
+                with zipfile.ZipFile(destination / 'MoonPOS-web.zip', 'w') as archive:
+                    archive.writestr('index.html', '<h1>Cashier</h1>')
+                return CompletedProcess(command, 0)
+
+            export_url = f'/admin-api/customers/{identity}/export'
+            with (patch('flutter_bridge.unavailable', return_value=None),
+                  patch('flutter_bridge.subprocess.run', side_effect=build_clients)):
+                for platforms in ([], ['web', 'web'], ['invalid'], [{'platform': 'web'}]):
+                    response = client.post(export_url, headers=headers, json={'platforms': platforms})
+                    self.assertEqual(response.status_code, 400)
+                response = client.post(export_url, headers=headers, json={
+                    'platforms': ['web', 'linux'], 'server_url': 'http://192.168.1.10:5000',
+                })
+                self.assertEqual(response.status_code, 202, response.json)
+                for _ in range(100):
+                    history = client.get(history_url, headers=headers).json
+                    if history['job']['status'] != 'running':
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(history['job']['status'], 'partial')
+                self.assertEqual([(target['platform'], target['status']) for target in history['job']['targets']],
+                                 [('web', 'complete'), ('linux', 'failed')])
+                exported_web = history['job']['targets'][0]['download_id']
+                with client.get('/admin-api/exports/' + exported_web, headers=headers) as response:
+                    self.assertTrue(response.get_data().startswith(b'PK'))
+                self.assertEqual(next(entry['platform'] for entry in history['exports']
+                                      if entry['download_id'] == exported_web), 'web')
 
             signed = (data / 'editions' / identity / 'deployment.pos').read_text()
             deployment = verify(signed, public_pem(signer), 'deployment')

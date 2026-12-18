@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from native_release import WINDOWS_RELEASE, validate_native_release
+from build_client import copy_client_source
 
 
 def archive_previous_kit(kit, next_version):
@@ -30,6 +31,8 @@ def archive_previous_kit(kit, next_version):
                     shutil.copy2(source, stage / name / source.name)
         for name in (WINDOWS_RELEASE, 'frontend/assets/fonts'):
             shutil.copytree(kit / name, stage / name)
+        if (kit / 'client-source/lib/main.dart').is_file():
+            copy_client_source(kit / 'client-source', stage / 'client-source')
         shutil.copy2(file, stage / file.name)
         stage.rename(archive)
 
@@ -54,6 +57,7 @@ def refresh_build_kit(root, kit):
     shutil.copytree(release, kit / WINDOWS_RELEASE, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('kit-release.json'))
     shutil.copytree(root / 'frontend/assets/fonts', kit / 'frontend/assets/fonts', dirs_exist_ok=True)
+    copy_client_source(root / 'frontend', kit / 'client-source')
     shutil.copy2(root / 'backend/requirements.txt', kit / 'backend/requirements.txt')
     shutil.copy2(version_file, kit / 'VERSION.json')
     marker.write_text(json.dumps({

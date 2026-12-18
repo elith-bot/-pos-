@@ -1,5 +1,7 @@
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'core/app_theme.dart';
 import 'services/api_service.dart';
@@ -13,6 +15,9 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   ThemeService.init();
   runApp(const StartupApp());
+  if (kIsWeb && const bool.fromEnvironment('POS_CLIENT_EXPORT')) {
+    SemanticsBinding.instance.ensureSemantics();
+  }
 }
 
 class StartupApp extends StatefulWidget {

@@ -1,16 +1,19 @@
 """Build the vendor Flutter application for Windows and mobile web."""
 import argparse
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-flutter = shutil.which('flutter.bat') or 'C:/flutter/bin/flutter.bat'
+flutter = shutil.which('flutter.bat' if os.name == 'nt' else 'flutter')
 output = root / 'release-build' / 'flutter-admin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--web-only', action='store_true')
 args = parser.parse_args()
+if not flutter:
+    parser.error('Add Flutter to PATH before building the admin console.')
 
 with tempfile.TemporaryDirectory(prefix='pos-admin-flutter-') as directory:
     stage = Path(directory) / 'frontend'
@@ -21,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='pos-admin-flutter-') as directory:
         ('windows', 'build/windows/x64/runner/Release', 'admin-native'),
         ('web', 'build/web', 'admin-web'),
     ):
-        if args.web_only and platform != 'web':
+        if platform == 'windows' and (args.web_only or os.name != 'nt'):
             continue
         subprocess.run([flutter, '--no-version-check', 'build', platform, '--release',
                         '--target', 'lib/admin_main.dart'], cwd=stage, check=True)
