@@ -19,6 +19,7 @@ import '../widgets/product_masonry.dart';
 import '../widgets/product_photo_body.dart';
 import '../widgets/export_menu.dart';
 import '../widgets/product_variants_editor.dart';
+import '../widgets/sale_receipt_dialog.dart';
 
 enum _ProductQuantityMode {
   count('كمية عددية'),
@@ -315,6 +316,8 @@ class PosScreenState extends State<PosScreen> {
   Timer? _saveDebounce;
   bool _busy = false;
   PendingCheckout? _pendingCheckout;
+  Map<String, dynamic>? _lastReceipt;
+  String? _lastReceiptScope;
   String? _checkoutMessage;
   Future<String>? _checkoutTarget;
   Timer? _checkoutTimer;
@@ -3325,13 +3328,21 @@ class PosScreenState extends State<PosScreen> {
       final result = await ApiService.submitCheckout(checkout.body);
       if (result.confirmed) {
         checkout.remove();
-        if (!mounted) return;
+        if (!mounted || checkout.scope != ApiService.checkoutScope) return;
         setState(() {
           _pendingCheckout = PendingCheckout.firstFor(checkout.scope);
           _checkoutMessage = null;
+          _lastReceipt = result.sale;
+          _lastReceiptScope = checkout.scope;
         });
         _scheduleCheckoutRetry();
         _notice('تم إكمال البيع وتحديث المخزون بنجاح');
+        if (result.sale case final sale?) {
+          unawaited(showDialog<void>(
+            context: context,
+            builder: (_) => SaleReceiptDialog(sale: sale, afterCheckout: true),
+          ));
+        }
         await Future.wait([
           _loadProducts(), _loadTables(), if (_showKitchenQueue) _loadKitchenQueue(),
         ]);
@@ -4183,6 +4194,18 @@ class PosScreenState extends State<PosScreen> {
                         ),
                         const SizedBox(height: 16),
                       ],
+                      if (_lastReceiptScope == ApiService.checkoutScope && _lastReceipt != null)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.receipt_long_outlined),
+                            label: const Text('آخر وصل بيع'),
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (_) => SaleReceiptDialog(sale: _lastReceipt!),
+                            ),
+                          ),
+                        ),
                       if (_pendingCheckout != null) _buildPendingCheckout(),
                       if (_activeTable != null)
                         Padding(

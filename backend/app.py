@@ -27,6 +27,7 @@ from system_settings import install_settings, get_settings
 from kitchen import (KitchenLine, KitchenProduct, configure_product, install_kitchen, product_has_open_prep,
                      product_payloads)
 from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
+from receipt_printing import print_receipt, receipt_rows
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
 from cashier_network import install_cashier_network
@@ -975,6 +976,33 @@ def create_app(test_config=None):
     @app.route('/api/sales', methods=['POST'])
     def create_sale():
         return create_sale_transaction()
+
+    @app.get('/api/sales/receipt-printers')
+    def receipt_printers():
+        printers, default = available_printers()
+        return jsonify(printers=printers, default_printer=default)
+
+    @app.post('/api/sales/<int:sale_id>/print-receipt')
+    def print_sale_receipt(sale_id):
+        sale = db.session.get(Sale, sale_id)
+        if sale is None or (sale.cashier_id != g.current_user.id and not has_permission('sales.view_all')):
+            return failure('وصل البيع غير موجود.', 404)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return failure('إعدادات الوصل غير صالحة.', 400)
+        printer, paper, offset = data.get('printer_name'), data.get('paper_mm'), data.get('tz_offset', 0)
+        if (not isinstance(printer, str) or paper not in (58, 80) or
+                type(offset) is not int or not -720 <= offset <= 840):
+            return failure('إعدادات الوصل غير صالحة.', 400)
+        printers, _ = available_printers()
+        if printer not in printers:
+            return failure('طابعة الوصولات غير متاحة على الكاشير الرئيسي.', 503)
+        try:
+            print_receipt(printer, paper, receipt_rows(sale, get_settings(), offset), sale.id)
+        except Exception:
+            app.logger.exception('Receipt printing failed for sale %d', sale.id)
+            return failure('تعذرت طباعة الوصل. تحقق من الطابعة وحاول مرة ثانية.', 503)
+        return jsonify(status='success')
 
     def _filter_sales_and_expenses(args):
         try:

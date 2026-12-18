@@ -91,6 +91,8 @@ def allowed_endpoint(endpoint, method):
         return True
     if endpoint == 'system_settings': return method == 'GET' or has_permission('settings.manage')
     if endpoint == 'kitchen_line': return has_permission('kitchen.prepare') or has_permission('kitchen.cancel')
+    if endpoint in {'receipt_printers', 'print_sale_receipt'}:
+        return has_permission('sales.create') or has_permission('sales.view_all')
     if endpoint and endpoint.startswith('remote_support.'):
         return has_permission('settings.manage')
     if endpoint in {'current_session','logout','change_password','my_contract','roles_catalog'}: return True

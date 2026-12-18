@@ -631,7 +631,7 @@ class ApiService {
     throw StateError('تعذر تحديد الكاشير الرئيسي.');
   }
 
-  static Future<({bool confirmed, bool review, String message})> submitCheckout(
+  static Future<({bool confirmed, bool review, String message, Map<String, dynamic>? sale})> submitCheckout(
     Map<String, dynamic> body,
   ) async {
     final response = await _post(
@@ -645,8 +645,14 @@ class ApiService {
     }
     final confirmed = (response.statusCode == 200 || response.statusCode == 201) &&
         result['status'] == 'success' && result['sale'] is Map;
+    final sale = confirmed ? Map<String, dynamic>.from(result['sale'] as Map) : null;
+    if (sale?['created_at'] case final String timestamp when timestamp.isNotEmpty) {
+      final time = DateTime.tryParse('${timestamp}Z')?.toLocal();
+      if (time != null) sale!['created_at'] = time.toString().substring(0, 19);
+    }
     return (
       confirmed: confirmed,
+      sale: sale,
       review: response.statusCode == 400 && result['checkout_result'] == 'review',
       message: result['message'] as String? ?? 'الطلب بانتظار تأكيد الكاشير الرئيسي.',
     );

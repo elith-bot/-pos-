@@ -1,6 +1,6 @@
 {
-  "version": "1.32.1",
-  "step": 58,
-  "slug": "large-installer-download",
-  "description_ar": "تحقق وتنزيل ملفات التنصيب الكبيرة في المتصفح"
+  "version": "1.33.0",
+  "step": 59,
+  "slug": "sales-receipts",
+  "description_ar": "معاينة وطباعة وصولات البيع على ورق 58 و80 ملم"
 }

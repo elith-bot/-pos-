@@ -8,8 +8,75 @@ import 'package:starter_app/screens/main_navigation_screen.dart';
 import 'package:starter_app/services/api_service.dart';
 import 'package:starter_app/services/pending_checkout.dart';
 import 'package:starter_app/widgets/product_masonry.dart';
+import 'package:starter_app/widgets/sale_receipt_dialog.dart';
+import 'package:starter_app/services/local_store_native.dart'
+    if (dart.library.html) 'package:starter_app/services/local_store_web.dart'
+    as preferences;
 
 void main() {
+  testWidgets(
+    'receipt automatic printing can be turned on and off for future sales',
+    (tester) async {
+      ApiService.authToken = 'receipt-test';
+      ApiService.currentUser = UserModel(
+        id: 19,
+        username: 'receipt-widget-${DateTime.now().microsecondsSinceEpoch}',
+        fullName: 'كاشير',
+        role: 'cashier',
+        isActive: true,
+        createdAt: '',
+      );
+      final key = 'receipt-printing:${ApiService.checkoutScope}';
+      addTearDown(() {
+        preferences.store.remove(key);
+        ApiService.authToken = null;
+        ApiService.currentUser = null;
+      });
+      final printed = <Map<String, dynamic>>[];
+      Future<void> open(int id, {required bool checkout}) async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          MaterialApp(
+            home: SaleReceiptDialog(sale: {'id': id}, afterCheckout: checkout),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await http.runWithClient(
+        () async {
+          await open(1, checkout: true);
+          expect(printed, isEmpty);
+          await tester.tap(find.text('80 ملم'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('58 ملم').last);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(Switch));
+          await tester.pumpAndSettle();
+          await open(1, checkout: false);
+          expect(printed, isEmpty);
+          await open(2, checkout: true);
+          expect(printed.single['paper_mm'], 58);
+          await tester.tap(find.byType(Switch));
+          await tester.pumpAndSettle();
+          await open(3, checkout: true);
+          expect(printed, hasLength(1));
+        },
+        () => MockClient((request) async {
+          if (request.method == 'POST')
+            printed.add(Map<String, dynamic>.from(jsonDecode(request.body)));
+          return http.Response(
+            jsonEncode({
+              'printers': ['Thermal'],
+              'default_printer': 'Thermal',
+            }),
+            200,
+          );
+        }),
+      );
+    },
+  );
+
   testWidgets(
     'pending checkout survives reopening and retries the original sale',
     (tester) async {
@@ -170,6 +237,7 @@ void main() {
         createdAt: '',
       );
       var sales = 0;
+      var receiptPrints = 0;
       var reports = 0;
       var period = '';
       http.Response reply(Object body, [int status = 200]) => http.Response(
@@ -201,6 +269,14 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('checkout')));
           await tester.pumpAndSettle();
           expect(sales, 1);
+          expect(find.text('معاينة وصل البيع'), findsOneWidget);
+          expect(receiptPrints, 0);
+          await tester.tap(find.text('طباعة الوصل'));
+          await tester.pumpAndSettle();
+          expect(receiptPrints, 1);
+          expect(find.text('تم إرسال الوصل إلى الطابعة.'), findsOneWidget);
+          await tester.tap(find.text('إغلاق'));
+          await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(TextButton, 'الإحصائيات'));
           await tester.pumpAndSettle();
           expect(reports, before + 1);
@@ -235,6 +311,15 @@ void main() {
               return reply({'tables': []});
             case '/api/sales/checkout-target':
               return reply({'target': 'test-checkout-target'});
+            case '/api/sales/receipt-printers':
+              return reply({
+                'printers': ['Thermal'],
+                'default_printer': 'Thermal',
+              });
+            case '/api/sales/1/print-receipt':
+              receiptPrints++;
+              expect(jsonDecode(request.body)['printer_name'], 'Thermal');
+              return reply({'status': 'success'});
             case '/api/sales':
               sales++;
               return reply({

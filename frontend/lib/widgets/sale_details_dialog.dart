@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
 import '../services/permissions_service.dart';
 import 'export_menu.dart';
+import 'sale_receipt_dialog.dart';
 
 /// A historical receipt uses the amounts recorded at checkout, never current prices.
 class SaleDetailsDialog extends StatelessWidget {
@@ -131,6 +132,15 @@ class SaleDetailsDialog extends StatelessWidget {
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close),
                     ),
+                    if (sale['id'] is int)
+                      IconButton(
+                        tooltip: 'معاينة وطباعة الوصل',
+                        icon: const Icon(Icons.print_outlined),
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => SaleReceiptDialog(sale: sale),
+                        ),
+                      ),
                     if (sale['id'] is int)
                       ExportMenu(
                         path: '/api/sales/${sale['id']}/export',

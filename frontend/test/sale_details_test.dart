@@ -118,7 +118,7 @@ void main() {
               child: CartItemWidget(
                 item: item,
                 onUpdate: () {},
-                onUpdateQuantity: (_, quantity) {},
+                onUpdateQuantity: (_, quantity, {variant}) {},
               ),
             ),
           ),

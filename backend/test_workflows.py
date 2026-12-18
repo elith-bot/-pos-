@@ -92,6 +92,32 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(Sale.query.count(),1)
         self.assertFalse(db.session.get(Table,1).is_active)
 
+    def test_print_receipt_uses_confirmed_sale_and_respects_cashier_access(self):
+        cash = self.tokens['cash']
+        owner = self.tokens['owner']
+        sale = self.client.post('/api/sales', headers=cash,
+                                json=dict(self.cart(), checkout_key='printed-sale')).json['sale']
+        other_sale = self.client.post('/api/sales', headers=owner,
+                                      json=dict(self.cart(), checkout_key='other-sale')).json['sale']
+        path = f"/api/sales/{sale['id']}/print-receipt"
+        receipt = dict(printer_name='Thermal', paper_mm=58, tz_offset=180)
+        with patch('app.available_printers', return_value=(['Thermal'], 'Thermal')), patch('app.print_receipt') as printer:
+            self.assertEqual(self.client.get('/api/sales/receipt-printers', headers=cash).json['printers'], ['Thermal'])
+            self.assertEqual(self.client.post(path, json=receipt).status_code, 401)
+            self.assertEqual(self.client.post(f"/api/sales/{other_sale['id']}/print-receipt",
+                                              headers=cash, json=receipt).status_code, 404)
+            self.assertEqual(self.client.post(path, headers=cash, json=dict(receipt, paper_mm=100)).status_code, 400)
+            self.assertEqual(self.client.post(path, headers=cash, json=dict(receipt, printer_name='Offline')).status_code, 503)
+            printer.assert_not_called()
+            self.assertEqual(self.client.post(path, headers=cash, json=receipt).status_code, 200)
+            name, paper, rows, sale_id = printer.call_args.args
+            self.assertEqual((name, paper, sale_id), ('Thermal', 58, sale['id']))
+            self.assertTrue(any('500 غ' in text for text, _ in rows))
+            self.assertIn(('الإجمالي: 4,000 د.ع', True), rows)
+            self.assertEqual(self.client.post(path, headers=owner, json=dict(receipt, paper_mm=80)).status_code, 200)
+            self.assertEqual(printer.call_args.args[1], 80)
+        self.assertEqual(Sale.query.count(), 2)
+
     def test_bad_amounts_and_stock_rollback(self):
         for qty in [-1,0,6000,float('nan')]:
             body=self.cart()
