@@ -2,6 +2,7 @@ import sys
 import tempfile
 import threading
 import time
+from base64 import b64decode
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -59,6 +60,13 @@ class CloudAdminTests(unittest.TestCase):
             with client.get(url, headers={'X-POS-Installer': 'binary'}) as download:
                 self.assertEqual(download.get_data(), content)
                 self.assertNotIn('Content-Disposition', download.headers)
+            part = client.get(url + '?part=0')
+            self.assertEqual(part.status_code, 200)
+            self.assertEqual(part.json['total'], len(content))
+            self.assertEqual(part.json['offset'], 0)
+            self.assertEqual(b64decode(part.json['data']), content)
+            self.assertEqual(client.get(url + '?part=2').status_code, 416)
+            self.assertEqual(app.test_client().get(url + '?part=0').status_code, 401)
             self.assertEqual(client.post('/admin-api/logout').status_code, 415)
             self.assertEqual(client.post('/admin-api/logout', json={}).status_code, 200)
             self.assertEqual(client.get(url).status_code, 401)

@@ -1,5 +1,6 @@
 """Vendor Flutter console and authenticated bridge to the Windows build tools."""
 import argparse
+from base64 import b64encode
 from getpass import getpass
 import hashlib
 import hmac
@@ -516,8 +517,16 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                 if len(files) == 1:
                     installer = files[0]
                     with installer.open('rb') as binary:
-                        if binary.read(2) != b'MZ' or installer.stat().st_size <= 2:
+                        size = installer.stat().st_size
+                        if binary.read(2) != b'MZ' or size <= 2:
                             return jsonify(message='ملف التنصيب غير مكتمل. أعد تصدير النسخة.'), 409
+                        if request.method == 'GET' and 'part' in request.args:
+                            offset = request.args.get('part', type=int)
+                            if offset is None or offset < 0 or offset >= size or offset % (1024 * 1024):
+                                return jsonify(message='نطاق ملف التنصيب غير صالح.'), 416
+                            binary.seek(offset)
+                            return jsonify(offset=offset, total=size,
+                                           data=b64encode(binary.read(1024 * 1024)).decode('ascii'))
                     if request.method == 'POST':
                         path = url_for('download_export', export_id=export_id)
                         response = redirect(path, 303)

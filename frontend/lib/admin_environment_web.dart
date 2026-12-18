@@ -9,29 +9,43 @@ String get adminSession => '';
 
 Future<void> downloadInstaller(String id, String filename, String token) async {
   final path = '/admin-api/exports/${Uri.encodeComponent(id)}';
-  final headers = web.Headers()..set('X-POS-Installer', 'binary');
+  final headers = web.Headers();
   if (token.isNotEmpty) headers.set('Authorization', 'Bearer $token');
-  final response = await web.window
-      .fetch(path.toJS, web.RequestInit(headers: headers))
-      .toDart;
-  if (response.status == 401) {
-    throw const FormatException('سجّل الدخول مجدداً لتنزيل الملف.');
-  }
-  if (response.status == 404) {
-    throw const FormatException('ملف التنصيب غير موجود. أعد تصدير النسخة.');
-  }
-  final size = int.tryParse(response.headers.get('Content-Length') ?? '');
-  if (response.status != 200 || (size != null && size <= 2)) {
-    throw const FormatException(
-      'تعذّر تنزيل ملف تنصيب مكتمل. أعد تصدير النسخة.',
-    );
-  }
+  const chunkSize = 1024 * 1024;
+  final parts = <JSAny>[];
+  var total = 0;
+  var offset = 0;
+  do {
+    final response = await web.window
+        .fetch('$path?part=$offset'.toJS, web.RequestInit(headers: headers))
+        .toDart;
+    if (response.status == 401) {
+      throw const FormatException('سجّل الدخول مجدداً لتنزيل الملف.');
+    }
+    if (response.status == 404) {
+      throw const FormatException('ملف التنصيب غير موجود. أعد تصدير النسخة.');
+    }
+    if (response.status != 200) {
+      throw const FormatException('تعذّر تنزيل ملف التنصيب. حاول مجدداً.');
+    }
+    final part = jsonDecode((await response.text().toDart).toDart) as Map;
+    final bytes = base64Decode(part['data'] as String);
+    if (offset == 0) total = part['total'] as int;
+    final expected = (total - offset).clamp(0, chunkSize);
+    if (total <= 2 ||
+        part['total'] != total ||
+        part['offset'] != offset ||
+        bytes.length != expected) {
+      throw const FormatException('تنزيل الملف غير مكتمل. حاول تنزيله مجدداً.');
+    }
+    parts.add(bytes.toJS);
+    offset += bytes.length;
+  } while (offset < total);
 
-  final file = await response.blob().toDart;
-  if (file.size <= 2 || (size != null && file.size != size)) {
-    throw const FormatException('تنزيل الملف غير مكتمل. حاول تنزيله مجدداً.');
-  }
-
+  final file = web.Blob(
+    parts.toJS,
+    web.BlobPropertyBag(type: 'application/octet-stream'),
+  );
   final url = web.URL.createObjectURL(file);
   final link = web.HTMLAnchorElement()
     ..href = url

@@ -1,6 +1,6 @@
 {
-  "version": "1.32.0",
-  "step": 57,
-  "slug": "customer-export-activation",
-  "description_ar": "ملفات التنصيب وموافقات التفعيل داخل كارت الزبون"
+  "version": "1.32.1",
+  "step": 58,
+  "slug": "large-installer-download",
+  "description_ar": "تحقق وتنزيل ملفات التنصيب الكبيرة في المتصفح"
 }
