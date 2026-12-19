@@ -141,6 +141,8 @@ def build(kit, platform, server_url, output):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=CLIENT_FORMATS)
     parser.add_argument('output', type=Path)

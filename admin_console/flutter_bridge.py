@@ -390,6 +390,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
             watcher.start()
             try:
                 return subprocess.run(command, cwd=kit, stdout=output, stderr=subprocess.STDOUT,
+                                      env=dict(os.environ, PYTHONIOENCODING='utf-8:replace'),
                                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
                                       timeout=timeout, check=False)
             finally:
