@@ -68,6 +68,16 @@ def lock_game_table(table_id):
     return db.session.get(Table, table_id, with_for_update=True)
 
 
+def _validate_target_table(table_id):
+    if type(table_id) is not int or table_id < 1:
+        return failure('الطاولة غير صالحة.', 400)
+    if not has_permission('tables.edit') or not get_settings()['tabs']['tables']:
+        return failure('لا تملك صلاحية ربط الجلسة بطاولة.', 403)
+    if not lock_game_table(table_id):
+        return failure('الطاولة غير موجودة.', 404)
+    return None
+
+
 def _station_values():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
@@ -146,19 +156,21 @@ def install_timed_games(app):
             if body is not None and not isinstance(body, dict):
                 return failure('طلب بدء الجلسة غير صالح.', 400)
             table_id = (body or {}).get('table_id')
+            minutes = (body or {}).get('duration_minutes')
+            if minutes is not None and (table_id is None or type(minutes) is not int or not 1 <= minutes <= 1440):
+                return failure('اختر طاولة وأدخل مدة صحيحة من دقيقة إلى 24 ساعة.', 400)
             if table_id is not None:
-                if type(table_id) is not int or table_id < 1:
-                    return failure('الطاولة غير صالحة.', 400)
-                if not has_permission('tables.edit') or not get_settings().get('tabs', {}).get('tables', True):
-                    return failure('لا تملك صلاحية ربط الجلسة بطاولة.', 403)
-                if not lock_game_table(table_id):
-                    return failure('الطاولة غير موجودة.', 404)
+                error = _validate_target_table(table_id)
+                if error:
+                    return error
             station = _lock_station(station_id)
             if not station:
                 return failure('المحطة غير موجودة.', 404)
             now = int(time())
             session = GameSession(active_station_id=station.id, station_name=station.name,
-                                  game=station.game, hourly_rate=station.hourly_rate, started_at=now,
+                                  game=station.game, hourly_rate=station.hourly_rate,
+                                  started_at=now - minutes * 60 if minutes is not None else now,
+                                  stopped_at=now if minutes is not None else None,
                                   table_id=table_id)
             db.session.add(session)
             db.session.commit()
@@ -166,6 +178,28 @@ def install_timed_games(app):
         except (IntegrityError, OperationalError):
             db.session.rollback()
             return failure('المحطة مشغولة أو تغيّرت على جهاز آخر. حدّث القائمة.', 409)
+
+    @app.post('/api/sales/games/sessions/<int:session_id>/assign-table')
+    def assign_game_table(session_id):
+        body = request.get_json(silent=True)
+        table_id = body.get('table_id') if isinstance(body, dict) else None
+        try:
+            error = _validate_target_table(table_id)
+            if error:
+                return error
+            session = db.session.get(GameSession, session_id, with_for_update=True)
+            if not session:
+                return failure('الجلسة غير موجودة.', 404)
+            if session.active_station_id is None or session.stopped_at is None:
+                return failure('اربط جلسة منتهية وبانتظار الدفع.', 409)
+            if session.table_id is not None and session.table_id != table_id:
+                return failure('الجلسة مرتبطة بطاولة ثانية.', 409)
+            session.table_id = table_id
+            db.session.commit()
+            return jsonify(session=session.payload(int(time())))
+        except OperationalError:
+            db.session.rollback()
+            return failure('تغيّرت الجلسة على جهاز آخر. حدّث القائمة.', 409)
 
     @app.post('/api/sales/games/sessions/<int:session_id>/<action>')
     def change_game_session(session_id, action):

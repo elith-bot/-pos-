@@ -107,3 +107,37 @@ class TimedGameTests(unittest.TestCase):
         self.assertEqual(self.post_game(f'sessions/{session}/cancel', role='owner').status_code, 200)
         self.assertEqual(self.client.delete('/api/tables/1', headers=self.cookies['owner']).status_code, 200)
         self.assertEqual(Sale.query.count(), 0)
+
+    def test_finished_direct_session_can_move_to_table_once(self):
+        table_two = Table(table_number=2)
+        db.session.add(table_two)
+        db.session.commit()
+        session = self.start()
+        assign = f'sessions/{session}/assign-table'
+        self.assertEqual(self.post_game(assign, {'table_id': 1}).status_code, 409)
+        stopped = self.stop(session)
+        linked = self.post_game(assign, {'table_id': 1})
+        self.assertEqual(linked.status_code, 200, linked.json)
+        self.assertEqual(linked.json['session']['amount'], stopped['amount'])
+        self.assertEqual(self.post_game(assign, {'table_id': 1}).status_code, 200)
+        self.assertEqual(self.post_game(assign, {'table_id': table_two.id}).status_code, 409)
+        self.assertEqual(self.checkout('wrong-cart', game_session_ids=[session]).status_code, 400)
+        self.assertEqual(self.checkout('table-cart', table_id=1, game_session_ids=[session]).status_code, 201)
+        self.assertEqual(self.post_game(assign, {'table_id': 1}).status_code, 409)
+
+    def test_record_duration_enters_the_table_cart_already_stopped(self):
+        station = self.post_game('stations', {
+            'name': 'Station 2', 'game': 'playstation', 'hourly_rate': 5000,
+        }, role='owner').json['id']
+        start = f'stations/{station}/start'
+        self.assertEqual(self.post_game(start, {'duration_minutes': 90}).status_code, 400)
+        for minutes in (0, 1441, 1.5, True):
+            self.assertEqual(self.post_game(start, {'table_id': 1, 'duration_minutes': minutes}).status_code, 400)
+        result = self.post_game(start, {'table_id': 1, 'duration_minutes': 90})
+        self.assertEqual(result.status_code, 201, result.json)
+        game = result.json['session']
+        self.assertFalse(game['running'])
+        self.assertEqual((game['seconds'], game['amount']), (5400, 7500))
+        order = self.client.get('/api/tables/1/order', headers=self.cookies['cash'])
+        self.assertEqual(order.json['game_sessions'], [game])
+        self.assertEqual(self.checkout('recorded', table_id=1, game_session_ids=[game['id']]).status_code, 201)

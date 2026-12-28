@@ -30,6 +30,8 @@ void main() {
   var failSave = false;
   Map<String, dynamic>? snapshot;
   Map<String, dynamic>? startedGame;
+  Map<String, dynamic>? gameSession;
+  Map<String, dynamic>? assignedGame;
   http.Response response(Object body, [int status = 200]) => http.Response(
     jsonEncode(body),
     status,
@@ -44,13 +46,25 @@ void main() {
           'name': 'بليارد 1',
           'game': 'billiards',
           'hourly_rate': 6000,
-          'session': null,
+          'session': gameSession,
         }],
       });
     }
     if (path == '/api/sales/games/stations/7/start') {
       startedGame = jsonDecode(request.body) as Map<String, dynamic>;
+      if (startedGame?['duration_minutes'] case final int minutes) {
+        gameSession = {
+          'id': 9, 'name': 'بليارد 1', 'table_id': startedGame?['table_id'],
+          'running': false, 'minutes': minutes, 'seconds': minutes * 60,
+          'amount': minutes * 100, 'hourly_rate': 6000,
+        };
+      }
       return response({}, 201);
+    }
+    if (path == '/api/sales/games/sessions/9/assign-table') {
+      assignedGame = jsonDecode(request.body) as Map<String, dynamic>;
+      gameSession?['table_id'] = assignedGame!['table_id'];
+      return response({'session': gameSession});
     }
     if (path.endsWith('/products'))
       return response({
@@ -85,6 +99,10 @@ void main() {
       return response({
         'has_order': snapshot != null,
         if (snapshot != null) 'order': {'cart_state': snapshot},
+        'game_sessions': [
+          if (gameSession?['table_id'] case final int tableId)
+            if (path == '/api/tables/$tableId/order') gameSession,
+        ],
       });
     }
     if (path.endsWith('/health'))
@@ -155,6 +173,8 @@ void main() {
     snapshot = null;
     failSave = false;
     startedGame = null;
+    gameSession = null;
+    assignedGame = null;
     ApiService.authToken = 'test';
     ApiService.currentUser = UserModel(
       id: 1,
@@ -205,6 +225,66 @@ void main() {
       await tester.tap(find.text('ابدأ'));
       await tester.pumpAndSettle();
       expect(startedGame, {'table_id': 2});
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('adding a finished game to a cart asks for the destination', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    gameSession = {
+      'id': 9, 'name': 'بليارد 1', 'table_id': null,
+      'running': false, 'minutes': 2, 'seconds': 82, 'amount': 200, 'hourly_rate': 6000,
+    };
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('الألعاب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'إضافة لسلة البيع'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('طاولة 2').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'إضافة'));
+      await tester.pumpAndSettle();
+      expect(assignedGame, {'table_id': 2});
+      expect(find.text('المبلغ المستحق  200 د.ع'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('recorded duration appears in the open table cart', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('table-1')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'opening the table');
+      await tester.tap(find.text('إضافة لعب'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'opening the game picker');
+      await tester.tap(find.text('تسجيل مدة لعب'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'opening the duration form');
+      await tester.enterText(find.widgetWithText(TextFormField, 'الساعات'), '١');
+      await tester.enterText(find.widgetWithText(TextFormField, 'الدقائق'), '٣٠');
+      await tester.tap(find.text('إضافة للحساب'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'recording the duration');
+      expect(startedGame, {'table_id': 1, 'duration_minutes': 90});
+      await tester.tap(find.byTooltip('إغلاق'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('pos-section-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('90 دقيقة • 9000 د.ع'), findsOneWidget);
+      expect(find.text('إكمال الطلب • 9000 د.ع'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }, client);

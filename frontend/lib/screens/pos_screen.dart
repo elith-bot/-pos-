@@ -1029,6 +1029,9 @@ class PosScreenState extends State<PosScreen> {
                             _selectedTabIndex = 2;
                           })
                       : null,
+                  onAssignedToTable: (sessionId) => setState(() {
+                    _directGames.remove(sessionId);
+                  }),
                 )
               : _buildTablesGrid(),
         ),
@@ -3371,6 +3374,45 @@ class PosScreenState extends State<PosScreen> {
     });
   }
 
+  Future<void> _showTableGamePicker() async {
+    final table = _activeTable;
+    if (table == null || _busy) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+          child: SizedBox(
+            width: 760,
+            height: 520,
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text('ألعاب • ${table['name']}'),
+                  trailing: IconButton(
+                    tooltip: 'إغلاق',
+                    onPressed: () => Navigator.pop(dialogContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: TimedGamesScreen(
+                    tables: [table],
+                    tableId: table['id'] as int,
+                    onTableChanged: _refreshTableGames,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && _activeTable?['id'] == table['id']) await _refreshTableGames();
+  }
+
   Future<void> _submitPendingCheckout({bool manual = false}) async {
     var pending = _pendingCheckout;
     if (pending == null || _sendingCheckout ||
@@ -4262,6 +4304,14 @@ class PosScreenState extends State<PosScreen> {
             final cartWidth = _cartDesignWidth * cartScale;
             final compact = constraints.maxWidth <
                 cartWidth + _minimumProductsWidth + 2 * _widePagePadding + _columnGap;
+            final gameTableButton = appPermissions.has('sales.create') &&
+                    appPermissions.has('tables.edit')
+                ? TextButton.icon(
+                    onPressed: _busy ? null : _showTableGamePicker,
+                    icon: const Icon(Icons.sports_esports_outlined),
+                    label: const Text('إضافة لعب'),
+                  )
+                : null;
             return Stack(
               children: [
                 Padding(
@@ -4307,32 +4357,38 @@ class PosScreenState extends State<PosScreen> {
                                 horizontal: 12,
                                 vertical: 4,
                               ),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Icon(
-                                    Icons.table_restaurant_outlined,
-                                    color: AppColors.primaryLight,
-                                    size: 20,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'طلب ${_activeTable!['name']}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.table_restaurant_outlined,
+                                        color: AppColors.primaryLight,
+                                        size: 20,
                                       ),
-                                    ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'طلب ${_activeTable!['name']}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      if (!compact && gameTableButton != null)
+                                        gameTableButton,
+                                      TextButton.icon(
+                                        onPressed: _returnToTables,
+                                        icon: const Icon(Icons.arrow_back, size: 18),
+                                        label: const Text('حفظ ورجوع'),
+                                      ),
+                                    ],
                                   ),
-                                  TextButton.icon(
-                                    onPressed: _returnToTables,
-                                    icon: const Icon(
-                                      Icons.arrow_back,
-                                      size: 18,
-                                    ),
-                                    label: const Text('حفظ ورجوع'),
-                                  ),
+                                  if (compact && gameTableButton != null)
+                                    gameTableButton,
                                 ],
                               ),
                             ),

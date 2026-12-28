@@ -10,15 +10,28 @@ import '../widgets/sale_receipt_dialog.dart';
 const _gamesPath = '/api/sales/games';
 const _gameLabels = {'playstation': 'بليستيشن', 'billiards': 'بليارد'};
 
+int? _readInteger(String text) => int.tryParse(
+  text.trim().replaceAllMapped(RegExp('[٠-٩۰-۹]'), (match) {
+    final code = match[0]!.codeUnitAt(0);
+    return (code >= 0x6f0 ? code - 0x6f0 : code - 0x660).toString();
+  }),
+);
+
 class TimedGamesScreen extends StatefulWidget {
   const TimedGamesScreen({
     super.key,
     required this.tables,
-    required this.onAddToSale,
+    this.onAddToSale,
+    this.onAssignedToTable,
+    this.tableId,
+    this.onTableChanged,
   });
 
   final List<Map<String, dynamic>> tables;
   final ValueChanged<Map<String, dynamic>>? onAddToSale;
+  final ValueChanged<int>? onAssignedToTable;
+  final int? tableId;
+  final Future<void> Function()? onTableChanged;
 
   @override
   State<TimedGamesScreen> createState() => _TimedGamesScreenState();
@@ -34,6 +47,13 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   bool _ready = false;
   bool _reading = false;
   bool _working = false;
+  Iterable<Map<String, dynamic>> get _visibleStations =>
+      _stations.where((station) {
+        final session = station['session'] as Map?;
+        return widget.tableId == null ||
+            session == null ||
+            session['table_id'] == widget.tableId;
+      });
 
   @override
   void initState() {
@@ -42,7 +62,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (timer.tick % 10 == 0 && !_working) unawaited(_load());
       if (_clock.isRunning &&
-          _stations.any((station) {
+          _visibleStations.any((station) {
             final session = station['session'] as Map?;
             return session?['running'] == true;
           })) {
@@ -88,12 +108,12 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     }
   }
 
-  Future<void> _mutate(
+  Future<bool> _mutate(
     String path, {
     String method = 'POST',
     Map<String, dynamic>? body,
   }) async {
-    if (_working) return;
+    if (_working) return false;
     setState(() {
       _working = true;
       _revision++;
@@ -112,9 +132,10 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
         ).showSnackBar(SnackBar(content: Text(_message(error))));
       }
     }
-    if (!mounted) return;
+    if (!mounted) return false;
     await _load(afterMutation: true);
-    if (!mounted) return;
+    if (result != null) await widget.onTableChanged?.call();
+    if (!mounted) return false;
     setState(() => _working = false);
     if (result?['sale'] case final Map<String, dynamic> sale) {
       setState(() => _lastSale = sale);
@@ -126,6 +147,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
         ),
       );
     }
+    return result != null;
   }
 
   Future<void> _confirm({
@@ -169,18 +191,34 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
 
   Future<void> _start(Map<String, dynamic> station) async {
     final path = 'stations/${station['id']}/start';
+    if (widget.tableId case final tableId?) {
+      await _mutate(path, body: {'table_id': tableId});
+      return;
+    }
+    final selected = await _chooseDestination(
+      title: 'بدء جلسة ${station['name']}',
+      action: 'ابدأ',
+    );
+    if (selected != null && mounted) {
+      await _mutate(path, body: {'table_id': selected == 0 ? null : selected});
+    }
+  }
+
+  Future<int?> _chooseDestination({
+    required String title,
+    required String action,
+  }) {
     final tables = appPermissions.has('tables.edit')
         ? widget.tables
         : <Map<String, dynamic>>[];
     if (tables.isEmpty) {
-      await _mutate(path);
-      return;
+      return Future.value(0);
     }
     var tableId = 0;
-    final selected = await showDialog<int>(
+    return showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('بدء جلسة ${station['name']}'),
+        title: Text(title),
         content: DropdownButtonFormField<int>(
           initialValue: 0,
           isExpanded: true,
@@ -202,14 +240,50 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, tableId),
-            child: const Text('ابدأ'),
+            child: Text(action),
           ),
         ],
       ),
     );
-    if (selected != null && mounted) {
-      await _mutate(path, body: {'table_id': selected == 0 ? null : selected});
+  }
+
+  Future<void> _addToSale(Map<String, dynamic> session) async {
+    final table = await _chooseDestination(
+      title: 'إضافة لسلة البيع',
+      action: 'إضافة',
+    );
+    if (table == null || !mounted) return;
+    if (table == 0) {
+      widget.onAddToSale?.call(session);
+      return;
     }
+    final name =
+        widget.tables
+            .where((item) => item['id'] == table)
+            .firstOrNull?['name'] ??
+        'الطاولة $table';
+    if (await _mutate(
+          'sessions/${session['id']}/assign-table',
+          body: {'table_id': table},
+        ) &&
+        mounted) {
+      widget.onAssignedToTable?.call(session['id'] as int);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('انضافت الجلسة لحساب $name.')));
+    }
+  }
+
+  Future<void> _recordDuration(Map<String, dynamic> station) async {
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (_) => _DurationDialog(stationName: '${station['name']}'),
+    );
+    if (!mounted || minutes == null) return;
+    await _mutate(
+      'stations/${station['id']}/start',
+      body: {'table_id': widget.tableId, 'duration_minutes': minutes},
+    );
   }
 
   Widget _stationCard(Map<String, dynamic> station) {
@@ -257,7 +331,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (session == null && canManage)
+                if (session == null && canManage && widget.tableId == null)
                   IconButton(
                     tooltip: 'تعديل المحطة',
                     onPressed: enabled ? () => _edit(station) : null,
@@ -298,13 +372,20 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (session == null)
+                if (session == null) ...[
                   FilledButton.icon(
                     onPressed: enabled ? () => _start(station) : null,
                     icon: const Icon(Icons.play_arrow),
                     label: const Text('بدء الجلسة'),
-                  )
-                else if (running)
+                  ),
+                  if (widget.tableId != null)
+                    OutlinedButton(
+                      onPressed: enabled
+                          ? () => _recordDuration(station)
+                          : null,
+                      child: const Text('تسجيل مدة لعب'),
+                    ),
+                ] else if (running)
                   FilledButton.icon(
                     onPressed: enabled
                         ? () => _mutate('$sessionPath/stop')
@@ -317,8 +398,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     onPressed: enabled
                         ? () => _confirm(
                             title: 'تسديد جلسة ${station['name']}',
-                            message:
-                                  'المبلغ المستلم نقداً $amount د.ع.',
+                            message: 'المبلغ المستلم نقداً $amount د.ع.',
                             action: 'تأكيد الدفع',
                             path: '$sessionPath/pay',
                           )
@@ -326,9 +406,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     icon: const Icon(Icons.payments_outlined),
                     label: const Text('تسديد وطباعة وصل'),
                   ),
-                  if (widget.onAddToSale case final add?)
+                  if (widget.onAddToSale != null)
                     OutlinedButton(
-                      onPressed: enabled ? () => add(session) : null,
+                      onPressed: enabled ? () => _addToSale(session) : null,
                       child: const Text('إضافة لسلة البيع'),
                     ),
                 ],
@@ -368,7 +448,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (appPermissions.has('games.manage'))
+                if (widget.tableId == null &&
+                    appPermissions.has('games.manage'))
                   FilledButton.icon(
                     onPressed: _working || !_ready || _error != null
                         ? null
@@ -402,14 +483,18 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_ready && _stations.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Text('بعد ماكو محطات بليستيشن أو بليارد مضافة.'),
+            if (_ready && _visibleStations.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Text(
+                  widget.tableId == null
+                      ? 'بعد ماكو محطات بليستيشن أو بليارد مضافة.'
+                      : 'ماكو محطة متاحة أو جلسة مرتبطة بهذي الطاولة.',
+                ),
               ),
             Wrap(
               children: [
-                for (final station in _stations)
+                for (final station in _visibleStations)
                   SizedBox(
                     width: (space.maxWidth - 32) / columns,
                     child: _stationCard(station),
@@ -421,6 +506,78 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
       },
     );
   }
+}
+
+class _DurationDialog extends StatefulWidget {
+  const _DurationDialog({required this.stationName});
+
+  final String stationName;
+
+  @override
+  State<_DurationDialog> createState() => _DurationDialogState();
+}
+
+class _DurationDialogState extends State<_DurationDialog> {
+  final _form = GlobalKey<FormState>();
+  final _hours = TextEditingController();
+  final _minutes = TextEditingController();
+  int get _total =>
+      (_readInteger(_hours.text) ?? 0) * 60 +
+      (_readInteger(_minutes.text) ?? 0);
+
+  @override
+  void dispose() {
+    _hours.dispose();
+    _minutes.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('تسجيل مدة لعب • ${widget.stationName}'),
+    content: SingleChildScrollView(
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final field in [('الساعات', _hours), ('الدقائق', _minutes)])
+              TextFormField(
+                controller: field.$2,
+                decoration: InputDecoration(labelText: field.$1),
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp('[0-9٠-٩۰-۹]')),
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                validator: (value) {
+                  if (field.$2 == _minutes &&
+                      (_readInteger(value ?? '') ?? 0) >= 60) {
+                    return 'الدقائق من 0 إلى 59';
+                  }
+                  if (field.$2 == _hours && (_total < 1 || _total > 1440)) {
+                    return 'أدخل مدة من دقيقة إلى 24 ساعة';
+                  }
+                  return null;
+                },
+              ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('رجوع'),
+      ),
+      FilledButton(
+        onPressed: () {
+          if (_form.currentState!.validate()) Navigator.pop(context, _total);
+        },
+        child: const Text('إضافة للحساب'),
+      ),
+    ],
+  );
 }
 
 class _StationEditor extends StatefulWidget {
@@ -447,14 +604,6 @@ class _StationEditorState extends State<_StationEditor> {
     _name.dispose();
     _rate.dispose();
     super.dispose();
-  }
-
-  int? _hourlyRate(String text) {
-    final digits = text.trim().replaceAllMapped(RegExp('[٠-٩۰-۹]'), (match) {
-      final code = match[0]!.codeUnitAt(0);
-      return (code >= 0x6f0 ? code - 0x6f0 : code - 0x660).toString();
-    });
-    return int.tryParse(digits);
   }
 
   @override
@@ -494,7 +643,7 @@ class _StationEditorState extends State<_StationEditor> {
                 FilteringTextInputFormatter.allow(RegExp('[0-9٠-٩۰-۹]')),
               ],
               validator: (text) {
-                final rate = _hourlyRate(text!);
+                final rate = _readInteger(text!);
                 return rate == null || rate < 60 || rate > 100000000
                     ? 'أدخل سعراً من 60 إلى 100,000,000 د.ع'
                     : null;
@@ -515,7 +664,7 @@ class _StationEditorState extends State<_StationEditor> {
           Navigator.pop(context, {
             'name': _name.text.trim(),
             'game': _game,
-            'hourly_rate': _hourlyRate(_rate.text),
+            'hourly_rate': _readInteger(_rate.text),
           });
         },
         child: const Text('حفظ'),
