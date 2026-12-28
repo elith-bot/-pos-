@@ -157,8 +157,8 @@ def install_timed_games(app):
                 return failure('طلب بدء الجلسة غير صالح.', 400)
             table_id = (body or {}).get('table_id')
             minutes = (body or {}).get('duration_minutes')
-            if minutes is not None and (table_id is None or type(minutes) is not int or not 1 <= minutes <= 1440):
-                return failure('اختر طاولة وأدخل مدة صحيحة من دقيقة إلى 24 ساعة.', 400)
+            if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 1440):
+                return failure('أدخل مدة صحيحة من دقيقة إلى 24 ساعة.', 400)
             if table_id is not None:
                 error = _validate_target_table(table_id)
                 if error:

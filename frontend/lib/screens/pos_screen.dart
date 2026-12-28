@@ -1029,9 +1029,7 @@ class PosScreenState extends State<PosScreen> {
                             _selectedTabIndex = 2;
                           })
                       : null,
-                  onAssignedToTable: (sessionId) => setState(() {
-                    _directGames.remove(sessionId);
-                  }),
+                  onRemoveFromSale: _removeDirectGame,
                 )
               : _buildTablesGrid(),
         ),
@@ -3374,9 +3372,13 @@ class PosScreenState extends State<PosScreen> {
     });
   }
 
-  Future<void> _showTableGamePicker() async {
+  void _removeDirectGame(int id) {
+    setState(() => _directGames.remove(id));
+  }
+
+  Future<void> _showGamePicker() async {
     final table = _activeTable;
-    if (table == null || _busy) return;
+    if (_busy) return;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => Directionality(
@@ -3389,7 +3391,7 @@ class PosScreenState extends State<PosScreen> {
             child: Column(
               children: [
                 ListTile(
-                  title: Text('ألعاب • ${table['name']}'),
+                  title: Text('ألعاب • ${table?['name'] ?? 'بيع مباشر'}'),
                   trailing: IconButton(
                     tooltip: 'إغلاق',
                     onPressed: () => Navigator.pop(dialogContext),
@@ -3399,9 +3401,16 @@ class PosScreenState extends State<PosScreen> {
                 const Divider(height: 1),
                 Expanded(
                   child: TimedGamesScreen(
-                    tables: [table],
-                    tableId: table['id'] as int,
-                    onTableChanged: _refreshTableGames,
+                    tables: _tables,
+                    tableId: table?['id'] as int?,
+                    forDirectSale: table == null,
+                    onTableChanged: table == null ? null : _refreshTableGames,
+                    onAddToSale: table == null
+                        ? (session) => setState(() {
+                              _directGames[session['id'] as int] = session;
+                            })
+                        : null,
+                    onRemoveFromSale: _removeDirectGame,
                   ),
                 ),
               ],
@@ -3410,7 +3419,9 @@ class PosScreenState extends State<PosScreen> {
         ),
       ),
     );
-    if (mounted && _activeTable?['id'] == table['id']) await _refreshTableGames();
+    if (mounted && table != null && _activeTable?['id'] == table['id']) {
+      await _refreshTableGames();
+    }
   }
 
   Future<void> _submitPendingCheckout({bool manual = false}) async {
@@ -4304,10 +4315,10 @@ class PosScreenState extends State<PosScreen> {
             final cartWidth = _cartDesignWidth * cartScale;
             final compact = constraints.maxWidth <
                 cartWidth + _minimumProductsWidth + 2 * _widePagePadding + _columnGap;
-            final gameTableButton = appPermissions.has('sales.create') &&
-                    appPermissions.has('tables.edit')
+            final gameButton = appPermissions.has('sales.create') &&
+                    (_activeTable == null || appPermissions.has('tables.edit'))
                 ? TextButton.icon(
-                    onPressed: _busy ? null : _showTableGamePicker,
+                    onPressed: _busy ? null : _showGamePicker,
                     icon: const Icon(Icons.sports_esports_outlined),
                     label: const Text('إضافة لعب'),
                   )
@@ -4348,6 +4359,12 @@ class PosScreenState extends State<PosScreen> {
                           ),
                         ),
                       if (_pendingCheckout != null) _buildPendingCheckout(),
+                      if (_activeTable == null && gameButton != null &&
+                          (_selectedTabIndex == 0 || _selectedTabIndex == 2))
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: gameButton,
+                        ),
                       if (_activeTable != null)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
@@ -4378,8 +4395,8 @@ class PosScreenState extends State<PosScreen> {
                                           ),
                                         ),
                                       ),
-                                      if (!compact && gameTableButton != null)
-                                        gameTableButton,
+                                      if (!compact && gameButton != null)
+                                        gameButton,
                                       TextButton.icon(
                                         onPressed: _returnToTables,
                                         icon: const Icon(Icons.arrow_back, size: 18),
@@ -4387,8 +4404,8 @@ class PosScreenState extends State<PosScreen> {
                                       ),
                                     ],
                                   ),
-                                  if (compact && gameTableButton != null)
-                                    gameTableButton,
+                                  if (compact && gameButton != null)
+                                    gameButton,
                                 ],
                               ),
                             ),

@@ -1,6 +1,6 @@
 {
-  "version": "1.36.0",
-  "step": 63,
-  "slug": "game-table-cart",
-  "description_ar": "اختيار سلة جلسة اللعب وإضافة مدة اللعب من حساب الطاولة"
+  "version": "1.37.0",
+  "step": 64,
+  "slug": "game-sale-panel",
+  "description_ar": "إدارة أجهزة اللعب من الطاولات والبيع المباشر"
 }

@@ -130,7 +130,6 @@ class TimedGameTests(unittest.TestCase):
             'name': 'Station 2', 'game': 'playstation', 'hourly_rate': 5000,
         }, role='owner').json['id']
         start = f'stations/{station}/start'
-        self.assertEqual(self.post_game(start, {'duration_minutes': 90}).status_code, 400)
         for minutes in (0, 1441, 1.5, True):
             self.assertEqual(self.post_game(start, {'table_id': 1, 'duration_minutes': minutes}).status_code, 400)
         result = self.post_game(start, {'table_id': 1, 'duration_minutes': 90})
@@ -141,3 +140,16 @@ class TimedGameTests(unittest.TestCase):
         order = self.client.get('/api/tables/1/order', headers=self.cookies['cash'])
         self.assertEqual(order.json['game_sessions'], [game])
         self.assertEqual(self.checkout('recorded', table_id=1, game_session_ids=[game['id']]).status_code, 201)
+
+    def test_completed_duration_can_be_recorded_for_direct_sale(self):
+        station = self.post_game('stations', {
+            'name': 'Station 3', 'game': 'billiards', 'hourly_rate': 6000,
+        }, role='owner').json['id']
+        result = self.post_game(f'stations/{station}/start', {'duration_minutes': 20})
+        self.assertEqual(result.status_code, 201, result.json)
+        game = result.json['session']
+        self.assertIsNone(game['table_id'])
+        self.assertFalse(game['running'])
+        self.assertEqual(game['amount'], 2000)
+        self.assertEqual(Sale.query.count(), 0)
+        self.assertEqual(self.checkout('duration-direct', game_session_ids=[game['id']]).status_code, 201)

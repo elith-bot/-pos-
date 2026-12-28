@@ -22,15 +22,17 @@ class TimedGamesScreen extends StatefulWidget {
     super.key,
     required this.tables,
     this.onAddToSale,
-    this.onAssignedToTable,
+    this.onRemoveFromSale,
     this.tableId,
+    this.forDirectSale = false,
     this.onTableChanged,
-  });
+  }) : assert(!forDirectSale || tableId == null);
 
   final List<Map<String, dynamic>> tables;
   final ValueChanged<Map<String, dynamic>>? onAddToSale;
-  final ValueChanged<int>? onAssignedToTable;
+  final ValueChanged<int>? onRemoveFromSale;
   final int? tableId;
+  final bool forDirectSale;
   final Future<void> Function()? onTableChanged;
 
   @override
@@ -47,13 +49,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   bool _ready = false;
   bool _reading = false;
   bool _working = false;
-  Iterable<Map<String, dynamic>> get _visibleStations =>
-      _stations.where((station) {
-        final session = station['session'] as Map?;
-        return widget.tableId == null ||
-            session == null ||
-            session['table_id'] == widget.tableId;
-      });
+  bool get _inSalePanel => widget.tableId != null || widget.forDirectSale;
 
   @override
   void initState() {
@@ -62,7 +58,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (timer.tick % 10 == 0 && !_working) unawaited(_load());
       if (_clock.isRunning &&
-          _visibleStations.any((station) {
+          _stations.any((station) {
             final session = station['session'] as Map?;
             return session?['running'] == true;
           })) {
@@ -137,6 +133,10 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     if (result != null) await widget.onTableChanged?.call();
     if (!mounted) return false;
     setState(() => _working = false);
+    if (result?['session'] case final Map<String, dynamic> session
+        when widget.forDirectSale && session['running'] == false) {
+      widget.onAddToSale?.call(session);
+    }
     if (result?['sale'] case final Map<String, dynamic> sale) {
       setState(() => _lastSale = sale);
       await showDialog<void>(
@@ -155,6 +155,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     required String message,
     required String action,
     required String path,
+    int? closedSession,
   }) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -173,7 +174,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
         ],
       ),
     );
-    if (confirm == true && mounted) await _mutate(path);
+    if (confirm == true && mounted && await _mutate(path) && mounted) {
+      if (closedSession != null) widget.onRemoveFromSale?.call(closedSession);
+    }
   }
 
   Future<void> _edit([Map<String, dynamic>? station]) async {
@@ -191,8 +194,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
 
   Future<void> _start(Map<String, dynamic> station) async {
     final path = 'stations/${station['id']}/start';
-    if (widget.tableId case final tableId?) {
-      await _mutate(path, body: {'table_id': tableId});
+    if (_inSalePanel) {
+      await _mutate(path, body: {'table_id': widget.tableId});
       return;
     }
     final selected = await _chooseDestination(
@@ -248,6 +251,14 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   }
 
   Future<void> _addToSale(Map<String, dynamic> session) async {
+    if (widget.forDirectSale) {
+      widget.onAddToSale?.call(session);
+      return;
+    }
+    if (widget.tableId case final tableId?) {
+      await _assignToTable(session, tableId);
+      return;
+    }
     final table = await _chooseDestination(
       title: 'إضافة لسلة البيع',
       action: 'إضافة',
@@ -257,6 +268,10 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
       widget.onAddToSale?.call(session);
       return;
     }
+    await _assignToTable(session, table);
+  }
+
+  Future<void> _assignToTable(Map<String, dynamic> session, int table) async {
     final name =
         widget.tables
             .where((item) => item['id'] == table)
@@ -267,7 +282,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
           body: {'table_id': table},
         ) &&
         mounted) {
-      widget.onAssignedToTable?.call(session['id'] as int);
+      widget.onRemoveFromSale?.call(session['id'] as int);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('انضافت الجلسة لحساب $name.')));
@@ -308,6 +323,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final enabled = !_working && _error == null;
     final sessionPath = 'sessions/${session?['id']}';
     final tableId = session?['table_id'];
+    final belongsToPanel = !_inSalePanel || tableId == widget.tableId;
+    final canAttach = widget.tableId != null && tableId == null && !running;
     final table = widget.tables
         .where((table) => table['id'] == tableId)
         .firstOrNull;
@@ -331,7 +348,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (session == null && canManage && widget.tableId == null)
+                if (session == null && canManage)
                   IconButton(
                     tooltip: 'تعديل المحطة',
                     onPressed: enabled ? () => _edit(station) : null,
@@ -378,41 +395,49 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     icon: const Icon(Icons.play_arrow),
                     label: const Text('بدء الجلسة'),
                   ),
-                  if (widget.tableId != null)
+                  if (_inSalePanel)
                     OutlinedButton(
                       onPressed: enabled
                           ? () => _recordDuration(station)
                           : null,
                       child: const Text('تسجيل مدة لعب'),
                     ),
-                ] else if (running)
+                ] else if (!belongsToPanel) ...[
+                  if (canAttach)
+                    OutlinedButton(
+                      onPressed: enabled ? () => _addToSale(session) : null,
+                      child: const Text('إضافة لحساب الطاولة'),
+                    ),
+                ] else if (running) ...[
                   FilledButton.icon(
                     onPressed: enabled
                         ? () => _mutate('$sessionPath/stop')
                         : null,
                     icon: const Icon(Icons.stop),
                     label: const Text('إنهاء الوقت'),
-                  )
-                else if (tableId == null) ...[
-                  FilledButton.icon(
-                    onPressed: enabled
-                        ? () => _confirm(
-                            title: 'تسديد جلسة ${station['name']}',
-                            message: 'المبلغ المستلم نقداً $amount د.ع.',
-                            action: 'تأكيد الدفع',
-                            path: '$sessionPath/pay',
-                          )
-                        : null,
-                    icon: const Icon(Icons.payments_outlined),
-                    label: const Text('تسديد وطباعة وصل'),
                   ),
+                ] else if (tableId == null) ...[
+                  if (!widget.forDirectSale)
+                    FilledButton.icon(
+                      onPressed: enabled
+                          ? () => _confirm(
+                              title: 'تسديد جلسة ${station['name']}',
+                              message: 'المبلغ المستلم نقداً $amount د.ع.',
+                              action: 'تأكيد الدفع',
+                              path: '$sessionPath/pay',
+                              closedSession: session['id'] as int,
+                            )
+                          : null,
+                      icon: const Icon(Icons.payments_outlined),
+                      label: const Text('تسديد وطباعة وصل'),
+                    ),
                   if (widget.onAddToSale != null)
                     OutlinedButton(
                       onPressed: enabled ? () => _addToSale(session) : null,
                       child: const Text('إضافة لسلة البيع'),
                     ),
                 ],
-                if (session != null && canManage)
+                if (session != null && canManage && belongsToPanel)
                   TextButton(
                     onPressed: enabled
                         ? () => _confirm(
@@ -420,6 +445,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                             message: 'تعود المحطة متاحة ويُلغى المبلغ المستحق.',
                             action: 'إلغاء الجلسة',
                             path: '$sessionPath/cancel',
+                            closedSession: session['id'] as int,
                           )
                         : null,
                     child: const Text('إلغاء'),
@@ -448,14 +474,13 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (widget.tableId == null &&
-                    appPermissions.has('games.manage'))
+                if (appPermissions.has('games.manage'))
                   FilledButton.icon(
                     onPressed: _working || !_ready || _error != null
                         ? null
                         : () => _edit(),
                     icon: const Icon(Icons.add),
-                    label: const Text('إضافة محطة'),
+                    label: const Text('إضافة جهاز'),
                   ),
                 IconButton(
                   tooltip: 'تحديث المحطات',
@@ -483,18 +508,17 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_ready && _visibleStations.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Text(
-                  widget.tableId == null
-                      ? 'بعد ماكو محطات بليستيشن أو بليارد مضافة.'
-                      : 'ماكو محطة متاحة أو جلسة مرتبطة بهذي الطاولة.',
-                ),
+            if (_ready && _stations.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text('بعد ماكو أجهزة بليستيشن أو طاولات بليارد مضافة.'),
               ),
             Wrap(
               children: [
-                for (final station in _visibleStations)
+                for (final station in [
+                  ..._stations.where((station) => station['session'] == null),
+                  ..._stations.where((station) => station['session'] != null),
+                ])
                   SizedBox(
                     width: (space.maxWidth - 32) / columns,
                     child: _stationCard(station),

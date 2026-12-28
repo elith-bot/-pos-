@@ -59,7 +59,14 @@ void main() {
           'amount': minutes * 100, 'hourly_rate': 6000,
         };
       }
-      return response({}, 201);
+      return response({'session': gameSession}, 201);
+    }
+    if (path == '/api/sales/games/sessions/9/stop') {
+      gameSession!['running'] = false;
+      gameSession!['seconds'] = 61;
+      gameSession!['minutes'] = 2;
+      gameSession!['amount'] = 200;
+      return response({'session': gameSession});
     }
     if (path == '/api/sales/games/sessions/9/assign-table') {
       assignedGame = jsonDecode(request.body) as Map<String, dynamic>;
@@ -270,6 +277,7 @@ void main() {
       await tester.tap(find.text('إضافة لعب'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'opening the game picker');
+      expect(find.text('إضافة جهاز'), findsOneWidget);
       await tester.tap(find.text('تسجيل مدة لعب'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: 'opening the duration form');
@@ -285,6 +293,56 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('90 دقيقة • 9000 د.ع'), findsOneWidget);
       expect(find.text('إكمال الطلب • 9000 د.ع'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('direct game panel adds a stopped session to the sale cart', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    gameSession = {
+      'id': 9, 'name': 'بليارد 1', 'table_id': null, 'running': true,
+      'minutes': 1, 'seconds': 15, 'amount': 100, 'hourly_rate': 6000,
+    };
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.text('إضافة لعب'));
+      await tester.pumpAndSettle();
+      expect(find.text('ألعاب • بيع مباشر'), findsOneWidget);
+      expect(find.text('إضافة جهاز'), findsOneWidget);
+      await tester.tap(find.text('إنهاء الوقت'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('إغلاق'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('pos-section-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('إكمال الطلب • 200 د.ع'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('table game panel shows busy devices without changing another table session', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    gameSession = {
+      'id': 9, 'name': 'بليارد 1', 'table_id': 2, 'running': true,
+      'minutes': 1, 'seconds': 15, 'amount': 100, 'hourly_rate': 6000,
+    };
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('table-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('إضافة لعب'));
+      await tester.pumpAndSettle();
+      expect(find.text('بليارد 1'), findsOneWidget);
+      expect(find.text('تُحسب على طاولة 2'), findsOneWidget);
+      expect(find.text('بدء الجلسة'), findsNothing);
+      expect(find.text('إنهاء الوقت'), findsNothing);
+      expect(find.text('إضافة جهاز'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }, client);
