@@ -11,6 +11,7 @@ from role_access import has_permission
 from kitchen import (KitchenTicket, current_ticket, ensure_sent_quantities, kitchen_enabled, lock_cart,
                      parked_snapshot, sent_lines, settle_recipe_costs)
 from system_settings import get_settings
+from timed_games import GameSession, active_table_games, add_game_line
 
 
 class CheckoutTarget(db.Model):
@@ -160,6 +161,8 @@ def create_sale_transaction():
         return failure('حدّث الواجهة ثم أعد المحاولة.', 400)
     if ticket_id is None and key.startswith('kitchen-queue:'):
         return failure('معرّف البيع محجوز لطلبات التحضير.', 400)
+    if key.startswith('game-session:'):
+        return failure('معرّف البيع محجوز لجلسات اللعب.', 400)
     existing = Sale.query.filter_by(checkout_key=key).first()
     if existing:
         if existing.cashier_id != g.current_user.id:
@@ -185,8 +188,6 @@ def create_sale_transaction():
             snapshot = parked_snapshot(parked_ticket)
             data.update(items=snapshot['items'], global_discount=snapshot['global_discount'])
         items = normalized_items(data, saved_prices=parked_ticket is not None)
-        if not items:
-            raise ValueError('السلة فارغة.')
         discount = number(data.get('global_discount', 0))
         table = db.session.get(Table, table_id) if table_id else None
         order = ActiveOrder.query.filter_by(table_id=table_id).first() if table else None
@@ -196,8 +197,32 @@ def create_sale_transaction():
                     return checkout_review('ليس لديك صلاحية تعديل الطاولة.')
                 if not table or data.get('table_revision') != table_order_revision(table, order):
                     return checkout_review('تغيّر طلب الطاولة على جهاز آخر. أعد فتح الطاولة وراجع طلبها.')
-            elif not table or not table.is_active:
+            elif not table:
                 return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
+        game_ids = data.get('game_session_ids', [])
+        if (not isinstance(game_ids, list) or len(game_ids) > 1000 or
+                any(type(session_id) is not int or session_id < 1 for session_id in game_ids) or
+                len(set(game_ids)) != len(game_ids) or (parked_ticket and game_ids)):
+            raise ValueError('قائمة جلسات اللعب غير صالحة.')
+        if table:
+            games = active_table_games(table_id).order_by(GameSession.id).with_for_update().all()
+            if {session.id for session in games} != set(game_ids):
+                raise ValueError('تغيّرت جلسات اللعب. حدّث حساب الطاولة وراجعه.')
+            if target is None and not table.is_active and not games:
+                return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
+        elif game_ids:
+            games = (GameSession.query.filter(GameSession.id.in_(game_ids),
+                     GameSession.table_id.is_(None), GameSession.active_station_id.is_not(None))
+                     .order_by(GameSession.id).with_for_update().all())
+            if len(games) != len(game_ids):
+                raise ValueError('إحدى جلسات اللعب غير متاحة. حدّث السلة.')
+        else:
+            games = []
+        if any(session.stopped_at is None for session in games):
+            raise ValueError('أوقف وقت كل جلسات اللعب قبل تسديد الطلب.')
+        if not items and not games:
+            raise ValueError('السلة فارغة.')
+        game_total = sum(session.bill(session.stopped_at)[2] for session in games)
         gross = sum(price * effective for _, _, _, price, _, effective in items)
         item_discounts = sum(d * q for _, _, _, _, d, q in items)
         revenue = gross - item_discounts - discount
@@ -215,10 +240,12 @@ def create_sale_transaction():
             order_type='table' if table else 'direct',
             table_name=(table.name or f'طاولة {table.table_number}') if table else None,
             cashier_name=g.current_user.full_name, payment_method=data.get('payment_method') or 'نقداً',
-            total_purchase_cost=cost, total_selling_amount=gross,
-            total_discount=item_discounts + discount, net_profit=revenue - cost)
+            total_purchase_cost=cost, total_selling_amount=gross + game_total,
+            total_discount=item_discounts + discount, net_profit=revenue - cost + game_total)
         db.session.add(sale)
         db.session.flush()
+        for session in games:
+            add_game_line(sale, session)
         if ticket:
             ticket.sale_id = sale.id
             ticket.active_key = None

@@ -160,7 +160,8 @@ class _SaleReceiptDialogState extends State<SaleReceiptDialog> {
             'الكاشير ${sale['cashier_name'] ?? '—'} • الدفع ${sale['payment_method'] ?? '—'}',
           ),
           if (sale['table_name'] case final String table)
-            if (table.isNotEmpty) Text('الطاولة $table'),
+            if (table.isNotEmpty)
+              Text('${sale['order_type'] == 'game' ? 'المحطة' : 'الطاولة'} $table'),
           const Divider(),
           for (final item in items)
             Padding(

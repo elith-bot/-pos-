@@ -1,0 +1,109 @@
+import unittest
+from unittest.mock import patch
+
+from werkzeug.security import generate_password_hash
+
+from app import create_app
+from models import Product, Sale, Table, User, db
+from timed_games import GameSession
+
+
+class TimedGameTests(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app({'TESTING': True, 'SQLALCHEMY_DATABASE_URI': 'sqlite:///:memory:'})
+        self.context = self.app.app_context()
+        self.context.push()
+        self.client = self.app.test_client()
+        product = Product(name='Tea', stock_quantity=20, selling_price=1500, purchase_price=500)
+        db.session.add_all([
+            User(username='games_owner', full_name='Owner', role='owner',
+                 is_active=True, password_hash=generate_password_hash('games-test-password')),
+            User(username='games_cash', full_name='Cashier', role='cashier',
+                 is_active=True, password_hash=generate_password_hash('games-test-password')),
+            Table(table_number=1),
+            product,
+        ])
+        db.session.commit()
+        self.product_id = product.id
+        self.cookies = {}
+        for role in ('owner', 'cash'):
+            login = self.client.post('/api/auth/login', json={
+                'username': f'games_{role}', 'password': 'games-test-password',
+            })
+            self.cookies[role] = {'Authorization': 'Bearer ' + login.json['token']}
+
+    def tearDown(self):
+        db.session.remove()
+        self.context.pop()
+
+    def post_game(self, path, body=None, role='cash'):
+        return self.client.post(f'/api/sales/games/{path}', json=body, headers=self.cookies[role])
+
+    def start(self, table_id=None, game='billiards'):
+        station = self.post_game('stations', {
+            'name': 'Station 1', 'game': game, 'hourly_rate': 6000,
+        }, role='owner')
+        self.assertEqual(station.status_code, 201, station.json)
+        station_path = f"stations/{station.json['id']}/start"
+        with patch('timed_games.time', return_value=1000):
+            started = self.post_game(station_path, {'table_id': table_id})
+        self.assertEqual(started.status_code, 201, started.json)
+        self.assertEqual(self.post_game(station_path).status_code, 409)
+        return started.json['session']['id']
+
+    def stop(self, session_id, now=1061):
+        with patch('timed_games.time', return_value=now):
+            stopped = self.post_game(f'sessions/{session_id}/stop')
+        self.assertEqual(stopped.status_code, 200, stopped.json)
+        return stopped.json['session']
+
+    def checkout(self, key, **body):
+        return self.client.post('/api/sales', json=dict(checkout_key=key, **body),
+                                headers=self.cookies['cash'])
+
+    def test_clock_freezes_and_direct_payment_is_idempotent(self):
+        self.assertEqual(self.post_game('stations', {}).status_code, 403)
+        session = self.start(game='playstation')
+        self.assertEqual(self.post_game(f'sessions/{session}/pay').status_code, 409)
+        self.assertEqual(self.stop(session)['amount'], 200)
+        self.assertEqual(self.stop(session, now=4500)['seconds'], 61)
+        url = f'sessions/{session}/pay'
+        paid = self.post_game(url)
+        self.assertEqual(paid.status_code, 201, paid.json)
+        self.assertEqual(paid.json['sale']['total_selling_amount'], 200)
+        self.assertEqual(self.post_game(url).json['sale']['id'], paid.json['sale']['id'])
+        self.assertEqual(Sale.query.count(), 1)
+        self.assertIsNone(db.session.get(GameSession, session).active_station_id)
+
+    def test_table_sessions_require_current_quote_and_settle_with_food(self):
+        first = self.start(table_id=1)
+        second = self.start(table_id=1)
+        self.stop(first)
+        body = dict(table_id=1, items=[{'product_id': self.product_id, 'quantity': 2}])
+        self.assertEqual(self.checkout('no-quote', **body).status_code, 400)
+        self.assertEqual(self.checkout('running', game_session_ids=[first, second], **body).status_code, 400)
+        self.stop(second, now=1001)
+        self.assertEqual(self.post_game(f'sessions/{first}/pay').status_code, 409)
+        sale = self.checkout('with-games', game_session_ids=[first, second], **body)
+        self.assertEqual(sale.status_code, 201, sale.json)
+        self.assertEqual(sale.json['sale']['total_selling_amount'], 3300)
+        self.assertEqual(len(sale.json['sale']['items']), 3)
+        self.assertEqual(db.session.get(Product, self.product_id).stock_quantity, 18)
+        self.assertEqual(self.checkout('with-games', game_session_ids=[first, second], **body).status_code, 200)
+        self.assertEqual(Sale.query.count(), 1)
+
+    def test_direct_cart_cannot_take_a_session_twice(self):
+        session = self.start()
+        self.stop(session)
+        result = self.checkout('direct', items=[], game_session_ids=[session])
+        self.assertEqual(result.status_code, 201, result.json)
+        self.assertEqual(self.checkout('second', items=[], game_session_ids=[session]).status_code, 400)
+        self.assertEqual(Sale.query.count(), 1)
+
+    def test_linked_table_cannot_be_deleted_and_cancel_requires_permission(self):
+        session = self.start(table_id=1)
+        self.assertEqual(self.client.delete('/api/tables/1', headers=self.cookies['owner']).status_code, 400)
+        self.assertEqual(self.post_game(f'sessions/{session}/cancel').status_code, 403)
+        self.assertEqual(self.post_game(f'sessions/{session}/cancel', role='owner').status_code, 200)
+        self.assertEqual(self.client.delete('/api/tables/1', headers=self.cookies['owner']).status_code, 200)
+        self.assertEqual(Sale.query.count(), 0)

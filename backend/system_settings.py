@@ -79,6 +79,10 @@ def install_settings(app):
                 return failure('تغيرت الإعدادات بجهاز آخر. أعد تحميلها قبل الحفظ.', 409)
             if not value['tabs']['tables'] and ActiveOrder.query.join(ActiveOrderItem).filter(ActiveOrder.table_id.isnot(None)).first():
                 return failure('أكمل طلبات الطاولات المفتوحة قبل إخفائها.', 409)
+            from timed_games import GameSession
+            if not value['tabs']['tables'] and GameSession.query.filter(
+                    GameSession.active_station_id.is_not(None)).first():
+                return failure('أكمل جلسات اللعب المفتوحة قبل إخفاء الطاولات.', 409)
             if row:
                 changed = SystemSettings.query.filter_by(id=1, revision=expected).update(
                     {'value': json.dumps(value), 'revision': expected + 1})

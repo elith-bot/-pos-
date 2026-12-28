@@ -35,7 +35,7 @@ def sale_sections(sales, costs, profits=None):
     if profits: item_columns += ['الربح']
     for s in sales:
         gross, discount = s.get('total_selling_amount', 0), s.get('total_discount', 0)
-        kind = {'direct':'بيع مباشر','table':'طاولة','draft':'مسودة'}.get(s.get('order_type'),'غير مسجل')
+        kind = {'direct':'بيع مباشر','table':'طاولة','draft':'مسودة','game':'جلسة لعب'}.get(s.get('order_type'),'غير مسجل')
         row = [s.get('id', 'مسودة'), s.get('created_at', ''), s.get('cashier_name', ''), s.get('payment_method', ''), kind, s.get('table_name') or '—', len(s.get('items',[])), gross, discount, round(gross-discount, 2)]
         if costs: row += [s.get('total_purchase_cost')]
         if profits: row += [s.get('net_profit')]

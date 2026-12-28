@@ -3,6 +3,9 @@ from models import db, Table, ActiveOrder, ActiveOrderItem, Product
 
 @core.action(name="get_tables", description="يجلب جميع الطاولات مع أسعار طلباتها النشطة")
 def get_tables():
+    from timed_games import GameSession
+    linked = {table_id for table_id, in db.session.query(GameSession.table_id).filter(
+        GameSession.table_id.is_not(None), GameSession.active_station_id.is_not(None)).distinct()}
     tables = Table.query.order_by(Table.table_number.asc()).all()
     result = []
     for t in tables:
@@ -15,7 +18,7 @@ def get_tables():
             'id': t.id,
             'table_number': t.table_number,
             'name': t.name or f"طاولة {t.table_number}",
-            'is_active': t.is_active,
+            'is_active': t.is_active or t.id in linked,
             'total_price': total_price
         })
     return result
@@ -34,6 +37,10 @@ def create_tables(count: int):
 
 @core.action(name="clear_all_tables", description="يحذف جميع الطاولات والطلبات النشطة (للتهيئة)")
 def clear_all_tables():
+    from timed_games import GameSession
+    if GameSession.query.filter(GameSession.table_id.is_not(None),
+                                GameSession.active_station_id.is_not(None)).first():
+        return {"status": "error", "message": "سدّد جلسات اللعب المرتبطة قبل حذف الطاولات."}
     ActiveOrderItem.query.delete()
     ActiveOrder.query.delete()
     Table.query.delete()

@@ -168,11 +168,15 @@ class SaleDetailsDialog extends StatelessWidget {
                         switch (sale['order_type']) {
                           'table' => 'طلب طاولة',
                           'direct' => 'بيع مباشر',
+                          'game' => 'جلسة لعب',
                           _ => 'غير مسجل',
                         },
                       ),
                       if (sale['table_name'] != null)
-                        ('الطاولة', '${sale['table_name']}'),
+                        (
+                          sale['order_type'] == 'game' ? 'المحطة' : 'الطاولة',
+                          '${sale['table_name']}',
+                        ),
                       ('عدد الأصناف المختلفة', '$distinct'),
                       ('عدد سطور الطلب', '${items.length}'),
                       if (items.any((i) => i['is_weight'] == false))

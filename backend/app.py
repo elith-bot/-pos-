@@ -3,6 +3,7 @@ import json
 from catalog_search import catalog_search
 import random
 from datetime import datetime, timedelta
+from time import time
 from werkzeug.exceptions import BadRequest
 from report_filters import report_window
 from flask import Flask, request, jsonify, g
@@ -18,6 +19,7 @@ from security import install_security, issue_session, manageable, revoke, failur
 from transactions import (create_sale_transaction, get_checkout_target, save_table_transaction,
                           table_order_revision)
 from transactions import number
+from timed_games import active_table_games, install_timed_games, lock_game_table
 from hr_finance import install_hr_finance
 from report_exports import install_exports
 from roles_api import install_roles
@@ -49,6 +51,7 @@ def create_app(test_config=None):
     install_kitchen(app)
     install_roles(app)
     install_hr_finance(app)
+    install_timed_games(app)
     app.register_blueprint(support_bp)
     app.register_blueprint(replication_bp)
 
@@ -1090,11 +1093,11 @@ def create_app(test_config=None):
 
     @app.route('/api/tables/<int:table_id>', methods=['DELETE'])
     def delete_table(table_id):
-        table = Table.query.get(table_id)
+        table = lock_game_table(table_id)
         if not table:
             return jsonify({'status': 'error', 'message': 'الطاولة غير موجودة'}), 404
             
-        if table.is_active:
+        if table.is_active or active_table_games(table_id).with_for_update().first():
             return jsonify({'status': 'error', 'message': 'لا يمكن حذف طاولة مشغولة بطلبات حالياً'}), 400
             
         db.session.delete(table)
@@ -1110,7 +1113,9 @@ def create_app(test_config=None):
         active_order = ActiveOrder.query.filter_by(table_id=table_id).first()
         return jsonify(status='success', has_order=active_order is not None,
                        order=active_order.to_dict() if active_order else None,
-                       revision=table_order_revision(table, active_order))
+                       revision=table_order_revision(table, active_order),
+                       game_sessions=[session.payload(int(time()))
+                                      for session in active_table_games(table_id).order_by('id')])
 
     @app.route('/api/tables/<int:table_id>/order', methods=['POST'])
     def save_table_order(table_id):

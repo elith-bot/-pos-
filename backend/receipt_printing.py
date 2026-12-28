@@ -22,7 +22,8 @@ def receipt_rows(sale, settings, offset):
         (f'الدفع: {sale.payment_method or "—"}', False),
     ])
     if sale.table_name:
-        rows.append((f'الطاولة: {sale.table_name}', False))
+        label = 'المحطة' if sale.order_type == 'game' else 'الطاولة'
+        rows.append((f'{label}: {sale.table_name}', False))
     for item in sale.items:
         name = ' - '.join(filter(None, (item.product_name, item.variant_name)))
         unit = ' غ' if item.is_weight is True else ''

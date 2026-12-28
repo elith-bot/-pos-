@@ -29,6 +29,7 @@ void main() {
   final savedOrders = <Map<String, dynamic>>[];
   var failSave = false;
   Map<String, dynamic>? snapshot;
+  Map<String, dynamic>? startedGame;
   http.Response response(Object body, [int status = 200]) => http.Response(
     jsonEncode(body),
     status,
@@ -36,6 +37,21 @@ void main() {
   );
   MockClient client() => MockClient((request) async {
     final path = request.url.path;
+    if (path == '/api/sales/games/stations') {
+      return response({
+        'stations': [{
+          'id': 7,
+          'name': 'بليارد 1',
+          'game': 'billiards',
+          'hourly_rate': 6000,
+          'session': null,
+        }],
+      });
+    }
+    if (path == '/api/sales/games/stations/7/start') {
+      startedGame = jsonDecode(request.body) as Map<String, dynamic>;
+      return response({}, 201);
+    }
     if (path.endsWith('/products'))
       return response({
         'products': [product],
@@ -138,6 +154,7 @@ void main() {
     savedOrders.clear();
     snapshot = null;
     failSave = false;
+    startedGame = null;
     ApiService.authToken = 'test';
     ApiService.currentUser = UserModel(
       id: 1,
@@ -169,6 +186,29 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('games are under tables and can start against a table', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('الألعاب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بدء الجلسة'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بيع مباشر'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('طاولة 2').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ابدأ'));
+      await tester.pumpAndSettle();
+      expect(startedGame, {'table_id': 2});
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
 
   testWidgets('product quantity mode and measurement switches show relevant fields', (
     tester,

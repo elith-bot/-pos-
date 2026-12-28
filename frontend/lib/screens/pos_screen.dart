@@ -20,6 +20,7 @@ import '../widgets/product_photo_body.dart';
 import '../widgets/export_menu.dart';
 import '../widgets/product_variants_editor.dart';
 import '../widgets/sale_receipt_dialog.dart';
+import 'timed_games_screen.dart';
 
 enum _ProductQuantityMode {
   count('كمية عددية'),
@@ -308,6 +309,14 @@ class PosScreenState extends State<PosScreen> {
   final Map<String, TextEditingController> _controllers = {};
 
   int _selectedTabIndex = 0;
+  bool _showTableGames = false;
+  List<Map<String, dynamic>> _tableGames = [];
+  final Map<int, Map<String, dynamic>> _directGames = {};
+  Iterable<Map<String, dynamic>> get _saleGames =>
+      _activeTable == null ? _directGames.values : _tableGames;
+  int get _gameCheckoutAmount => _saleGames
+      .where((session) => session['running'] != true)
+      .fold(0, (amount, session) => amount + (session['amount'] as int));
   List<Map<String, dynamic>> _tables = [];
   bool _isLoadingTables = false;
   Map<String, dynamic>? _activeTable;
@@ -611,7 +620,7 @@ class PosScreenState extends State<PosScreen> {
     }
     if (_busy) return;
     if (!await prepareToLeave()) return;
-    if (_activeTable == null && (_cart.isNotEmpty || _hasDirectDraft)) {
+    if (_activeTable == null && (_cart.isNotEmpty || _hasDirectDraft || _directGames.isNotEmpty)) {
       _notice('أكمل أو امسح سلة البيع المباشر قبل فتح طاولة.');
       return;
     }
@@ -630,6 +639,7 @@ class PosScreenState extends State<PosScreen> {
     _globalDiscount = 0.0;
     _customTotalSellingPrice = null;
     _tableRevision = orderData['revision'] as String?;
+    _tableGames = List<Map<String, dynamic>>.from(orderData['game_sessions'] as List? ?? []);
     _sentToKitchen = {};
     _kitchenStatus = null;
 
@@ -986,6 +996,41 @@ class PosScreenState extends State<PosScreen> {
                       ),
                   ],
                 ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTableSections() {
+    if (!appPermissions.has('sales.create')) return _buildTablesGrid();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('طاولات المطعم')),
+              ButtonSegment(value: true, label: Text('الألعاب'), icon: Icon(Icons.sports_esports_outlined)),
+            ],
+            selected: {_showTableGames},
+            onSelectionChanged: (selection) {
+              setState(() => _showTableGames = selection.single);
+              if (!_showTableGames) unawaited(_loadTables());
+            },
+          ),
+        ),
+        Expanded(
+          child: _showTableGames && _selectedTabIndex == 1
+              ? TimedGamesScreen(
+                  tables: _tables,
+                  onAddToSale: _activeTable == null
+                      ? (session) => setState(() {
+                            _directGames[session['id'] as int] = session;
+                            _selectedTabIndex = 2;
+                          })
+                      : null,
+                )
+              : _buildTablesGrid(),
         ),
       ],
     );
@@ -3235,12 +3280,17 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _completeCheckout() async {
-    if (_cart.isEmpty) return;
+    if (_cart.isEmpty && _saleGames.isEmpty) return;
+    if (_saleGames.any((session) => session['running'] == true)) {
+      _notice('أوقف وقت جلسات اللعب ثم حدّث حساب الطاولة.');
+      return;
+    }
     await _queueCheckout({
       'payment_method': 'نقداً',
       'global_discount': _globalDiscount,
       'table_id': _activeTable?['id'],
       'items': _cart.map((item) => item.toJson()).toList(),
+      if (_saleGames.isNotEmpty) 'game_session_ids': _saleGames.map((session) => session['id']).toList(),
     });
   }
 
@@ -3288,6 +3338,8 @@ class PosScreenState extends State<PosScreen> {
           _kitchenStatus = null;
           _hasDirectDraft = false;
           _activeTable = null;
+          _tableGames = [];
+          _directGames.clear();
           _tableRevision = null;
           _cartNotifier.value = [];
           _cardQuantitiesNotifier.value = {};
@@ -3303,6 +3355,20 @@ class PosScreenState extends State<PosScreen> {
       if (mounted) setState(() => _busy = false);
     }
     if (mounted) await _submitPendingCheckout();
+  }
+
+  Future<void> _refreshTableGames() async {
+    final tableId = _activeTable?['id'] as int?;
+    if (tableId == null) return;
+    final order = await ApiService.getTableOrder(tableId);
+    if (!mounted || _activeTable?['id'] != tableId) return;
+    if (order == null) {
+      _notice(ApiService.lastError);
+      return;
+    }
+    setState(() {
+      _tableGames = List<Map<String, dynamic>>.from(order['game_sessions'] as List? ?? []);
+    });
   }
 
   Future<void> _submitPendingCheckout({bool manual = false}) async {
@@ -3971,11 +4037,30 @@ class PosScreenState extends State<PosScreen> {
                               ),
                             ),
                           ),
-                        if (_cart.isEmpty)
+                        if (_cart.isEmpty && _saleGames.isEmpty)
                           SliverToBoxAdapter(
                             child: _emptyState(
                               Icons.shopping_bag_outlined,
                               'السلة فارغة\nاختر منتجات لإضافتها إلى الطلب',
+                            ),
+                          ),
+                        for (final session in _saleGames)
+                          SliverToBoxAdapter(
+                            child: ListTile(
+                              leading: const Icon(Icons.sports_esports_outlined),
+                              title: Text('${session['name']}'),
+                              subtitle: Text(session['running'] == true
+                                  ? 'الوقت مستمر'
+                                  : '${session['minutes']} دقيقة • ${session['amount']} د.ع'),
+                              trailing: _activeTable == null
+                                  ? IconButton(
+                                      tooltip: 'إزالة الجلسة من السلة',
+                                      onPressed: _busy ? null : () => setState(() {
+                                        _directGames.remove(session['id']);
+                                      }),
+                                      icon: const Icon(Icons.close),
+                                    )
+                                  : null,
                             ),
                           ),
                         SliverPadding(
@@ -4048,6 +4133,12 @@ class PosScreenState extends State<PosScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (_activeTable != null)
+                  TextButton.icon(
+                    onPressed: _busy ? null : _refreshTableGames,
+                    icon: const Icon(Icons.sports_esports_outlined, size: 16),
+                    label: const Text('تحديث جلسات الطاولة'),
+                  ),
                 if (_kitchenStatus != null)
                   TextButton.icon(onPressed: _busy ? null : () => _refreshKitchenDraft(),
                     icon: const Icon(Icons.refresh, size: 16), label: Text(_kitchenStatus!)),
@@ -4068,14 +4159,14 @@ class PosScreenState extends State<PosScreen> {
                 FilledButton.icon(
                   key: const ValueKey('checkout'),
                   onPressed:
-                      _cart.isEmpty || !appPermissions.has('sales.create')
+                      (_cart.isEmpty && _saleGames.isEmpty) || !appPermissions.has('sales.create')
                       ? null
                       : _completeCheckout,
                   icon: const Icon(Icons.check_circle_outline),
                   label: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Text(
-                      'إكمال الطلب • ${total.toStringAsFixed(0)} د.ع',
+                      'إكمال الطلب • ${(total + _gameCheckoutAmount).toStringAsFixed(0)} د.ع',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -4255,7 +4346,7 @@ class PosScreenState extends State<PosScreen> {
                                 index: _selectedTabIndex,
                                 children: [
                                   _panel(_buildProductsArea()),
-                                  _panel(_buildTablesGrid()),
+                                  _panel(_buildTableSections()),
                                   _buildCartPanel(cartWidth, cartScale),
                                   if (_showKitchenQueue) _panel(_buildKitchenQueue()),
                                 ],
@@ -4271,14 +4362,16 @@ class PosScreenState extends State<PosScreen> {
                                             : _selectedTabIndex == 1 ? 1 : 0,
                                         children: [
                                           _buildProductsArea(),
-                                          _buildTablesGrid(),
+                                          _buildTableSections(),
                                           if (_showKitchenQueue) _buildKitchenQueue(),
                                         ],
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: _columnGap),
-                                  _buildCartPanel(cartWidth, cartScale),
+                                  if (_selectedTabIndex != 1 || !_showTableGames) ...[
+                                    const SizedBox(width: _columnGap),
+                                    _buildCartPanel(cartWidth, cartScale),
+                                  ],
                                 ],
                               ),
                       ),
