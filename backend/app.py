@@ -29,7 +29,7 @@ from system_settings import install_settings, get_settings
 from kitchen import (KitchenLine, KitchenProduct, configure_product, install_kitchen, product_has_open_prep,
                      product_payloads)
 from label_printing import available_printers, make_barcode, preview_data_url, print_stickers
-from receipt_printing import print_receipt, receipt_rows
+from receipt_printing import E801M_RECEIPT_PRINTER, print_receipt, receipt_rows
 from remote_support import support_bp
 from peer_gateway import install_peer_gateway
 from cashier_network import install_cashier_network
@@ -983,6 +983,8 @@ def create_app(test_config=None):
     @app.get('/api/sales/receipt-printers')
     def receipt_printers():
         printers, default = available_printers()
+        if E801M_RECEIPT_PRINTER in printers:
+            default = E801M_RECEIPT_PRINTER
         return jsonify(printers=printers, default_printer=default)
 
     @app.post('/api/sales/<int:sale_id>/print-receipt')
