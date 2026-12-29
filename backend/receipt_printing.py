@@ -8,9 +8,10 @@ from label_printing import _arabic, _font
 
 E801M_RECEIPT_PRINTER = 'E801M Receipts'
 _LINE_HEIGHT = 34
-_MARGIN = 24
+_FRAME_INSET = 3
+_VERTICAL_INSET = 8
 _E801M_FEED_AND_CUT = b'\x1bJ\xc8' * 2 + b'\x1dV\x01'
-_SIDE_MARGIN = 14
+_SIDE_MARGIN = 8
 _CELL_PADDING = 5
 _TABLE_HEADINGS = ('المنتج', 'الكمية', 'سعر الوحدة', 'الخصم', 'السعر الإجمالي')
 
@@ -126,7 +127,7 @@ def _render_lines(rows, width):
         else:
             font = fonts[style]
             rendered.extend((_arabic(line), font, style)
-                            for line in _lines(text, font, width - 28, scratch))
+                            for line in _lines(text, font, width - 2 * _SIDE_MARGIN, scratch))
     return rendered
 
 
@@ -140,11 +141,16 @@ def _table_columns(width):
 
 
 def _receipt_image(lines, width):
-    image = Image.new('RGB', (width, len(lines) * _LINE_HEIGHT + _MARGIN), 'white')
+    height = len(lines) * _LINE_HEIGHT + 2 * _VERTICAL_INSET
+    image = Image.new('RGB', (width, height), 'white')
     canvas = ImageDraw.Draw(image)
+    canvas.rectangle(
+        (_FRAME_INSET, _FRAME_INSET, width - 1 - _FRAME_INSET, height - 1 - _FRAME_INSET),
+        outline='black', width=2,
+    )
     columns = _table_columns(width)
     for index, line in enumerate(lines):
-        y = 12 + index * _LINE_HEIGHT
+        y = _VERTICAL_INSET + index * _LINE_HEIGHT
         if isinstance(line, _TableLine):
             edge = width - _SIDE_MARGIN
             if line.top_border or index == 0:
@@ -164,11 +170,11 @@ def _receipt_image(lines, width):
             continue
         text, font, style = line
         if style == 'rule':
-            canvas.line((14, y + 12, width - 14, y + 12), fill='black', width=2)
+            canvas.line((_SIDE_MARGIN, y + 12, width - _SIDE_MARGIN, y + 12), fill='black', width=2)
         elif style in {'title', 'business', 'center', 'receipt_number'}:
             canvas.text((width // 2, y), text, font=font, fill='black', anchor='mt')
         else:
-            canvas.text((width - 14, y + 4), text, font=font, fill='black', anchor='rt')
+            canvas.text((width - _SIDE_MARGIN, y + 4), text, font=font, fill='black', anchor='rt')
     return image
 
 
@@ -222,7 +228,7 @@ def print_receipt(printer, paper, rows, sale_id):
         if draw_width <= 0:
             raise OSError('طابعة الوصولات غير جاهزة.')
         scale = draw_width / width
-        lines_per_page = (int(page_height / scale) - _MARGIN) // _LINE_HEIGHT
+        lines_per_page = (int(page_height / scale) - 2 * _VERTICAL_INSET) // _LINE_HEIGHT
         if lines_per_page < 1:
             raise OSError('مقاس الورق في تعريف الطابعة غير صالح.')
         dc.StartDoc(f'POS Receipt #{sale_id}')
