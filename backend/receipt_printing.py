@@ -1,7 +1,8 @@
 """Customer receipts rendered from the sale recorded by the cashier."""
+from dataclasses import dataclass
 from datetime import timedelta
 
-from PIL import Image, ImageDraw, ImageWin
+from PIL import Image, ImageDraw, ImageFont, ImageWin
 
 from label_printing import _arabic, _font
 
@@ -9,11 +10,26 @@ E801M_RECEIPT_PRINTER = 'E801M Receipts'
 _LINE_HEIGHT = 34
 _MARGIN = 24
 _E801M_FEED_AND_CUT = b'\x1bJ\xc8' * 2 + b'\x1dV\x01'
+_SIDE_MARGIN = 14
+_CELL_PADDING = 5
+_TABLE_HEADINGS = ('المنتج', 'الكمية', 'سعر الوحدة', 'الخصم', 'السعر الإجمالي')
+
+
+@dataclass(frozen=True)
+class _TableLine:
+    cells: tuple[str, ...]
+    font: ImageFont.ImageFont | ImageFont.FreeTypeFont
+    heading: bool
+    top_border: bool
+    bottom_border: bool
 
 
 def receipt_rows(sale, settings, offset):
+    def number(value):
+        return f'{value:,.2f}'.rstrip('0').rstrip('.')
+
     def money(value):
-        return f'{value:,.2f}'.rstrip('0').rstrip('.') + ' د.ع'
+        return f'{number(value)} د.ع'
 
     rows = [('Moon POS', 'title')]
     if business_name := settings.get('business_name'):
@@ -21,7 +37,7 @@ def receipt_rows(sale, settings, offset):
     for key in ('business_phone', 'business_address'):
         if settings.get(key):
             rows.append((settings[key], 'center'))
-    rows.extend([('', 'rule'), (f'وصل بيع #{sale.id}', 'strong')])
+    rows.extend([('', 'rule'), (f'وصل بيع رقم {sale.id}', 'receipt_number')])
     if sale.created_at:
         date = (sale.created_at + timedelta(minutes=offset)).strftime('%Y-%m-%d %H:%M')
         rows.append((f'التاريخ والوقت: {date}', 'normal'))
@@ -33,34 +49,27 @@ def receipt_rows(sale, settings, offset):
         label = 'المحطة' if sale.order_type == 'game' else 'الطاولة'
         rows.append((f'{label}: {sale.table_name}', 'normal'))
     rows.append((f'طريقة الدفع: {sale.payment_method or "—"}', 'normal'))
-    rows.extend([('', 'rule'), ('تفاصيل الطلب', 'strong')])
+    rows.extend([('', 'rule'), ('تفاصيل الطلب • المبالغ بالدينار العراقي', 'normal'),
+                 (_TABLE_HEADINGS, 'table_heading')])
 
-    for line_number, item in enumerate(sorted(sale.items, key=lambda item: item.id), 1):
+    for item in sorted(sale.items, key=lambda item: item.id):
         name = item.product_name
         if item.variant_name and not name.endswith(f' ({item.variant_name})'):
             name = f'{name} ({item.variant_name})'
         quantity = item.quantity or 0
         weighed = item.is_weight is True
-        rows.append((f'{line_number}. {name}', 'strong'))
-        rows.append((f'الكمية: {quantity:g}{" غ" if weighed else ""}', 'normal'))
+        unit_price = '—' if item.unit_selling_price is None else number(item.unit_selling_price)
         if weighed and item.weight_unit_grams:
-            basis = f'لكل {item.weight_unit_grams:g} غ'
+            if item.unit_selling_price is not None:
+                unit_price += f'\nلكل {item.weight_unit_grams:g} غ'
             units = quantity / item.weight_unit_grams
         elif item.is_weight is False:
-            basis = 'للوحدة'
             units = quantity
         else:
-            basis = None
             units = None
-        if basis is not None and item.unit_selling_price is not None:
-            rows.append((f'السعر {basis}: {money(item.unit_selling_price)}', 'normal'))
-            discount = (item.discount or 0) * units
-            if round(discount, 2):
-                rows.append((f'خصم الصنف: {money(discount)}', 'normal'))
-        rows.extend([
-            (f'صافي الصنف: {money(item.total_price or 0)}', 'normal'),
-            ('', 'rule'),
-        ])
+        discount = '—' if units is None else number((item.discount or 0) * units)
+        rows.append(((name, f'{quantity:g}{" غ" if weighed else ""}', unit_price,
+                      discount, number(item.total_price or 0)), 'table_row'))
     rows.extend([
         (f'المجموع قبل الخصم: {money(sale.total_selling_amount or 0)}', 'normal'),
         (f'مجموع الخصم: {money(sale.total_discount or 0)}', 'normal'),
@@ -92,12 +101,28 @@ def _render_lines(rows, width):
     scratch = ImageDraw.Draw(Image.new('RGB', (1, 1)))
     fonts = {style: _font(size, bold) for style, size, bold in (
         ('title', 31, True), ('business', 28, True), ('center', 23, False),
-        ('strong', 25, True), ('normal', 23, False),
+        ('receipt_number', 25, True), ('strong', 25, True), ('normal', 23, False),
+        ('table_heading', 21 if width == 576 else 17, True),
+        ('table_row', 22 if width == 576 else 18, False),
     )}
+    bounds = _table_columns(width)
     rendered = []
     for text, style in rows:
         if style == 'rule':
             rendered.append(('', None, style))
+        elif style in {'table_heading', 'table_row'}:
+            font = fonts[style]
+            cells = [
+                [_arabic(line) for part in value.splitlines()
+                 for line in _lines(part, font, right - left - 2 * _CELL_PADDING, scratch)]
+                for value, (left, right) in zip(text, bounds)
+            ]
+            height = max(1, *(len(cell) for cell in cells))
+            for index in range(height):
+                rendered.append(_TableLine(
+                    tuple(cell[index] if index < len(cell) else '' for cell in cells),
+                    font, style == 'table_heading', index == 0, index == height - 1,
+                ))
         else:
             font = fonts[style]
             rendered.extend((_arabic(line), font, style)
@@ -105,17 +130,45 @@ def _render_lines(rows, width):
     return rendered
 
 
+def _table_columns(width):
+    left_to_right = [_SIDE_MARGIN]
+    printable = width - 2 * _SIDE_MARGIN
+    # Width percentages from the left edge, where the line total sits in RTL.
+    for edge in (21, 35, 55, 70, 100):
+        left_to_right.append(_SIDE_MARGIN + round(printable * edge / 100))
+    return tuple(reversed(list(zip(left_to_right, left_to_right[1:]))))
+
+
 def _receipt_image(lines, width):
     image = Image.new('RGB', (width, len(lines) * _LINE_HEIGHT + _MARGIN), 'white')
     canvas = ImageDraw.Draw(image)
-    for index, (text, font, style) in enumerate(lines):
+    columns = _table_columns(width)
+    for index, line in enumerate(lines):
         y = 12 + index * _LINE_HEIGHT
+        if isinstance(line, _TableLine):
+            edge = width - _SIDE_MARGIN
+            if line.top_border or index == 0:
+                canvas.line((_SIDE_MARGIN, y, edge, y), fill='black')
+            bottom = y + _LINE_HEIGHT
+            if line.bottom_border or index == len(lines) - 1:
+                canvas.line((_SIDE_MARGIN, bottom, edge, bottom), fill='black')
+            canvas.line((edge, y, edge, bottom), fill='black')
+            for column, (value, (left, right)) in enumerate(zip(line.cells, columns)):
+                canvas.line((left, y, left, bottom), fill='black')
+                if column == 0 and not line.heading:
+                    canvas.text((right - _CELL_PADDING, y + 6), value,
+                                font=line.font, fill='black', anchor='rt')
+                else:
+                    canvas.text(((left + right) // 2, y + 6), value,
+                                font=line.font, fill='black', anchor='mt')
+            continue
+        text, font, style = line
         if style == 'rule':
             canvas.line((14, y + 12, width - 14, y + 12), fill='black', width=2)
-        elif style in {'title', 'business', 'center'}:
+        elif style in {'title', 'business', 'center', 'receipt_number'}:
             canvas.text((width // 2, y), text, font=font, fill='black', anchor='mt')
         else:
-            canvas.text((width - 14, y), text, font=font, fill='black', anchor='rt')
+            canvas.text((width - 14, y + 4), text, font=font, fill='black', anchor='rt')
     return image
 
 

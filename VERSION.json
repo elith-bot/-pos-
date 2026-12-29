@@ -1,6 +1,6 @@
 {
-  "version": "1.38.0",
-  "step": 65,
-  "slug": "e801m-receipts",
-  "description_ar": "وصل Moon POS بتفاصيل الطلب ودعم طابعة E801M"
+  "version": "1.39.0",
+  "step": 66,
+  "slug": "receipt-table",
+  "description_ar": "جدول الأصناف وترتيب رأس وصل البيع"
 }
