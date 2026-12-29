@@ -10,9 +10,11 @@ E801M_RECEIPT_PRINTER = 'E801M Receipts'
 _LINE_HEIGHT = 34
 _FRAME_SIDE_INSET = 3
 _FRAME_VERTICAL_INSET = 1
-_VERTICAL_INSET = 4
+_FRAME_WIDTH = 2
+_INNER_PADDING = 7
+_VERTICAL_INSET = _FRAME_VERTICAL_INSET + _FRAME_WIDTH + _INNER_PADDING
 _E801M_FEED_AND_CUT = b'\x1bJ\xc8\x1bJ\x78\x1dV\x01'
-_SIDE_MARGIN = 8
+_SIDE_MARGIN = _FRAME_SIDE_INSET + _FRAME_WIDTH + _INNER_PADDING
 _CELL_PADDING = 5
 _TABLE_HEADINGS = ('المنتج', 'الكمية', 'سعر الوحدة', 'الخصم', 'السعر الإجمالي')
 
@@ -148,7 +150,7 @@ def _receipt_image(lines, width):
     canvas.rectangle(
         (_FRAME_SIDE_INSET, _FRAME_VERTICAL_INSET,
          width - 1 - _FRAME_SIDE_INSET, height - 1 - _FRAME_VERTICAL_INSET),
-        outline='black', width=2,
+        outline='black', width=_FRAME_WIDTH,
     )
     columns = _table_columns(width)
     for index, line in enumerate(lines):

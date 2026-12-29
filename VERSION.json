@@ -1,6 +1,6 @@
 {
-  "version": "1.39.2",
-  "step": 68,
-  "slug": "receipt-vertical-margins",
-  "description_ar": "تقليل هوامش الوصل العلوية والسفلية"
+  "version": "1.39.3",
+  "step": 69,
+  "slug": "receipt-inner-padding",
+  "description_ar": "مسافة داخلية بين إطار الوصل ومحتواه"
 }
