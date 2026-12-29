@@ -1,6 +1,6 @@
 {
-  "version": "1.39.1",
-  "step": 67,
-  "slug": "receipt-border",
-  "description_ar": "إطار وصل البيع وهوامش أصغر"
+  "version": "1.39.2",
+  "step": 68,
+  "slug": "receipt-vertical-margins",
+  "description_ar": "تقليل هوامش الوصل العلوية والسفلية"
 }

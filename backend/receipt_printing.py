@@ -8,9 +8,10 @@ from label_printing import _arabic, _font
 
 E801M_RECEIPT_PRINTER = 'E801M Receipts'
 _LINE_HEIGHT = 34
-_FRAME_INSET = 3
-_VERTICAL_INSET = 8
-_E801M_FEED_AND_CUT = b'\x1bJ\xc8' * 2 + b'\x1dV\x01'
+_FRAME_SIDE_INSET = 3
+_FRAME_VERTICAL_INSET = 1
+_VERTICAL_INSET = 4
+_E801M_FEED_AND_CUT = b'\x1bJ\xc8\x1bJ\x78\x1dV\x01'
 _SIDE_MARGIN = 8
 _CELL_PADDING = 5
 _TABLE_HEADINGS = ('المنتج', 'الكمية', 'سعر الوحدة', 'الخصم', 'السعر الإجمالي')
@@ -145,7 +146,8 @@ def _receipt_image(lines, width):
     image = Image.new('RGB', (width, height), 'white')
     canvas = ImageDraw.Draw(image)
     canvas.rectangle(
-        (_FRAME_INSET, _FRAME_INSET, width - 1 - _FRAME_INSET, height - 1 - _FRAME_INSET),
+        (_FRAME_SIDE_INSET, _FRAME_VERTICAL_INSET,
+         width - 1 - _FRAME_SIDE_INSET, height - 1 - _FRAME_VERTICAL_INSET),
         outline='black', width=2,
     )
     columns = _table_columns(width)
