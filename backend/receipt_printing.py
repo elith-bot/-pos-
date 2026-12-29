@@ -22,7 +22,7 @@ _TABLE_HEADINGS = ('المنتج', 'الكمية', 'سعر الوحدة', 'ال�
 @dataclass(frozen=True)
 class _TableLine:
     cells: tuple[str, ...]
-    font: ImageFont.ImageFont | ImageFont.FreeTypeFont
+    fonts: tuple[ImageFont.ImageFont | ImageFont.FreeTypeFont, ...]
     heading: bool
     top_border: bool
     bottom_border: bool
@@ -65,7 +65,8 @@ def receipt_rows(sale, settings, offset):
         unit_price = '—' if item.unit_selling_price is None else number(item.unit_selling_price)
         if weighed and item.weight_unit_grams:
             if item.unit_selling_price is not None:
-                unit_price += f'\nلكل {item.weight_unit_grams:g} غ'
+                basis = 'كغ' if item.weight_unit_grams == 1000 else f'{item.weight_unit_grams:g}غ'
+                unit_price += f'/{basis}'
             units = quantity / item.weight_unit_grams
         elif item.is_weight is False:
             units = quantity
@@ -103,11 +104,12 @@ def _lines(text, font, width, draw):
 
 def _render_lines(rows, width):
     scratch = ImageDraw.Draw(Image.new('RGB', (1, 1)))
+    table_size = 22 if width == 576 else 18
     fonts = {style: _font(size, bold) for style, size, bold in (
         ('title', 31, True), ('business', 28, True), ('center', 23, False),
         ('receipt_number', 25, True), ('strong', 25, True), ('normal', 23, False),
         ('table_heading', 21 if width == 576 else 17, True),
-        ('table_row', 22 if width == 576 else 18, False),
+        ('table_row', table_size, False),
     )}
     bounds = _table_columns(width)
     rendered = []
@@ -116,16 +118,26 @@ def _render_lines(rows, width):
             rendered.append(('', None, style))
         elif style in {'table_heading', 'table_row'}:
             font = fonts[style]
-            cells = [
-                [_arabic(line) for part in value.splitlines()
-                 for line in _lines(part, font, right - left - 2 * _CELL_PADDING, scratch)]
-                for value, (left, right) in zip(text, bounds)
-            ]
+            cells = []
+            cell_fonts = []
+            for column, (value, (left, right)) in enumerate(zip(text, bounds)):
+                available = right - left - 2 * _CELL_PADDING
+                cell_font = font
+                if style == 'table_row' and column:
+                    amount_text = _arabic(value)
+                    size = table_size
+                    while size > 1 and scratch.textlength(amount_text, font=cell_font) > available:
+                        size -= 1
+                        cell_font = _font(size)
+                    cells.append([amount_text])
+                else:
+                    cells.append([_arabic(line) for line in _lines(value, font, available, scratch)])
+                cell_fonts.append(cell_font)
             height = max(1, *(len(cell) for cell in cells))
             for index in range(height):
                 rendered.append(_TableLine(
                     tuple(cell[index] if index < len(cell) else '' for cell in cells),
-                    font, style == 'table_heading', index == 0, index == height - 1,
+                    tuple(cell_fonts), style == 'table_heading', index == 0, index == height - 1,
                 ))
         else:
             font = fonts[style]
@@ -165,12 +177,13 @@ def _receipt_image(lines, width):
             canvas.line((edge, y, edge, bottom), fill='black')
             for column, (value, (left, right)) in enumerate(zip(line.cells, columns)):
                 canvas.line((left, y, left, bottom), fill='black')
+                font = line.fonts[column]
                 if column == 0 and not line.heading:
                     canvas.text((right - _CELL_PADDING, y + 6), value,
-                                font=line.font, fill='black', anchor='rt')
+                                font=font, fill='black', anchor='rt')
                 else:
                     canvas.text(((left + right) // 2, y + 6), value,
-                                font=line.font, fill='black', anchor='mt')
+                                font=font, fill='black', anchor='mt')
             continue
         text, font, style = line
         if style == 'rule':

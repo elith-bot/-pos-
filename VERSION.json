@@ -1,6 +1,6 @@
 {
-  "version": "1.39.3",
-  "step": 69,
-  "slug": "receipt-inner-padding",
-  "description_ar": "مسافة داخلية بين إطار الوصل ومحتواه"
+  "version": "1.39.4",
+  "step": 70,
+  "slug": "weighted-unit-price",
+  "description_ar": "سعر الوحدة للمنتجات الوزنية بسطر واحد في الوصل"
 }

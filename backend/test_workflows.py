@@ -3,6 +3,7 @@ from datetime import datetime
 from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 from app import create_app
+from receipt_printing import _render_lines, _TableLine
 from models import db, User, Product, Sale, Table, AuthSession
 
 class WorkflowTests(unittest.TestCase):
@@ -115,7 +116,11 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(rows[0], ('Moon POS', 'title'))
             self.assertEqual(rows[1][1], 'business')
             self.assertIn((('المنتج', 'الكمية', 'سعر الوحدة', 'الخصم', 'السعر الإجمالي'), 'table_heading'), rows)
-            self.assertIn((('Weighted', '500 غ', '10,000\nلكل 1000 غ', '1,000', '4,000'), 'table_row'), rows)
+            self.assertIn((('Weighted', '500 غ', '10,000/كغ', '1,000', '4,000'), 'table_row'), rows)
+            for width in (384, 576):
+                weighted = next(line for line in _render_lines(rows, width)
+                                if isinstance(line, _TableLine) and line.cells[0] == 'Weighted')
+                self.assertTrue(weighted.top_border and weighted.bottom_border)
             self.assertIn(('الإجمالي: 4,000 د.ع', 'strong'), rows)
             self.assertEqual(self.client.post(path, headers=owner, json=dict(receipt, paper_mm=80)).status_code, 200)
             self.assertEqual(printer.call_args.args[1], 80)
