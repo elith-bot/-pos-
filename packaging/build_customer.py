@@ -18,6 +18,7 @@ from license_protocol import verify
 from distribution_names import application_name
 from compile_backend import compile_backend
 from native_release import validate_native_release
+from barcode_bundle import BARCODE_BUNDLE_ARGS
 
 
 def build(edition, compiler=None, output_dir=None):
@@ -66,6 +67,8 @@ def build(edition, compiler=None, output_dir=None):
         '--name', 'POSCashier', '--exclude-module', 'tkinter', '--exclude-module', '_tkinter', '--distpath', str(work / 'dist'), '--workpath', str(work / 'build'), '--specpath', str(work),
         '--paths', str(compiled), '--paths', str(work),
         *[value for module in hidden_imports for value in ('--hidden-import', module)],
+        # ReportLab loads barcode implementations by name at runtime.
+        *BARCODE_BUNDLE_ARGS,
         '--hidden-import', 'sqlalchemy.dialects.sqlite', '--hidden-import', 'sqlalchemy.dialects.mysql.pymysql',
         '--add-data', str(edition / 'deployment.pos') + ';.',
         '--add-data', str(native_release) + ';native',

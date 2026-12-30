@@ -1,6 +1,6 @@
 {
-  "version": "1.46.0",
-  "step": 80,
-  "slug": "visual-identity",
-  "description_ar": "إضافة الهوية البصرية للزبون والشعار والألوان"
+  "version": "1.46.1",
+  "step": 81,
+  "slug": "barcode-startup",
+  "description_ar": "إصلاح تشغيل النسخة المصدرة وتضمين وحدات الباركود"
 }
