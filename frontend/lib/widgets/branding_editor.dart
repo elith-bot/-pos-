@@ -132,7 +132,12 @@ class _BrandingEditorState extends State<BrandingEditor> {
   Widget build(BuildContext context) {
     final value = current;
     final primary = brandColor(value['primary'], Colors.blue);
+    final secondary = brandColor(value['secondary'], Colors.teal);
+    final accent = brandColor(value['accent'], Colors.amber);
     final background = brandColor(value['background'], Colors.white);
+    final card = Color.lerp(Colors.white, primary, .14)!;
+    final pageInk = background.computeLuminance() > .179 ? Colors.black : Colors.white;
+    final buttonInk = secondary.computeLuminance() > .179 ? Colors.black : Colors.white;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final entry in brandLabels.entries)
@@ -160,13 +165,21 @@ class _BrandingEditorState extends State<BrandingEditor> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if ((value['logo'] as String).isNotEmpty)
             Image.memory(base64Decode(value['logo']), height: 40, fit: BoxFit.contain),
-          Text('Moon POS', style: TextStyle(color: primary, fontSize: 20, fontWeight: FontWeight.bold)),
-          Wrap(spacing: 8, children: [
-            for (final key in ['primary', 'secondary', 'accent'])
-              Container(padding: const EdgeInsets.all(8), color: brandColor(value[key], primary),
-                child: Text(brandLabels[key]!, style: TextStyle(color:
-                  brandColor(value[key], primary).computeLuminance() > .45 ? Colors.black : Colors.white))),
-          ]),
+          Text('Moon POS', style: TextStyle(color: pageInk, fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(
+            color: card, border: Border.all(color: secondary), borderRadius: BorderRadius.circular(12)),
+            child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('كارت المنتج', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(
+                color: Colors.white, border: Border.all(color: secondary)),
+                child: const Text('الكمية', style: TextStyle(color: Colors.black))),
+              Container(padding: const EdgeInsets.all(8), color: secondary,
+                child: Text('إضافة للسلة', style: TextStyle(color: buttonInk))),
+              Container(padding: const EdgeInsets.all(8), color: accent,
+                child: Text('محدد / هوفر', style: TextStyle(color:
+                  accent.computeLuminance() > .179 ? Colors.black : Colors.white))),
+            ])),
         ])),
     ]);
   }

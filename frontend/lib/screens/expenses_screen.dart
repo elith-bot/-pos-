@@ -563,7 +563,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                       const SizedBox(width: 8),
                       Text(
                         '${(entry.value / total * 100).toStringAsFixed(1)}٪',
-                        style: TextStyle(color: AppColors.primaryLight),
+                        style: TextStyle(color: AppColors.textPrimary),
                       ),
                     ],
                   ),
@@ -604,7 +604,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         const SizedBox(height: 5),
         Text(
           '#${expense.id} • ${expense.category}',
-          style: TextStyle(color: AppColors.primaryLight, fontSize: 12),
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 12),
         ),
         if (!wide) ...[
           const SizedBox(height: 8),

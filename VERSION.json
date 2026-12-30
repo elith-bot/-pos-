@@ -1,6 +1,6 @@
 {
-  "version": "1.46.2",
-  "step": 82,
-  "slug": "build-batches",
-  "description_ar": "تقليل مساحة التجميع المؤقتة أثناء بناء نسخ الزبائن"
+  "version": "1.46.3",
+  "step": 83,
+  "slug": "brand-colors",
+  "description_ar": "توزيع ألوان الهوية على الكروت والأزرار والتحديد والخلفية"
 }

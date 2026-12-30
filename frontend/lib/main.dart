@@ -132,7 +132,7 @@ class MyApp extends StatelessWidget {
           title: 'نظام الكاشير والمبيعات المتكامل',
           debugShowCheckedModeBanner: false,
           scrollBehavior: AppScrollBehavior(),
-          themeMode: themeMode,
+          themeMode: AppColors.isDark ? ThemeMode.dark : themeMode,
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           home: loading

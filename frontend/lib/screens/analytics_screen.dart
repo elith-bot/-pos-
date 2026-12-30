@@ -494,7 +494,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             backgroundColor: AppColors.primaryLight.withOpacity(.15),
             child: Text(
               '${e.key + 1}',
-              style: TextStyle(color: AppColors.primaryLight),
+              style: TextStyle(color: AppColors.textPrimary),
             ),
           ),
           title: Text(

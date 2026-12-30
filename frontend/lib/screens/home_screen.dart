@@ -99,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primarySolid,
+              backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
             ),
             onPressed: () async {
@@ -300,7 +300,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primarySolid),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.button, foregroundColor: AppColors.onButton),
             onPressed: () {
               ApiService.baseUrl = _urlController.text.trim();
               Navigator.pop(ctx);
@@ -483,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primarySolid,
+                        backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
@@ -546,7 +546,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                         child: Text(
                                           '#${item.id}',
                                           style: const TextStyle(
-                                            color: AppColors.primaryLight,
+                                            color: AppColors.textPrimary,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),

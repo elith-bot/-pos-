@@ -566,7 +566,7 @@ class _ProductVariantsEditorState extends State<ProductVariantsEditor> {
                       ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primarySolid,
+                          backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
                         ),
                         onPressed: _generateCombinations,
                         icon: const Icon(

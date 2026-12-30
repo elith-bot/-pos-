@@ -382,7 +382,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             child: Text(
                               'نسيت كلمة المرور؟',
                               style: TextStyle(
-                                color: AppColors.primaryLight,
+                                color: AppColors.textPrimary,
                                 fontSize: AppSizes.fontNormal,
                               ),
                             ),
@@ -396,7 +396,7 @@ class _AuthScreenState extends State<AuthScreen> {
                         height: 48,
                         child: ElevatedButton(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primarySolid,
+                            backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),

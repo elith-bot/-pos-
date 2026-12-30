@@ -1413,7 +1413,7 @@ class PosScreenState extends State<PosScreen> {
                                               ? 'فتح الطلب والحساب'
                                               : 'فتح الطاولة',
                                           style: TextStyle(
-                                            color: AppColors.primaryLight,
+                                            color: AppColors.textPrimary,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
@@ -2189,7 +2189,7 @@ class PosScreenState extends State<PosScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primarySolid,
+                  backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
                 ),
                 onPressed: creatingProduct
                     ? null
@@ -2710,7 +2710,7 @@ class PosScreenState extends State<PosScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primarySolid,
+                  backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
                 ),
                 onPressed: savingProduct
                     ? null
@@ -2920,7 +2920,7 @@ class PosScreenState extends State<PosScreen> {
                   helperText:
                       'سعر البيع الحالي: ${_formatQty(sellingPrice)} د.ع (يمكن تعديله)',
                   helperStyle: TextStyle(
-                    color: AppColors.primaryLight,
+                    color: AppColors.textPrimary,
                     fontSize: 11,
                   ),
                   filled: true,
@@ -3826,14 +3826,14 @@ class PosScreenState extends State<PosScreen> {
       );
       if (double.tryParse(controller.text) != quantity)
         controller.text = _formatQty(quantity);
-      return Container(
+      return BrandHover(builder: (hovered) => Container(
         key: ValueKey('product-${product.id}'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: hovered || quantity > 0 ? AppColors.selectedSurface : AppColors.surface,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: quantity > 0 ? AppColors.primaryLight : AppColors.border,
+            color: hovered || quantity > 0 ? AppColors.accent : AppColors.border,
             width: 2,
           ),
         ),
@@ -3947,7 +3947,7 @@ class PosScreenState extends State<PosScreen> {
                       Text(
                         '${product.sellingPrice.toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''}',
                         style: TextStyle(
-                          color: AppColors.primaryLight,
+                          color: AppColors.textPrimary,
                           fontWeight: FontWeight.bold,
                           fontSize: 18,
                         ),
@@ -4100,7 +4100,7 @@ class PosScreenState extends State<PosScreen> {
             ],
           ),
         ),
-      );
+      ));
     },
   );
 
@@ -4892,7 +4892,7 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
                 Text(
                   'السعر النهائي للطلب:',
                   style: TextStyle(
-                    color: AppColors.primaryLight,
+                    color: AppColors.textPrimary,
                     fontWeight: FontWeight.bold,
                     fontSize: AppSizes.fontNormal,
                   ),
@@ -4920,7 +4920,7 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
                 ),
                 label: Text(
                   _isExpanded ? 'إخفاء التفاصيل' : 'عرض التفاصيل',
-                  style: TextStyle(color: AppColors.primaryLight),
+                  style: TextStyle(color: AppColors.textPrimary),
                 ),
                 onPressed: () {
                   setState(() {
@@ -4966,7 +4966,7 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
                     child: Text(
                       'سعر البيع الكلي:',
                       style: TextStyle(
-                        color: AppColors.primaryLight,
+                        color: AppColors.textPrimary,
                         fontSize: AppSizes.fontNormal,
                       ),
                     ),
@@ -4989,7 +4989,7 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: AppColors.primaryLight,
+                          color: AppColors.textPrimary,
                           fontSize: AppSizes.fontNormal,
                           fontWeight: FontWeight.bold,
                         ),
@@ -5114,7 +5114,7 @@ class _CartSummaryWidgetState extends State<CartSummaryWidget> {
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          color: AppColors.primaryLight,
+                          color: AppColors.textPrimary,
                           fontSize: AppSizes.fontLarge,
                           fontWeight: FontWeight.bold,
                         ),
@@ -5440,7 +5440,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                 Text(
                   'السعر النهائي:',
                   style: TextStyle(
-                    color: AppColors.primaryLight,
+                    color: AppColors.textPrimary,
                     fontWeight: FontWeight.bold,
                     fontSize: AppSizes.fontNormal,
                   ),
@@ -5468,7 +5468,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                 ),
                 label: Text(
                   _isExpanded ? 'إخفاء التفاصيل' : 'عرض التفاصيل',
-                  style: TextStyle(color: AppColors.primaryLight),
+                  style: TextStyle(color: AppColors.textPrimary),
                 ),
                 onPressed: () {
                   setState(() {
@@ -5502,7 +5502,7 @@ class _CartItemWidgetState extends State<CartItemWidget> {
                       ),
                     Text(
                       'بيع: ${widget.item.unitSellingPrice.toStringAsFixed(0)} د.ع',
-                      style: TextStyle(color: AppColors.primaryLight),
+                      style: TextStyle(color: AppColors.textPrimary),
                     ),
                     if (appPermissions.canViewPurchasePrice)
                       Text(

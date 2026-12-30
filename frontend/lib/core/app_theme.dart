@@ -9,46 +9,48 @@ Color _brand(String key, Color fallback) {
 }
 
 class AppColors {
-  static bool get isDark => ThemeService.isDark;
+  static Color get brandBackground => _brand('background', const Color(0xFFF1F5F9));
+  static bool get isDark => ThemeService.isDark || brandBackground.computeLuminance() < .179;
 
   // === الخلفيات والأسطح (Backgrounds & Surfaces) ===
-  static Color get background => isDark
-      ? const Color(0xFF0F172A)
-      : _brand('background', const Color(0xFFF1F5F9)); // الخلفية الرئيسية
+  static Color get background => ThemeService.isDark
+      ? Color.lerp(brandBackground, Colors.black, .85)! : brandBackground;
 
-  static Color get surface => isDark
-      ? const Color(0xFF1E293B)
-      : const Color(0xFFFFFFFF); // الكروت، السايدبار، والبطاقات
+  // A light tint keeps text legible while carrying the brand onto every card.
+  static Color get surface => Color.lerp(
+    isDark ? const Color(0xFF101010) : Colors.white, primarySolid,
+    isDark ? .22 : .14,
+  )!;
 
   static Color get surfaceVariant => isDark
       ? const Color(0xFF162032)
       : const Color(0xFFF8FAFC); // خلفية فرعية خفيفة
 
-  static Color get border => isDark
-      ? const Color(0xFF334155)
-      : const Color(0xFFE2E8F0); // الحواف والحدود
+  static Color get border => secondary; // Borders and dividers
+  static Color get button => secondary;
+  static Color get onButton =>
+      button.computeLuminance() > .179 ? Colors.black : Colors.white;
+  static Color get selectedSurface => Color.lerp(surface, accent, .30)!;
 
   // === الألوان الأساسية (Primary Colors) ===
   static Color get primarySolid => _brand('primary', const Color(0xFF0EA5E9));
-  static Color get primaryLight => isDark
-      ? const Color(0xFF38BDF8)
-      : _brand('primary', const Color(0xFF0284C7)); // الأيقونات والحواف النشطة
+  static Color get primaryLight => accent; // Interactive icons and selection
   static Color get secondary => _brand('secondary', const Color(0xFF176E65));
   static Color get accent => _brand('accent', const Color(0xFFD6AB67));
 
   // === النصوص (Text Colors) ===
   static Color get textPrimary =>
-      isDark ? Colors.white : const Color(0xFF0F172A); // النص الأساسي الرئيسي
+      isDark ? Colors.white : Colors.black;
   static Color get textWhite => textPrimary; // للتوافق التلقائي مع الكود السابق
 
   static Color get textSecondary => isDark
-      ? const Color(0xFF94A3B8)
-      : const Color(0xFF64748B); // النصوص الفرعية والوصف
+      ? Colors.white70
+      : Colors.black87;
   static Color get textGray => textSecondary; // للتوافق التلقائي
 
   static Color get textHint => isDark
-      ? const Color(0xFF64748B)
-      : const Color(0xFF94A3B8); // نصوص البحث (Placeholder)
+      ? Colors.white70
+      : Colors.black54;
 
   static Color get textDialog => isDark
       ? const Color(0xFFCBD5E1)
@@ -81,6 +83,23 @@ class AppColors {
   // === الظلال (Shadows) ===
   static Color get cardShadow =>
       isDark ? Colors.black.withOpacity(0.3) : Colors.black.withOpacity(0.06);
+}
+
+class BrandHover extends StatefulWidget {
+  const BrandHover({super.key, required this.builder});
+  final Widget Function(bool hovered) builder;
+  @override
+  State<BrandHover> createState() => _BrandHoverState();
+}
+
+class _BrandHoverState extends State<BrandHover> {
+  bool hovered = false;
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => hovered = true),
+    onExit: (_) => setState(() => hovered = false),
+    child: widget.builder(hovered),
+  );
 }
 
 class AppSizes {
@@ -139,25 +158,34 @@ class AppTheme {
       fontFamily: 'NotoSansArabic',
       fontFamilyFallback: const ['Roboto'],
     ).copyWith(
-      scaffoldBackgroundColor: const Color(0xFF0F172A),
-      cardColor: const Color(0xFF1E293B),
-      dividerColor: const Color(0xFF334155),
+      scaffoldBackgroundColor: AppColors.background,
+      cardColor: AppColors.surface,
+      dividerColor: AppColors.border,
       colorScheme: ColorScheme.dark(
-        primary: AppColors.primarySolid,
+        primary: AppColors.button,
+        onPrimary: AppColors.onButton,
         secondary: AppColors.secondary,
         tertiary: AppColors.accent,
-        surface: const Color(0xFF1E293B),
+        surface: AppColors.surface,
         error: AppColors.danger,
       ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1E293B),
+        backgroundColor: Color(0xFF101010),
         elevation: 0,
         iconTheme: IconThemeData(color: Colors.white),
       ),
-      dialogTheme: const DialogThemeData(
-        backgroundColor: Color(0xFF1E293B),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,
       ),
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true, fillColor: Colors.black,
+        labelStyle: TextStyle(color: Colors.white70),
+        hintStyle: TextStyle(color: Colors.white70),
+      ),
+      textSelectionTheme: TextSelectionThemeData(selectionColor: AppColors.accent.withValues(alpha: .3),
+        cursorColor: Colors.white, selectionHandleColor: AppColors.accent),
+      hoverColor: AppColors.accent.withValues(alpha: .18),
       scrollbarTheme: ScrollbarThemeData(
         thumbVisibility: WidgetStateProperty.all(true),
         thickness: WidgetStateProperty.all(8.0),
@@ -174,24 +202,38 @@ class AppTheme {
       fontFamilyFallback: const ['Roboto'],
     ).copyWith(
       scaffoldBackgroundColor: AppColors.background,
-      cardColor: const Color(0xFFFFFFFF),
-      dividerColor: const Color(0xFFE2E8F0),
+      cardColor: AppColors.surface,
+      dividerColor: AppColors.border,
       colorScheme: ColorScheme.light(
-        primary: AppColors.primarySolid,
+        primary: AppColors.button,
+        onPrimary: AppColors.onButton,
         secondary: AppColors.secondary,
         tertiary: AppColors.accent,
-        surface: Color(0xFFFFFFFF),
+        surface: AppColors.surface,
         error: AppColors.danger,
       ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFFFFFFFF),
+      appBarTheme: AppBarTheme(
+        backgroundColor: AppColors.surface,
         elevation: 1,
-        iconTheme: IconThemeData(color: Color(0xFF0F172A)),
+        iconTheme: const IconThemeData(color: Colors.black),
       ),
-      dialogTheme: const DialogThemeData(
-        backgroundColor: Color(0xFFFFFFFF),
+      dialogTheme: DialogThemeData(
+        backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,
       ),
+      inputDecorationTheme: const InputDecorationTheme(
+        filled: true, fillColor: Colors.white,
+        labelStyle: TextStyle(color: Colors.black87),
+        hintStyle: TextStyle(color: Colors.black54),
+      ),
+      textSelectionTheme: TextSelectionThemeData(selectionColor: AppColors.accent.withValues(alpha: .3),
+        cursorColor: Colors.black, selectionHandleColor: AppColors.accent),
+      hoverColor: AppColors.accent.withValues(alpha: .18),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: AppColors.textPrimary,
+        overlayColor: AppColors.accent.withValues(alpha: .2))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.textPrimary, side: BorderSide(color: AppColors.border),
+        overlayColor: AppColors.accent.withValues(alpha: .2))),
       scrollbarTheme: ScrollbarThemeData(
         thumbVisibility: WidgetStateProperty.all(true),
         thickness: WidgetStateProperty.all(8.0),

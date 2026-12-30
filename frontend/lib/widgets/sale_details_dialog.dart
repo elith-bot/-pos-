@@ -265,7 +265,7 @@ class SaleDetailsDialog extends StatelessWidget {
                       _money(net),
                       key: const ValueKey('receipt-net'),
                       style: TextStyle(
-                        color: AppColors.primaryLight,
+                        color: AppColors.textPrimary,
                         fontWeight: FontWeight.bold,
                         fontSize: 20,
                       ),

@@ -714,7 +714,7 @@ class _HrScreenState extends State<HrScreen> {
                                 Text(
                                   'الصافي: ${amount(p['net_salary'])}',
                                   style: TextStyle(
-                                    color: AppColors.primaryLight,
+                                    color: AppColors.textPrimary,
                                     fontSize: 20,
                                     fontWeight: FontWeight.bold,
                                   ),
