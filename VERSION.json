@@ -1,6 +1,6 @@
 {
-  "version": "1.43.0",
-  "step": 75,
-  "slug": "game-session-controls",
-  "description_ar": "جلسات لعب متعددة في الحساب مع الإيقاف المؤقت وتعديل المدة من السلة"
+  "version": "1.43.1",
+  "step": 76,
+  "slug": "group-device-sessions",
+  "description_ar": "عرض الجلسات المنتهية داخل كارت الجهاز"
 }

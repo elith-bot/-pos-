@@ -33,6 +33,7 @@ void main() {
   Map<String, dynamic>? gameSession;
   Map<String, dynamic>? assignedGame;
   Map<String, dynamic>? deviceTable;
+  List<Map<String, dynamic>> finishedGameSessions = [];
   var notificationRead = false;
   http.Response response(Object body, [int status = 200]) => http.Response(
     jsonEncode(body),
@@ -66,6 +67,7 @@ void main() {
           'hourly_rate': 6000,
           'session': gameSession,
           'table': deviceTable,
+          'finished_sessions': finishedGameSessions,
         }],
       });
     }
@@ -225,6 +227,7 @@ void main() {
     startedGame = null;
     gameSession = null;
     deviceTable = null;
+    finishedGameSessions = [];
     notificationRead = false;
     assignedGame = null;
     ApiService.authToken = 'test';
@@ -304,7 +307,42 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'إضافة'));
       await tester.pumpAndSettle();
       expect(assignedGame, {'table_id': 2});
-      expect(find.text('المبلغ المستحق  200 د.ع'), findsOneWidget);
+      expect(find.text('200 د.ع'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('finished sessions are grouped in their device card', (tester) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    finishedGameSessions = [
+      {'id': 9, 'name': 'بليارد 1', 'table_id': 1, 'minutes': 60, 'amount': 6000},
+      {'id': 10, 'name': 'بليارد 1', 'table_id': 2, 'minutes': 30, 'amount': 3000},
+    ];
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('الألعاب'));
+      await tester.pumpAndSettle();
+      final card = find.ancestor(
+        of: find.text('بليارد 1'),
+        matching: find.byType(Card),
+      );
+      expect(card, findsOneWidget);
+      final section = find.descendant(
+        of: card,
+        matching: find.text('الجلسات المنتهية (2)'),
+      );
+      expect(section, findsOneWidget);
+      for (final label in ['المجموع 9000 د.ع', '60 دقيقة', '30 دقيقة', 'تُحسب على طاولة 2']) {
+        expect(find.descendant(of: card, matching: find.text(label)), findsOneWidget);
+      }
+      await tester.tap(section);
+      await tester.pumpAndSettle();
+      expect(find.text('60 دقيقة'), findsNothing);
+      expect(find.text('المجموع 9000 د.ع'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }, client);
   });

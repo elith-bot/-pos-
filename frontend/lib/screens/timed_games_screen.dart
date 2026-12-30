@@ -341,21 +341,135 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     );
   }
 
-  Widget _stationCard(
-    Map<String, dynamic> station, {
-    bool finishedCard = false,
+  String _sessionDestination(
+    Map<String, dynamic> session,
+    Map<String, dynamic>? stationTable,
+  ) {
+    final tableId = session['table_id'];
+    if (tableId == null) return 'بيع مباشر';
+    final table = stationTable?['id'] == tableId
+        ? stationTable
+        : widget.tables.where((item) => item['id'] == tableId).firstOrNull;
+    return 'تُحسب على ${table?['name'] ?? 'الطاولة $tableId'}';
+  }
+
+  Future<void> _cancelSession(Map<String, dynamic> session) => _confirm(
+    title: 'إلغاء جلسة ${session['name']}؟',
+    message: 'يُلغى مبلغ هذي الجلسة من الحساب.',
+    action: 'إلغاء الجلسة',
+    path: 'sessions/${session['id']}/cancel',
+    closedSession: session['id'] as int,
+  );
+
+  Widget _finishedSessionRow(
+    Map<String, dynamic> session,
+    Map<String, dynamic>? stationTable, {
+    required bool enabled,
+    required bool canManage,
   }) {
-    final session = station['session'] as Map<String, dynamic>?;
+    final tableId = session['table_id'];
+    final canPay = tableId == null && !_inSalePanel;
+    final canAdd =
+        tableId == null &&
+        (widget.tableId != null || widget.onAddToSale != null);
+    final canCancel = canManage && (!_inSalePanel || tableId == widget.tableId);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${session['minutes']} دقيقة',
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              Text(
+                '${session['amount']} د.ع',
+                style: theme.textTheme.titleSmall,
+              ),
+              if (canCancel)
+                IconButton(
+                  tooltip: 'إلغاء الجلسة',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: enabled ? () => _cancelSession(session) : null,
+                ),
+            ],
+          ),
+          Text(
+            _sessionDestination(session, stationTable),
+            style: theme.textTheme.bodySmall,
+          ),
+          if (canPay || canAdd)
+            Wrap(
+              spacing: 8,
+              children: [
+                if (canPay)
+                  TextButton(
+                    onPressed: enabled
+                        ? () => _confirm(
+                            title: 'تسديد جلسة ${session['name']}',
+                            message:
+                                'المبلغ المستلم نقداً ${session['amount']} د.ع.',
+                            action: 'تأكيد الدفع',
+                            path: 'sessions/${session['id']}/pay',
+                            closedSession: session['id'] as int,
+                          )
+                        : null,
+                    child: const Text('تسديد وطباعة وصل'),
+                  ),
+                if (canAdd)
+                  OutlinedButton(
+                    onPressed: enabled
+                        ? () => _addToSale(session, stationTable)
+                        : null,
+                    child: Text(
+                      widget.tableId == null
+                          ? 'إضافة لسلة البيع'
+                          : 'إضافة لحساب الطاولة',
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stationCard(Map<String, dynamic> station) {
+    final reportedSession = station['session'] as Map<String, dynamic>?;
+    final session =
+        reportedSession?['running'] == true ||
+            reportedSession?['paused'] == true
+        ? reportedSession
+        : null;
+    final finished =
+        [
+              if (session == null && reportedSession != null) reportedSession,
+              ...List<Map<String, dynamic>>.from(
+                station['finished_sessions'] as List? ?? [],
+              ),
+            ]
+            .where(
+              (item) =>
+                  !_inSalePanel ||
+                  item['table_id'] == widget.tableId ||
+                  item['table_id'] == null,
+            )
+            .toList();
     final stationTable = station['table'] as Map<String, dynamic>?;
     final running = session?['running'] == true;
     final paused = session?['paused'] == true;
-    final inProgress = running || paused;
     final sinceRefresh = running ? _clock.elapsed.inSeconds : 0;
     final elapsed = session == null
         ? 0
         : (session['seconds'] as int) + sinceRefresh;
     final remaining = session?['remaining_seconds'] as int?;
-    final remainingSeconds = remaining == null || !inProgress
+    final remainingSeconds = remaining == null
         ? null
         : (remaining - sinceRefresh).clamp(0, remaining);
     final minutes = elapsed == 0 ? 1 : (elapsed + 59) ~/ 60;
@@ -369,10 +483,6 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final sessionPath = 'sessions/${session?['id']}';
     final tableId = session?['table_id'];
     final belongsToPanel = !_inSalePanel || tableId == widget.tableId;
-    final canAttach = widget.tableId != null && tableId == null && !inProgress;
-    final table = stationTable?['id'] == tableId
-        ? stationTable
-        : widget.tables.where((table) => table['id'] == tableId).firstOrNull;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -410,16 +520,10 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   ? 'متاحة'
                   : running
                   ? 'قيد اللعب'
-                  : paused
-                  ? 'متوقفة مؤقتاً'
-                  : 'بانتظار الدفع',
+                  : 'متوقفة مؤقتاً',
             ),
             if (session != null) ...[
-              Text(
-                tableId == null
-                    ? 'بيع مباشر'
-                    : 'تُحسب على ${table?['name'] ?? 'الطاولة $tableId'}',
-              ),
+              Text(_sessionDestination(session, stationTable)),
               Text(
                 _formatClock(elapsed),
                 textDirection: TextDirection.ltr,
@@ -439,19 +543,14 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                         )
                       : null,
                 ),
-              Text(
-                '${inProgress ? 'المبلغ الحالي' : 'المبلغ المستحق'}  $amount د.ع',
-                textAlign: TextAlign.center,
-              ),
+              Text('المبلغ الحالي  $amount د.ع', textAlign: TextAlign.center),
             ],
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (!finishedCard &&
-                    stationTable != null &&
-                    widget.onOpenStationTable != null)
+                if (stationTable != null && widget.onOpenStationTable != null)
                   FilledButton.tonalIcon(
                     onPressed: enabled
                         ? () => widget.onOpenStationTable!(stationTable)
@@ -478,15 +577,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                         : null,
                     child: const Text('تسجيل مدة لعب'),
                   ),
-                ] else if (!belongsToPanel) ...[
-                  if (canAttach)
-                    OutlinedButton(
-                      onPressed: enabled
-                          ? () => _addToSale(session, stationTable)
-                          : null,
-                      child: const Text('إضافة لحساب الطاولة'),
-                    ),
-                ] else if (inProgress) ...[
+                ] else if (belongsToPanel) ...[
                   OutlinedButton.icon(
                     onPressed: enabled
                         ? () => _mutate(
@@ -503,44 +594,40 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     icon: const Icon(Icons.stop),
                     label: const Text('إنهاء الوقت'),
                   ),
-                ] else if (tableId == null) ...[
-                  if (!widget.forDirectSale)
-                    FilledButton.icon(
-                      onPressed: enabled
-                          ? () => _confirm(
-                              title: 'تسديد جلسة ${station['name']}',
-                              message: 'المبلغ المستلم نقداً $amount د.ع.',
-                              action: 'تأكيد الدفع',
-                              path: '$sessionPath/pay',
-                              closedSession: session['id'] as int,
-                            )
-                          : null,
-                      icon: const Icon(Icons.payments_outlined),
-                      label: const Text('تسديد وطباعة وصل'),
-                    ),
-                  if (widget.onAddToSale != null)
-                    OutlinedButton(
-                      onPressed: enabled
-                          ? () => _addToSale(session, stationTable)
-                          : null,
-                      child: const Text('إضافة لسلة البيع'),
-                    ),
                 ],
                 if (session != null && canManage && belongsToPanel)
                   TextButton(
-                    onPressed: enabled
-                        ? () => _confirm(
-                            title: 'إلغاء جلسة ${station['name']}؟',
-                            message: 'يُلغى مبلغ هذي الجلسة من الحساب.',
-                            action: 'إلغاء الجلسة',
-                            path: '$sessionPath/cancel',
-                            closedSession: session['id'] as int,
-                          )
-                        : null,
+                    onPressed: enabled ? () => _cancelSession(session) : null,
                     child: const Text('إلغاء'),
                   ),
               ],
             ),
+            if (finished.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const Divider(height: 1),
+              ExpansionTile(
+                key: PageStorageKey('finished-games-${station['id']}'),
+                initiallyExpanded: true,
+                dense: true,
+                tilePadding: EdgeInsets.zero,
+                title: Text('الجلسات المنتهية (${finished.length})'),
+                subtitle: Text(
+                  'المجموع ${finished.fold<int>(0, (sum, item) => sum + (item['amount'] as int))} د.ع',
+                ),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var index = 0; index < finished.length; index++) ...[
+                    if (index > 0) const Divider(height: 1),
+                    _finishedSessionRow(
+                      finished[index],
+                      stationTable,
+                      enabled: enabled,
+                      canManage: canManage,
+                    ),
+                  ],
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -614,20 +701,12 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   ),
                 ])
                   SizedBox(
+                    key: ValueKey('game-station-${station['id']}'),
                     width: (space.maxWidth - 32) / columns,
                     child: _stationCard(station),
                   ),
               ],
             ),
-            for (final station in _visibleStations)
-              for (final session in station['finished_sessions'] as List? ?? [])
-                if (!_inSalePanel ||
-                    session['table_id'] == widget.tableId ||
-                    session['table_id'] == null)
-                  _stationCard({
-                    ...station,
-                    'session': session,
-                  }, finishedCard: true),
           ],
         );
       },
