@@ -86,6 +86,7 @@ def install_menu(app):
                              available=(p.stock_quantity if p.shared_stock else v.stock_quantity) > 0)
                         for v in p.variants] if p.has_variants else []
             products.append(dict(id=p.id, name=p.name, category=p.category, description=p.description or '',
+                                 image_url=p.image_url or '',
                                  price=p.selling_price, available=p.stock_quantity > 0,
                                  weight=bool(p.is_weight), unit=p.weight_unit_grams or 1000,
                                  variants=variants))

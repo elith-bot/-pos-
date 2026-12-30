@@ -1,5 +1,5 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/api_service.dart';
@@ -12,29 +12,33 @@ class MenuManagementScreen extends StatefulWidget {
 }
 
 class _MenuManagementScreenState extends State<MenuManagementScreen> {
-  Map<String, dynamic>? settings;
+  Map<String, dynamic>? config;
   List<dynamic> orders = [];
   final origin = TextEditingController();
   final hidden = <int>{};
   bool enabled = true, games = false, busy = false;
   String? error;
+  String section = 'orders', search = '';
   Timer? timer;
   bool get manage => appPermissions.has('menu.manage');
   bool get review => appPermissions.has('menu.orders');
+  bool get dirty {
+    final c = config;
+    if (c == null) return false;
+    final saved = Set<int>.from(c['hidden_products'] as List);
+    return enabled != c['enabled'] || games != c['games'] ||
+        origin.text.trim() != (c['public_origin'] ?? '') ||
+        saved.length != hidden.length || !saved.containsAll(hidden);
+  }
 
   @override
   void initState() {
     super.initState();
+    if (!review) section = 'catalog';
     _load();
-    if (review) {
-      timer = Timer.periodic(const Duration(seconds: 10), (_) async {
-        if (busy) return;
-        try {
-          final result = await ApiService.businessRequest('/api/menu/orders');
-          if (mounted && !busy) setState(() => orders = result['orders'] as List);
-        } catch (_) {}
-      });
-    }
+    if (review) timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!busy) _refreshOrders();
+    });
   }
 
   @override
@@ -44,22 +48,30 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (mounted) setState(() { busy = true; error = null; });
+  Future<void> _refreshOrders() async {
+    if (!review) return;
     try {
-      final config = manage ? await ApiService.businessRequest('/api/menu/manage') : null;
-      final queue = review ? await ApiService.businessRequest('/api/menu/orders') : null;
+      final result = await ApiService.businessRequest('/api/menu/orders');
+      if (mounted) setState(() => orders = result['orders'] as List);
+    } catch (_) {}
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() { busy = true; error = null; });
+    try {
+      final data = manage ? await ApiService.businessRequest('/api/menu/manage') : null;
       if (!mounted) return;
       setState(() {
-        if (config != null) {
-          settings = config;
-          enabled = config['enabled'] == true;
-          games = config['games'] == true;
-          hidden..clear()..addAll(List<int>.from(config['hidden_products']));
-          origin.text = config['public_origin'] as String? ?? '';
+        if (data != null) {
+          config = data;
+          enabled = data['enabled'] == true;
+          games = data['games'] == true;
+          hidden..clear()..addAll(List<int>.from(data['hidden_products'] as List));
+          origin.text = data['public_origin'] as String? ?? '';
         }
-        if (queue != null) orders = queue['orders'] as List;
       });
+      await _refreshOrders();
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     } finally {
@@ -68,27 +80,58 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   }
 
   Future<void> _save() async {
-    setState(() => busy = true);
+    setState(() { busy = true; error = null; });
     try {
       await ApiService.businessRequest('/api/menu/manage', method: 'PUT', body: {
         'enabled': enabled, 'games': games, 'hidden_products': hidden.toList(),
         'public_origin': origin.text.trim(),
       });
       await _load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ إعدادات المنيو')),
+      );
     } catch (e) {
       if (mounted) setState(() { error = e.toString(); busy = false; });
     }
   }
 
   Future<void> _decide(int id, String action) async {
-    setState(() => busy = true);
+    if (action == 'reject') {
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: Text('رفض الطلب #$id؟'),
+        content: const Text('لن يُضاف الطلب إلى حساب الطاولة.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('رفض الطلب')),
+        ],
+      ));
+      if (confirmed != true || !mounted) return;
+    }
+    setState(() { busy = true; error = null; });
     try {
       await ApiService.businessRequest('/api/menu/orders', method: 'POST',
           body: {'id': id, 'action': action});
-      await _load();
+      await _refreshOrders();
     } catch (e) {
-      if (mounted) setState(() { error = e.toString(); busy = false; });
+      if (mounted) setState(() => error = e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> _refresh() async {
+    if (dirty) {
+      final discard = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('تجاهل التغييرات؟'),
+        content: const Text('تحديث البيانات يلغي التغييرات غير المحفوظة.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تحديث')),
+        ],
+      ));
+      if (discard != true || !mounted) return;
+    }
+    await _load();
   }
 
   Future<void> _copy(String url) async {
@@ -99,77 +142,243 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   }
 
   void _qr(Map<String, dynamic> link) {
-    showDialog<void>(context: context, builder: (context) => AlertDialog(
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(
       title: Text(link['name'] as String),
+      scrollable: true,
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Image.memory(base64Decode(link['qr'] as String), width: 240, height: 240,
+        Image.memory(base64Decode(link['qr'] as String), width: 230, height: 230,
             filterQuality: FilterQuality.none),
+        const SizedBox(height: 12),
         SelectableText(link['url'] as String, textDirection: TextDirection.ltr),
       ]),
       actions: [
-        TextButton(onPressed: () => _copy(link['url'] as String), child: const Text('نسخ الرابط')),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق')),
+        TextButton.icon(onPressed: () => _copy(link['url'] as String),
+            icon: const Icon(Icons.copy), label: const Text('نسخ الرابط')),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
       ],
     ));
   }
 
-  @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.rtl,
-    child: ListView(padding: const EdgeInsets.all(16), children: [
+  Color _border(BuildContext context) => Theme.of(context).colorScheme.outlineVariant;
+
+  Widget _surface(Widget child, {EdgeInsets padding = const EdgeInsets.all(16)}) =>
+      Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border: Border.all(color: _border(context)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: child,
+      );
+
+  Widget _metric(String title, String value, IconData icon, Color color) =>
+      _surface(Row(children: [
+        Container(
+          width: 42, height: 42,
+          decoration: BoxDecoration(color: color.withOpacity(.14), borderRadius: BorderRadius.circular(13)),
+          child: Icon(icon, color: color),
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: Theme.of(context).textTheme.bodySmall),
+          Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+        ])),
+      ]));
+
+  Widget _header() => Container(
+    padding: const EdgeInsets.all(24),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(24),
+      gradient: const LinearGradient(
+        begin: Alignment.topRight, end: Alignment.bottomLeft,
+        colors: [Color(0xff152e35), Color(0xff286158)],
+      ),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        const Expanded(child: Text('المنيو الإلكتروني', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold))),
-        IconButton(onPressed: busy ? null : _load, tooltip: 'تحديث', icon: const Icon(Icons.refresh)),
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(color: Colors.white.withOpacity(.12), borderRadius: BorderRadius.circular(15)),
+          child: const Icon(Icons.menu_book_rounded, color: Color(0xfff0ce91), size: 28),
+        ),
+        const SizedBox(width: 12),
+        const Expanded(child: Text('إدارة المنيو الإلكتروني',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 23))),
+        IconButton(tooltip: 'تحديث البيانات', onPressed: busy ? null : _refresh,
+          icon: const Icon(Icons.refresh, color: Colors.white)),
       ]),
-      if (busy) const LinearProgressIndicator(),
-      if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-      if (review) ...[
-        const ListTile(title: Text('طلبات الزبائن بانتظار المراجعة')),
-        if (orders.isEmpty) const Text('ماكو طلبات جديدة حالياً.'),
-        for (final order in orders)
-          Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('طلب #${order['id']} • ${order['table_name']}', style: Theme.of(context).textTheme.titleLarge),
-              for (final item in order['items'] as List)
-                Text('${item['name']} × ${item['quantity']} — ${item['total']} د.ع'),
-              for (final game in order['games'] as List)
-                Text('${game['name']} • ${game['minutes']} دقيقة'),
-              Wrap(spacing: 8, children: [
-                FilledButton(onPressed: busy ? null : () => _decide(order['id'] as int, 'accept'),
-                    child: const Text('قبول وإضافة للحساب')),
-                TextButton(onPressed: busy ? null : () => _decide(order['id'] as int, 'reject'),
-                    child: const Text('رفض')),
-              ]),
-            ],
-          ))),
-      ],
-      if (manage && settings != null) ...[
-        const Divider(),
-        SwitchListTile(title: const Text('تفعيل المنيو'), value: enabled,
-            onChanged: busy ? null : (v) => setState(() => enabled = v)),
-        SwitchListTile(title: const Text('إظهار الألعاب في المنيو'), value: games,
-            onChanged: busy ? null : (v) => setState(() => games = v)),
-        TextField(controller: origin, textDirection: TextDirection.ltr,
-          decoration: const InputDecoration(labelText: 'رابط الموقع الأساسي',
-            hintText: 'https://example.com', helperText: 'اتركه فارغاً لاستخدام عنوان السيرفر الحالي')),
-        const SizedBox(height: 12),
-        FilledButton(onPressed: busy ? null : _save, child: const Text('حفظ إعدادات المنيو')),
-        ListTile(title: const Text('الرابط العام'), subtitle: SelectableText(settings!['url'] as String),
-          trailing: IconButton(onPressed: () => _copy(settings!['url'] as String), icon: const Icon(Icons.copy))),
-        const Text('روابط الطاولات والأجهزة', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-        for (final link in settings!['links'] as List)
-          ListTile(title: Text(link['name'] as String), subtitle: SelectableText(link['url'] as String),
-            trailing: IconButton(onPressed: () => _qr(Map<String, dynamic>.from(link)),
-                tooltip: 'عرض رمز QR', icon: const Icon(Icons.qr_code))),
-        const Divider(),
-        const Text('الأصناف الظاهرة في المنيو', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-        for (final product in settings!['products'] as List)
-          CheckboxListTile(title: Text(product['name'] as String), value: !hidden.contains(product['id']),
-            onChanged: busy ? null : (v) => setState(() {
-              final id = product['id'] as int;
-              if (v == true) { hidden.remove(id); } else { hidden.add(id); }
-            })),
-      ],
+      const SizedBox(height: 10),
+      const Text('Moon POS · Moon Platform',
+          textDirection: TextDirection.ltr,
+          style: TextStyle(color: Color(0xffe5c68f), fontWeight: FontWeight.w600)),
+      const SizedBox(height: 5),
+      const Text('تابع طلبات الزبائن وأدر الأصناف وروابط الطاولات من مكان واحد.',
+          style: TextStyle(color: Color(0xffd6e5de), height: 1.5)),
     ]),
   );
+
+  Widget _orderCard(dynamic order) {
+    final items = order['items'] as List;
+    final gameItems = order['games'] as List;
+    final total = items.fold<num>(0, (sum, item) => sum + (item['total'] as num)) +
+        gameItems.fold<num>(0, (sum, item) => sum + (item['total'] as num));
+    return _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        const Icon(Icons.receipt_long_outlined),
+        const SizedBox(width: 8),
+        Expanded(child: Text('طلب #${order['id']} • ${order['table_name']}',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold))),
+      ]),
+      const Divider(height: 24),
+      for (final item in items)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Row(children: [
+          Expanded(child: Text('${item['name']} × ${item['quantity']}')),
+          Text('${item['total']} د.ع'),
+        ])),
+      for (final game in gameItems)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text('${game['name']} • ${game['minutes']} دقيقة')),
+      const Divider(height: 24),
+      Text('الإجمالي  $total د.ع', style: const TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        FilledButton.icon(onPressed: busy ? null : () => _decide(order['id'] as int, 'accept'),
+            icon: const Icon(Icons.check), label: const Text('قبول وإضافة للحساب')),
+        OutlinedButton(onPressed: busy ? null : () => _decide(order['id'] as int, 'reject'),
+            child: const Text('رفض')),
+      ]),
+    ]));
+  }
+
+  Widget _catalog() {
+    final products = (config?['products'] as List? ?? [])
+        .where((p) => (p['name'] as String).toLowerCase().contains(search)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextField(
+        decoration: const InputDecoration(
+          prefixIcon: Icon(Icons.search), hintText: 'ابحث عن صنف',
+          border: OutlineInputBorder(),
+        ),
+        onChanged: (v) => setState(() => search = v.trim().toLowerCase()),
+      ),
+      const SizedBox(height: 12),
+      _surface(Column(children: [
+        if (products.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد أصناف مطابقة.')),
+        for (final p in products)
+          SwitchListTile(
+            title: Text(p['name'] as String),
+            subtitle: Text(hidden.contains(p['id']) ? 'مخفي من المنيو' : 'ظاهر للزبائن'),
+            value: !hidden.contains(p['id']),
+            onChanged: busy ? null : (v) => setState(() {
+              final id = p['id'] as int;
+              if (v) { hidden.remove(id); } else { hidden.add(id); }
+            }),
+          ),
+      ]), padding: const EdgeInsets.all(8)),
+    ]);
+  }
+
+  Widget _links() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('الرابط العام', style: TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6),
+      SelectableText(config!['url'] as String, textDirection: TextDirection.ltr),
+      TextButton.icon(onPressed: () => _copy(config!['url'] as String),
+          icon: const Icon(Icons.copy), label: const Text('نسخ الرابط')),
+    ])),
+    const SizedBox(height: 12),
+    for (final link in config!['links'] as List)
+      Padding(padding: const EdgeInsets.only(bottom: 10), child: _surface(Row(children: [
+        const Icon(Icons.qr_code_2, size: 32),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(link['name'] as String, style: const TextStyle(fontWeight: FontWeight.bold)),
+          SelectableText(link['url'] as String, textDirection: TextDirection.ltr),
+        ])),
+        IconButton(tooltip: 'نسخ الرابط', onPressed: () => _copy(link['url'] as String),
+            icon: const Icon(Icons.copy)),
+        IconButton(tooltip: 'عرض QR', onPressed: () => _qr(Map<String, dynamic>.from(link)),
+            icon: const Icon(Icons.qr_code)),
+      ]))),
+  ]);
+
+  Widget _settings() => _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    SwitchListTile(title: const Text('تفعيل المنيو'), subtitle: const Text('السماح بعرض القائمة للزبائن'),
+        value: enabled, onChanged: busy ? null : (v) => setState(() => enabled = v)),
+    SwitchListTile(title: const Text('إظهار الألعاب'), subtitle: const Text('يتطلب تفعيل الألعاب من إعدادات النظام'),
+        value: games, onChanged: busy ? null : (v) => setState(() => games = v)),
+    const SizedBox(height: 16),
+    TextField(controller: origin, textDirection: TextDirection.ltr, onChanged: (_) => setState(() {}),
+      decoration: const InputDecoration(labelText: 'رابط الموقع الأساسي',
+        hintText: 'https://example.com', helperText: 'فارغ لاستخدام عنوان السيرفر الحالي',
+        border: OutlineInputBorder())),
+  ]));
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = <(String, String, IconData)>[
+      if (review) ('orders', 'الطلبات', Icons.receipt_long_outlined),
+      if (manage) ...[
+        ('catalog', 'الأصناف', Icons.restaurant_menu),
+        ('links', 'الروابط وQR', Icons.qr_code_2),
+        ('settings', 'الإعدادات', Icons.tune),
+      ],
+    ];
+    return Directionality(textDirection: TextDirection.rtl, child: LayoutBuilder(builder: (context, box) {
+      final wide = box.maxWidth >= 850;
+      return Column(children: [
+        if (busy) const LinearProgressIndicator(minHeight: 2),
+        Expanded(child: ListView(padding: EdgeInsets.all(wide ? 24 : 12), children: [
+          _header(),
+          const SizedBox(height: 16),
+          if (manage && config != null)
+            LayoutBuilder(builder: (context, area) {
+              final width = area.maxWidth >= 720 ? (area.maxWidth - 24) / 3 : area.maxWidth;
+              return Wrap(spacing: 12, runSpacing: 12, children: [
+                if (review) SizedBox(width: width, child: _metric('طلبات بانتظار المراجعة', '${orders.length}',
+                    Icons.pending_actions, const Color(0xffb98035))),
+                SizedBox(width: width, child: _metric('الأصناف الظاهرة',
+                    '${(config!['products'] as List).length - hidden.length}',
+                    Icons.restaurant_menu, const Color(0xff168276))),
+                SizedBox(width: width, child: _metric('حالة المنيو', enabled ? 'مفعّل' : 'متوقف',
+                    Icons.storefront_outlined, const Color(0xff4388be))),
+              ]);
+            }),
+          const SizedBox(height: 18),
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            for (final s in sections)
+              Padding(padding: const EdgeInsets.only(left: 8), child: ChoiceChip(
+                avatar: Icon(s.$3, size: 18), label: Text(s.$2), selected: section == s.$1,
+                onSelected: (_) => setState(() { section = s.$1; search = ''; }),
+              )),
+          ])),
+          const SizedBox(height: 12),
+          if (error != null) Padding(padding: const EdgeInsets.all(12),
+              child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          if (section == 'orders' && review) ...[
+            Text('طلبات بانتظار المراجعة', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            if (orders.isEmpty) _surface(const Center(child: Padding(
+              padding: EdgeInsets.all(24), child: Text('ماكو طلبات جديدة حالياً.')))),
+            for (final order in orders) Padding(padding: const EdgeInsets.only(bottom: 12), child: _orderCard(order)),
+          ],
+          if (manage && config != null) ...[
+            if (section == 'catalog') _catalog(),
+            if (section == 'links') _links(),
+            if (section == 'settings') _settings(),
+          ],
+        ])),
+        if (dirty) SafeArea(top: false, child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            const Expanded(child: Text('تغييرات غير محفوظة')),
+            TextButton(onPressed: busy ? null : _refresh, child: const Text('تجاهل')),
+            FilledButton.icon(onPressed: busy ? null : _save,
+                icon: const Icon(Icons.save_outlined), label: const Text('حفظ')),
+          ]),
+        )),
+      ]);
+    }));
+  }
 }
