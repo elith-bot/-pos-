@@ -5,7 +5,7 @@ from werkzeug.security import generate_password_hash
 
 from app import create_app
 from models import Product, Sale, Table, User, db
-from timed_games import GameSession, GameStation, GameTable, ensure_game_tables
+from timed_games import GameSession, GameStation, GameTable, ensure_game_tables, upgrade_game_sessions
 
 
 class TimedGameTests(unittest.TestCase):
@@ -250,3 +250,58 @@ class TimedGameTests(unittest.TestCase):
             self.assertEqual(self.client.post(read, headers=self.cookies['cash']).status_code, 200)
         self.assertTrue(self.client.get(feed, headers=self.cookies['cash']).json['notifications'][0]['read'])
         self.assertFalse(self.client.get(feed, headers=self.cookies['owner']).json['notifications'][0]['read'])
+
+    def test_paused_clock_holds_station_without_billing_and_finish_releases_it(self):
+        station = self.post_game('stations', {
+            'name': 'PlayStation', 'game': 'playstation', 'hourly_rate': 6000,
+        }, role='owner').json['id']
+        start = f'stations/{station}/start'
+        with patch('timed_games.time', return_value=1000):
+            first = self.post_game(start, {'table_id': 1, 'limit_minutes': 1}).json['session']['id']
+        path = f'sessions/{first}'
+        with patch('timed_games.time', return_value=1030):
+            paused = self.post_game(f'{path}/pause').json['session']
+        self.assertTrue(paused['paused'])
+        self.assertEqual((paused['seconds'], paused['remaining_seconds']), (30, 30))
+        self.assertEqual(self.post_game(start, {'table_id': 1}).status_code, 409)
+        self.assertEqual(self.checkout('paused', table_id=1, game_session_ids=[first]).status_code, 400)
+        with patch('timed_games.time', return_value=1130):
+            resumed = self.post_game(f'{path}/resume').json['session']
+        self.assertTrue(resumed['running'])
+        self.assertEqual(resumed['remaining_seconds'], 30)
+        stopped = self.stop(first, now=1160)
+        self.assertEqual((stopped['seconds'], stopped['amount']), (60, 100))
+        second = self.post_game(start, {'table_id': 1, 'duration_minutes': 15}).json['session']['id']
+        third = self.post_game(start, {'table_id': 1, 'duration_minutes': 20}).json['session']['id']
+        edited = self.post_game(f'{path}/edit', {'duration_minutes': 10}).json['session']
+        self.assertEqual((edited['seconds'], edited['minutes'], edited['amount']), (60, 10, 1000))
+        self.assertEqual(self.post_game(f'sessions/{third}/cancel').status_code, 200)
+        device, = self.client.get('/api/sales/games/stations', headers=self.cookies['cash']).json['stations']
+        self.assertIsNone(device['session'])
+        self.assertEqual([row['id'] for row in device['finished_sessions']], [first, second])
+        order = self.client.get('/api/tables/1/order', headers=self.cookies['cash']).json
+        self.assertEqual([row['id'] for row in order['game_sessions']], [first, second])
+        stale = self.checkout('stale-game', table_id=1, game_session_ids=[first, second],
+                              game_session_minutes={str(first): 1, str(second): 15})
+        self.assertEqual(stale.status_code, 400)
+        sale = self.checkout('two-games', table_id=1, game_session_ids=[first, second],
+                             game_session_minutes={str(first): 10, str(second): 15})
+        self.assertEqual(sale.status_code, 201, sale.json)
+        self.assertEqual(sale.json['sale']['total_selling_amount'], 2500)
+
+    def test_upgrade_releases_a_finished_legacy_session_without_reviving_cancelled_ones(self):
+        session_id = self.start(table_id=1)
+        db.session.execute(db.text(
+            'UPDATE game_sessions SET state=NULL, stopped_at=1060 WHERE id=:id'
+        ), {'id': session_id})
+        db.session.execute(db.text("""
+            INSERT INTO game_sessions (station_name, game, hourly_rate, started_at, stopped_at, table_id)
+            VALUES ('Cancelled', 'billiards', 6000, 1000, 1060, 1)
+        """))
+        db.session.commit()
+        upgrade_game_sessions()
+        upgrade_game_sessions()
+        rows = GameSession.query.order_by(GameSession.id).all()
+        self.assertEqual([game.state for game in rows], ['finished', 'cancelled'])
+        self.assertIsNone(rows[0].active_station_id)
+        self.assertIsNotNone(rows[0].station_id)

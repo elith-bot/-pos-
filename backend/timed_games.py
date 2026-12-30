@@ -11,6 +11,7 @@ from system_settings import get_settings
 
 
 GAME_LABELS = {'playstation': 'بليستيشن', 'billiards': 'بليارد'}
+PENDING_GAME_STATES = ('running', 'paused', 'finished')
 
 
 class GameStation(db.Model):
@@ -42,13 +43,18 @@ class GameSession(db.Model):
     started_at = db.Column(db.BigInteger, nullable=False)
     stopped_at = db.Column(db.BigInteger)
     limit_minutes = db.Column(db.Integer)
+    state = db.Column(db.String(12), default='running')
+    paused_at = db.Column(db.BigInteger)
+    paused_seconds = db.Column(db.BigInteger, default=0)
+    limit_reached_at = db.Column(db.BigInteger)
+    billed_minutes = db.Column(db.Integer)
     sale_id = db.Column(db.Integer, db.ForeignKey('sales.id'))
     table_id = db.Column(db.Integer, index=True)
 
     def bill(self, now):
-        end = self.stopped_at if self.stopped_at is not None else now
-        elapsed = max(0, end - self.started_at)
-        minutes = max(1, (elapsed + 59) // 60)
+        end = self.stopped_at or self.paused_at or now
+        elapsed = max(0, end - self.started_at - self.paused_seconds)
+        minutes = self.billed_minutes or max(1, (elapsed + 59) // 60)
         return elapsed, minutes, (self.hourly_rate * minutes + 30) // 60
 
     def payload(self, now):
@@ -56,8 +62,42 @@ class GameSession(db.Model):
         remaining = max(0, self.limit_minutes * 60 - seconds) if self.limit_minutes is not None else None
         return dict(id=self.id, name=self.station_name, game=self.game, table_id=self.table_id,
                     hourly_rate=self.hourly_rate, seconds=seconds, minutes=minutes,
-                    amount=amount, running=self.stopped_at is None,
+                    amount=amount, running=self.state == 'running', paused=self.state == 'paused',
                     remaining_seconds=remaining)
+
+    def remember_time_limit(self, now):
+        if self.limit_minutes is not None and self.limit_reached_at is None:
+            deadline = self.started_at + self.paused_seconds + self.limit_minutes * 60
+            if deadline <= now:
+                self.limit_reached_at = deadline
+
+    def finish(self, now, state='finished'):
+        end = self.paused_at if self.paused_at is not None else now
+        self.remember_time_limit(end)
+        self.stopped_at = self.stopped_at if self.stopped_at is not None else end
+        self.paused_at = None
+        self.active_station_id = None
+        self.state = state
+
+
+def upgrade_game_sessions():
+    # Old sessions held the station lock through checkout. A stopped session
+    # with no lock and no sale was cancelled by the previous workflow.
+    db.session.execute(db.text("""
+        UPDATE game_sessions
+        SET state = CASE WHEN sale_id IS NOT NULL THEN 'paid'
+                         WHEN active_station_id IS NULL THEN 'cancelled'
+                         WHEN stopped_at IS NOT NULL THEN 'finished'
+                         ELSE 'running' END,
+            station_id = COALESCE(station_id, active_station_id),
+            paused_seconds = 0
+        WHERE state IS NULL
+    """))
+    db.session.execute(db.text("""
+        UPDATE game_sessions SET active_station_id = NULL
+        WHERE state = 'finished' AND active_station_id IS NOT NULL
+    """))
+    db.session.commit()
 
 
 class GameNotificationRead(db.Model):
@@ -67,17 +107,23 @@ class GameNotificationRead(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), primary_key=True)
 
 
+def _game_deadline():
+    return db.func.coalesce(
+        GameSession.limit_reached_at,
+        GameSession.started_at + GameSession.paused_seconds + GameSession.limit_minutes * 60,
+    )
+
+
 def _expired_game_sessions(now):
-    deadline = GameSession.started_at + GameSession.limit_minutes * 60
     return GameSession.query.filter(
         GameSession.limit_minutes.is_not(None),
-        deadline <= db.func.coalesce(GameSession.stopped_at, now),
+        _game_deadline() <= db.func.coalesce(GameSession.stopped_at, GameSession.paused_at, now),
     )
 
 
 def active_table_games(table_id):
     return GameSession.query.filter(GameSession.table_id == table_id,
-                                   GameSession.active_station_id.is_not(None))
+                                   GameSession.state.in_(PENDING_GAME_STATES))
 
 
 def add_game_line(sale, session):
@@ -87,8 +133,7 @@ def add_game_line(sale, session):
                             unit_purchase_price=0, unit_selling_price=amount, discount=0,
                             total_price=amount, profit=amount))
     session.sale_id = sale.id
-    session.station_id = session.station_id or session.active_station_id
-    session.active_station_id = None
+    session.state = 'paid'
 
 
 def lock_game_table(table_id):
@@ -148,10 +193,11 @@ def ensure_game_tables():
 def _session_for_update(session_id):
     # Lock by station before reloading the session, matching edits and starts.
     session = db.session.get(GameSession, session_id)
-    if session and session.active_station_id:
+    if session:
         if session.table_id is not None:
             lock_game_table(session.table_id)
-        _lock_station(session.active_station_id)
+        if session.active_station_id is not None:
+            _lock_station(session.active_station_id)
         db.session.refresh(session, with_for_update=True)
     return session
 
@@ -163,16 +209,16 @@ def install_timed_games(app):
             GameNotificationRead,
             db.and_(GameNotificationRead.session_id == GameSession.id,
                     GameNotificationRead.user_id == g.current_user.id),
-        ).add_columns(GameNotificationRead.user_id).order_by(
-            (GameSession.started_at + GameSession.limit_minutes * 60).desc(),
+        ).add_columns(GameNotificationRead.user_id, _game_deadline()).order_by(
+            _game_deadline().desc(),
             GameSession.id.desc(),
         ).all()
         return jsonify(notifications=[
             dict(id=session.id, type='game_time_expired', station_name=session.station_name,
                  station_id=session.station_id or session.active_station_id,
-                 timestamp=session.started_at + session.limit_minutes * 60,
+                 timestamp=deadline,
                  read=reader is not None)
-            for session, reader in sessions
+            for session, reader, deadline in sessions
         ])
 
     @app.post('/api/sales/games/notifications/<int:session_id>/read')
@@ -198,9 +244,13 @@ def install_timed_games(app):
                 .join(Table, Table.id == GameTable.table_id)
                 .outerjoin(GameSession, GameSession.active_station_id == GameStation.id)
                 .order_by(GameStation.game, GameStation.id).all())
+        finished = {}
+        for session in GameSession.query.filter_by(state='finished').order_by(GameSession.id):
+            finished.setdefault(session.station_id, []).append(session.payload(now))
         return jsonify(stations=[
             dict(id=station.id, name=station.name, game=station.game,
                  hourly_rate=station.hourly_rate, session=session.payload(now) if session else None,
+                 finished_sessions=finished.get(station.id, []),
                  table=dict(table.to_dict(), game_station_id=station.id))
             for station, session, table in rows
         ])
@@ -260,13 +310,17 @@ def install_timed_games(app):
             station = _lock_station(station_id)
             if not station:
                 return failure('المحطة غير موجودة.', 404)
+            if GameSession.query.filter_by(active_station_id=station_id).with_for_update().first():
+                return failure('المحطة مشغولة بجلسة لعب.', 409)
             now = int(time())
-            session = GameSession(station_id=station.id, active_station_id=station.id,
+            session = GameSession(station_id=station.id,
+                                  active_station_id=station.id if minutes is None else None,
                                   station_name=station.name,
                                   game=station.game, hourly_rate=station.hourly_rate,
                                   started_at=now - minutes * 60 if minutes is not None else now,
                                   stopped_at=now if minutes is not None else None,
                                   limit_minutes=limit_minutes,
+                                  state='running' if minutes is None else 'finished',
                                   table_id=table_id)
             db.session.add(session)
             db.session.commit()
@@ -286,10 +340,10 @@ def install_timed_games(app):
             session = db.session.get(GameSession, session_id, with_for_update=True)
             if not session:
                 return failure('الجلسة غير موجودة.', 404)
-            if session.active_station_id is None or session.stopped_at is None:
+            if session.state != 'finished':
                 return failure('اربط جلسة منتهية وبانتظار الدفع.', 409)
             account = GameTable.query.filter_by(table_id=table_id).first()
-            if account and account.station_id != session.active_station_id:
+            if account and account.station_id != session.station_id:
                 return failure('هذا الحساب خاص بجهاز لعب آخر.', 409)
             if session.table_id is not None and session.table_id != table_id:
                 return failure('الجلسة مرتبطة بطاولة ثانية.', 409)
@@ -302,10 +356,8 @@ def install_timed_games(app):
 
     @app.post('/api/sales/games/sessions/<int:session_id>/<action>')
     def change_game_session(session_id, action):
-        if action not in {'stop', 'pay', 'cancel'}:
+        if action not in {'stop', 'pause', 'resume', 'pay', 'cancel', 'edit'}:
             return failure('العملية غير معروفة.', 404)
-        if action == 'cancel' and not has_permission('games.manage'):
-            return failure('ليس لديك صلاحية لإلغاء الجلسة.', 403)
         try:
             session = _session_for_update(session_id)
             if not session:
@@ -314,21 +366,52 @@ def install_timed_games(app):
                 sale = db.session.get(Sale, session.sale_id, with_for_update=True)
                 if sale.cashier_id == g.current_user.id or has_permission('sales.view_all'):
                     return jsonify(sale=sale.to_dict(), already_paid=True)
-            if session.active_station_id is None:
+            if session.state not in PENDING_GAME_STATES:
                 return failure('هذه الجلسة مغلقة.', 409)
             now = int(time())
+            if action in {'cancel', 'edit'} and session.table_id is not None and (
+                    not has_permission('tables.edit') or not get_settings()['tabs']['tables']):
+                return failure('ليس لديك صلاحية تعديل حساب الطاولة.', 403)
+            if action == 'pause':
+                if session.state == 'finished':
+                    return failure('الجلسة منتهية.', 409)
+                if session.state == 'running':
+                    session.remember_time_limit(now)
+                    session.paused_at = now
+                    session.state = 'paused'
+                    db.session.commit()
+                return jsonify(session=session.payload(now))
+            if action == 'resume':
+                if session.state == 'finished':
+                    return failure('الجلسة منتهية.', 409)
+                if session.state == 'paused':
+                    session.paused_seconds += max(0, now - session.paused_at)
+                    session.paused_at = None
+                    session.state = 'running'
+                    db.session.commit()
+                return jsonify(session=session.payload(now))
             if action == 'stop':
-                if session.stopped_at is None:
-                    session.stopped_at = now
+                if session.state != 'finished':
+                    session.finish(now)
                     db.session.commit()
                 return jsonify(session=session.payload(now))
             if action == 'cancel':
-                session.stopped_at = session.stopped_at or now
-                session.station_id = session.station_id or session.active_station_id
-                session.active_station_id = None
+                if session.state != 'finished' and not has_permission('games.manage'):
+                    return failure('ليس لديك صلاحية لإلغاء الجلسة.', 403)
+                session.finish(now, 'cancelled')
                 db.session.commit()
                 return jsonify(status='success')
-            if session.stopped_at is None:
+            if action == 'edit':
+                if session.state != 'finished':
+                    return failure('أنه الجلسة قبل تعديل مدتها.', 409)
+                body = request.get_json(silent=True)
+                minutes = body.get('duration_minutes') if isinstance(body, dict) else None
+                if type(minutes) is not int or not 1 <= minutes <= 1440:
+                    return failure('أدخل مدة صحيحة من دقيقة إلى 24 ساعة.', 400)
+                session.billed_minutes = minutes
+                db.session.commit()
+                return jsonify(session=session.payload(now))
+            if session.state != 'finished':
                 return failure('أوقف المؤقّت قبل تسديد الجلسة.', 409)
             if session.table_id is not None:
                 return failure('سدّد هذه الجلسة من حساب الطاولة المرتبطة.', 409)

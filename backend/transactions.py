@@ -212,14 +212,19 @@ def create_sale_transaction():
                 return failure('هذه الطاولة غير نشطة. أعد فتح الطاولة.', 409)
         elif game_ids:
             games = (GameSession.query.filter(GameSession.id.in_(game_ids),
-                     GameSession.table_id.is_(None), GameSession.active_station_id.is_not(None))
+                     GameSession.table_id.is_(None), GameSession.state == 'finished')
                      .order_by(GameSession.id).with_for_update().all())
             if len(games) != len(game_ids):
                 raise ValueError('إحدى جلسات اللعب غير متاحة. حدّث السلة.')
         else:
             games = []
-        if any(session.stopped_at is None for session in games):
-            raise ValueError('أوقف وقت كل جلسات اللعب قبل تسديد الطلب.')
+        if any(session.state != 'finished' for session in games):
+            raise ValueError('أنه كل جلسات اللعب قبل تسديد الطلب.')
+        game_session_minutes = data.get('game_session_minutes')
+        if game_session_minutes is not None and (
+                not isinstance(game_session_minutes, dict) or
+                game_session_minutes != {str(game.id): game.bill(game.stopped_at)[1] for game in games}):
+            raise ValueError('تغيّرت مدة إحدى جلسات اللعب. حدّث السلة وراجع المبلغ.')
         if not items and not games:
             raise ValueError('السلة فارغة.')
         game_total = sum(session.bill(session.stopped_at)[2] for session in games)

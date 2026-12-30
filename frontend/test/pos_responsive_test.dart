@@ -93,6 +93,23 @@ void main() {
       gameSession!['amount'] = 200;
       return response({'session': gameSession});
     }
+    if (path == '/api/sales/games/sessions/9/pause' ||
+        path == '/api/sales/games/sessions/9/resume') {
+      final paused = path.endsWith('/pause');
+      gameSession!['paused'] = paused;
+      gameSession!['running'] = !paused;
+      return response({'session': gameSession});
+    }
+    if (path == '/api/sales/games/sessions/9/edit') {
+      final minutes = (jsonDecode(request.body) as Map<String, dynamic>)['duration_minutes'] as int;
+      gameSession!['minutes'] = minutes;
+      gameSession!['amount'] = minutes * 100;
+      return response({'session': gameSession});
+    }
+    if (path == '/api/sales/games/sessions/9/cancel') {
+      gameSession = null;
+      return response({'status': 'success'});
+    }
     if (path == '/api/sales/games/sessions/9/assign-table') {
       assignedGame = jsonDecode(request.body) as Map<String, dynamic>;
       gameSession?['table_id'] = assignedGame!['table_id'];
@@ -392,6 +409,22 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('90 دقيقة • 9000 د.ع'), findsOneWidget);
       expect(find.text('إكمال الطلب • 9000 د.ع'), findsOneWidget);
+      await tester.tap(find.byTooltip('خيارات جلسة اللعب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('تعديل مدة اللعب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ساعة واحدة'));
+      await tester.tap(find.text('حفظ التعديل'));
+      await tester.pumpAndSettle();
+      expect(find.text('60 دقيقة • 6000 د.ع'), findsOneWidget);
+      await tester.tap(find.byTooltip('خيارات جلسة اللعب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('إزالة الجلسة من السلة'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('إلغاء الجلسة'));
+      await tester.pumpAndSettle();
+      expect(find.text('60 دقيقة • 6000 د.ع'), findsNothing);
+      expect(gameSession, isNull);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }, client);
@@ -410,6 +443,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ألعاب • بيع مباشر'), findsOneWidget);
       expect(find.text('إضافة جهاز'), findsOneWidget);
+      await tester.tap(find.text('إيقاف مؤقت'));
+      await tester.pumpAndSettle();
+      expect(find.text('متوقفة مؤقتاً'), findsOneWidget);
+      await tester.tap(find.text('استئناف الجلسة'));
+      await tester.pumpAndSettle();
+      expect(find.text('قيد اللعب'), findsOneWidget);
       await tester.tap(find.text('إنهاء الوقت'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('إغلاق'));

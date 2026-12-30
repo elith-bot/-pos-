@@ -1,6 +1,6 @@
 {
-  "version": "1.42.0",
-  "step": 74,
-  "slug": "notification-center",
-  "description_ar": "صفحة الإشعارات وعدّاد غير المقروء والوصول إلى جهاز اللعب المعني"
+  "version": "1.43.0",
+  "step": 75,
+  "slug": "game-session-controls",
+  "description_ar": "جلسات لعب متعددة في الحساب مع الإيقاف المؤقت وتعديل المدة من السلة"
 }

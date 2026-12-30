@@ -315,7 +315,7 @@ class PosScreenState extends State<PosScreen> {
   Iterable<Map<String, dynamic>> get _saleGames =>
       _activeTable == null ? _directGames.values : _tableGames;
   int get _gameCheckoutAmount => _saleGames
-      .where((session) => session['running'] != true)
+      .where((session) => session['running'] != true && session['paused'] != true)
       .fold(0, (amount, session) => amount + (session['amount'] as int));
   List<Map<String, dynamic>> _tables = [];
   bool _isLoadingTables = false;
@@ -3285,8 +3285,8 @@ class PosScreenState extends State<PosScreen> {
 
   Future<void> _completeCheckout() async {
     if (_cart.isEmpty && _saleGames.isEmpty) return;
-    if (_saleGames.any((session) => session['running'] == true)) {
-      _notice('أوقف وقت جلسات اللعب ثم حدّث حساب الطاولة.');
+    if (_saleGames.any((session) => session['running'] == true || session['paused'] == true)) {
+      _notice('أنه جلسات اللعب قبل تسديد الحساب.');
       return;
     }
     await _queueCheckout({
@@ -3295,6 +3295,10 @@ class PosScreenState extends State<PosScreen> {
       'table_id': _activeTable?['id'],
       'items': _cart.map((item) => item.toJson()).toList(),
       if (_saleGames.isNotEmpty) 'game_session_ids': _saleGames.map((session) => session['id']).toList(),
+      if (_saleGames.isNotEmpty)
+        'game_session_minutes': {
+          for (final session in _saleGames) '${session['id']}': session['minutes'],
+        },
     });
   }
 
@@ -3377,6 +3381,56 @@ class PosScreenState extends State<PosScreen> {
 
   void _removeDirectGame(int id) {
     setState(() => _directGames.remove(id));
+  }
+
+  Future<void> _changeCartGame(Map<String, dynamic> session, {required bool remove}) async {
+    final id = session['id'] as int;
+    final tableId = _activeTable?['id'];
+    int? minutes;
+    if (remove) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('إلغاء جلسة ${session['name']}؟'),
+          content: const Text('تنشال الجلسة ومبلغها من الحساب.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('إلغاء الجلسة')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    } else {
+      minutes = await showDialog<int>(
+        context: context,
+        builder: (_) => GameDurationDialog(
+          stationName: session['name'] as String,
+          initialMinutes: session['minutes'] as int,
+        ),
+      );
+      if (minutes == null) return;
+    }
+    if (!mounted || _busy || tableId != _activeTable?['id']) return;
+    setState(() => _busy = true);
+    try {
+      final response = await ApiService.businessRequest(
+        '/api/sales/games/sessions/$id/${remove ? 'cancel' : 'edit'}',
+        method: 'POST',
+        body: minutes == null ? null : {'duration_minutes': minutes},
+      );
+      if (!mounted) return;
+      if (tableId != null) {
+        await _refreshTableGames();
+      } else if (remove) {
+        _removeDirectGame(id);
+      } else {
+        setState(() => _directGames[id] = response['session'] as Map<String, dynamic>);
+      }
+    } catch (error) {
+      _notice(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _showGamePicker() async {
@@ -4110,16 +4164,20 @@ class PosScreenState extends State<PosScreen> {
                             child: ListTile(
                               leading: const Icon(Icons.sports_esports_outlined),
                               title: Text('${session['name']}'),
-                              subtitle: Text(session['running'] == true
+                              subtitle: Text(session['paused'] == true
+                                  ? 'متوقفة مؤقتاً'
+                                  : session['running'] == true
                                   ? 'الوقت مستمر'
                                   : '${session['minutes']} دقيقة • ${session['amount']} د.ع'),
-                              trailing: _activeTable == null
-                                  ? IconButton(
-                                      tooltip: 'إزالة الجلسة من السلة',
-                                      onPressed: _busy ? null : () => setState(() {
-                                        _directGames.remove(session['id']);
-                                      }),
-                                      icon: const Icon(Icons.close),
+                              trailing: session['running'] != true && session['paused'] != true
+                                  ? PopupMenuButton<bool>(
+                                      tooltip: 'خيارات جلسة اللعب',
+                                      enabled: !_busy,
+                                      onSelected: (remove) => _changeCartGame(session, remove: remove),
+                                      itemBuilder: (_) => const [
+                                        PopupMenuItem(value: false, child: Text('تعديل مدة اللعب')),
+                                        PopupMenuItem(value: true, child: Text('إزالة الجلسة من السلة')),
+                                      ],
                                     )
                                   : null,
                             ),

@@ -19,7 +19,7 @@ from security import install_security, issue_session, manageable, revoke, failur
 from transactions import (create_sale_transaction, get_checkout_target, save_table_transaction,
                           table_order_revision)
 from transactions import number
-from timed_games import GameTable, active_table_games, ensure_game_tables, install_timed_games, lock_game_table
+from timed_games import GameTable, active_table_games, ensure_game_tables, install_timed_games, lock_game_table, upgrade_game_sessions
 from hr_finance import install_hr_finance
 from report_exports import install_exports
 from roles_api import install_roles
@@ -80,6 +80,11 @@ def create_app(test_config=None):
                 'ALTER TABLE active_orders ADD COLUMN cart_state TEXT',
                 'ALTER TABLE game_sessions ADD COLUMN limit_minutes INTEGER',
                 'ALTER TABLE game_sessions ADD COLUMN station_id INTEGER',
+                'ALTER TABLE game_sessions ADD COLUMN state VARCHAR(12)',
+                'ALTER TABLE game_sessions ADD COLUMN paused_at BIGINT',
+                'ALTER TABLE game_sessions ADD COLUMN paused_seconds BIGINT',
+                'ALTER TABLE game_sessions ADD COLUMN limit_reached_at BIGINT',
+                'ALTER TABLE game_sessions ADD COLUMN billed_minutes INTEGER',
                 'ALTER TABLE sales ADD COLUMN checkout_key VARCHAR(80)',
                 'ALTER TABLE sales ADD COLUMN order_type VARCHAR(20)',
                 'ALTER TABLE sales ADD COLUMN table_name VARCHAR(50)',
@@ -103,6 +108,7 @@ def create_app(test_config=None):
                 except Exception:
                     db.session.rollback()
             
+            upgrade_game_sessions()
             # Simple migration to add columns if they don't exist
             try:
                 db.session.execute(db.text('ALTER TABLE products ADD COLUMN is_weight BOOLEAN DEFAULT FALSE'))

@@ -3,9 +3,9 @@ from models import db, Table, ActiveOrder, ActiveOrderItem, Product
 
 @core.action(name="get_tables", description="يجلب جميع الطاولات مع أسعار طلباتها النشطة")
 def get_tables():
-    from timed_games import GameSession, GameTable
+    from timed_games import GameSession, GameTable, PENDING_GAME_STATES
     linked = {table_id for table_id, in db.session.query(GameSession.table_id).filter(
-        GameSession.table_id.is_not(None), GameSession.active_station_id.is_not(None)).distinct()}
+        GameSession.table_id.is_not(None), GameSession.state.in_(PENDING_GAME_STATES)).distinct()}
     tables = (db.session.query(Table, GameTable.station_id).outerjoin(GameTable)
               .order_by(Table.table_number.asc()).all())
     result = []
@@ -39,10 +39,10 @@ def create_tables(count: int):
 
 @core.action(name="clear_all_tables", description="يحذف طاولات المطعم وطلباتها النشطة (للتهيئة)")
 def clear_all_tables():
-    from timed_games import GameSession
+    from timed_games import GameSession, PENDING_GAME_STATES
     dining_ids = db.select(Table.id).where(Table.table_number >= 0)
     if GameSession.query.filter(GameSession.table_id.in_(dining_ids),
-                                GameSession.active_station_id.is_not(None)).first():
+                                GameSession.state.in_(PENDING_GAME_STATES)).first():
         return {"status": "error", "message": "سدّد جلسات اللعب المرتبطة قبل حذف الطاولات."}
     orders = db.select(ActiveOrder.id).where(ActiveOrder.table_id.in_(dining_ids))
     db.session.execute(db.delete(ActiveOrderItem).where(ActiveOrderItem.active_order_id.in_(orders)))

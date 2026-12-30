@@ -143,7 +143,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     setState(() => _working = false);
     if (result?['session'] case final Map<String, dynamic> session
         when (widget.forDirectSale || addRecordedToDirectSale) &&
-            session['running'] == false) {
+            session['running'] == false &&
+            session['paused'] != true) {
       widget.onAddToSale?.call(session);
     }
     if (result?['sale'] case final Map<String, dynamic> sale) {
@@ -327,7 +328,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   }) async {
     final minutes = await showDialog<int>(
       context: context,
-      builder: (_) => _DurationDialog(
+      builder: (_) => GameDurationDialog(
         stationName: '${station['name']}',
         forTimer: forTimer,
       ),
@@ -340,16 +341,21 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     );
   }
 
-  Widget _stationCard(Map<String, dynamic> station) {
+  Widget _stationCard(
+    Map<String, dynamic> station, {
+    bool finishedCard = false,
+  }) {
     final session = station['session'] as Map<String, dynamic>?;
     final stationTable = station['table'] as Map<String, dynamic>?;
     final running = session?['running'] == true;
+    final paused = session?['paused'] == true;
+    final inProgress = running || paused;
     final sinceRefresh = running ? _clock.elapsed.inSeconds : 0;
     final elapsed = session == null
         ? 0
         : (session['seconds'] as int) + sinceRefresh;
     final remaining = session?['remaining_seconds'] as int?;
-    final remainingSeconds = remaining == null || !running
+    final remainingSeconds = remaining == null || !inProgress
         ? null
         : (remaining - sinceRefresh).clamp(0, remaining);
     final minutes = elapsed == 0 ? 1 : (elapsed + 59) ~/ 60;
@@ -363,7 +369,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final sessionPath = 'sessions/${session?['id']}';
     final tableId = session?['table_id'];
     final belongsToPanel = !_inSalePanel || tableId == widget.tableId;
-    final canAttach = widget.tableId != null && tableId == null && !running;
+    final canAttach = widget.tableId != null && tableId == null && !inProgress;
     final table = stationTable?['id'] == tableId
         ? stationTable
         : widget.tables.where((table) => table['id'] == tableId).firstOrNull;
@@ -404,6 +410,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   ? 'متاحة'
                   : running
                   ? 'قيد اللعب'
+                  : paused
+                  ? 'متوقفة مؤقتاً'
                   : 'بانتظار الدفع',
             ),
             if (session != null) ...[
@@ -432,7 +440,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                       : null,
                 ),
               Text(
-                '${running ? 'المبلغ الحالي' : 'المبلغ المستحق'}  $amount د.ع',
+                '${inProgress ? 'المبلغ الحالي' : 'المبلغ المستحق'}  $amount د.ع',
                 textAlign: TextAlign.center,
               ),
             ],
@@ -441,7 +449,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                if (stationTable != null && widget.onOpenStationTable != null)
+                if (!finishedCard &&
+                    stationTable != null &&
+                    widget.onOpenStationTable != null)
                   FilledButton.tonalIcon(
                     onPressed: enabled
                         ? () => widget.onOpenStationTable!(stationTable)
@@ -476,7 +486,16 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                           : null,
                       child: const Text('إضافة لحساب الطاولة'),
                     ),
-                ] else if (running) ...[
+                ] else if (inProgress) ...[
+                  OutlinedButton.icon(
+                    onPressed: enabled
+                        ? () => _mutate(
+                            '$sessionPath/${paused ? 'resume' : 'pause'}',
+                          )
+                        : null,
+                    icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+                    label: Text(paused ? 'استئناف الجلسة' : 'إيقاف مؤقت'),
+                  ),
                   FilledButton.icon(
                     onPressed: enabled
                         ? () => _mutate('$sessionPath/stop')
@@ -512,7 +531,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     onPressed: enabled
                         ? () => _confirm(
                             title: 'إلغاء جلسة ${station['name']}؟',
-                            message: 'تعود المحطة متاحة ويُلغى المبلغ المستحق.',
+                            message: 'يُلغى مبلغ هذي الجلسة من الحساب.',
                             action: 'إلغاء الجلسة',
                             path: '$sessionPath/cancel',
                             closedSession: session['id'] as int,
@@ -600,6 +619,15 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   ),
               ],
             ),
+            for (final station in _visibleStations)
+              for (final session in station['finished_sessions'] as List? ?? [])
+                if (!_inSalePanel ||
+                    session['table_id'] == widget.tableId ||
+                    session['table_id'] == null)
+                  _stationCard({
+                    ...station,
+                    'session': session,
+                  }, finishedCard: true),
           ],
         );
       },
@@ -613,20 +641,32 @@ String _formatClock(int seconds) => [
   seconds % 60,
 ].map((part) => part.toString().padLeft(2, '0')).join(':');
 
-class _DurationDialog extends StatefulWidget {
-  const _DurationDialog({required this.stationName, required this.forTimer});
+class GameDurationDialog extends StatefulWidget {
+  const GameDurationDialog({
+    super.key,
+    required this.stationName,
+    this.forTimer = false,
+    this.initialMinutes,
+  });
 
   final String stationName;
   final bool forTimer;
+  final int? initialMinutes;
 
   @override
-  State<_DurationDialog> createState() => _DurationDialogState();
+  State<GameDurationDialog> createState() => _GameDurationDialogState();
 }
 
-class _DurationDialogState extends State<_DurationDialog> {
+class _GameDurationDialogState extends State<GameDurationDialog> {
   final _form = GlobalKey<FormState>();
-  final _hours = TextEditingController();
-  final _minutes = TextEditingController();
+  late final _hours = TextEditingController(
+    text: widget.initialMinutes == null
+        ? ''
+        : '${widget.initialMinutes! ~/ 60}',
+  );
+  late final _minutes = TextEditingController(
+    text: widget.initialMinutes == null ? '' : '${widget.initialMinutes! % 60}',
+  );
   int get _total =>
       (_readInteger(_hours.text) ?? 0) * 60 +
       (_readInteger(_minutes.text) ?? 0);
@@ -641,7 +681,11 @@ class _DurationDialogState extends State<_DurationDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text(
-      '${widget.forTimer ? 'مدة العدّاد' : 'تسجيل مدة لعب'} • ${widget.stationName}',
+      '${widget.initialMinutes != null
+          ? 'تعديل مدة اللعب'
+          : widget.forTimer
+          ? 'مدة العدّاد'
+          : 'تسجيل مدة لعب'} • ${widget.stationName}',
     ),
     content: SingleChildScrollView(
       child: Form(
@@ -693,7 +737,13 @@ class _DurationDialogState extends State<_DurationDialog> {
         onPressed: () {
           if (_form.currentState!.validate()) Navigator.pop(context, _total);
         },
-        child: Text(widget.forTimer ? 'متابعة' : 'إضافة للحساب'),
+        child: Text(
+          widget.initialMinutes != null
+              ? 'حفظ التعديل'
+              : widget.forTimer
+              ? 'متابعة'
+              : 'إضافة للحساب',
+        ),
       ),
     ],
   );
