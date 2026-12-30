@@ -1,6 +1,6 @@
 {
-  "version": "1.46.1",
-  "step": 81,
-  "slug": "barcode-startup",
-  "description_ar": "إصلاح تشغيل النسخة المصدرة وتضمين وحدات الباركود"
+  "version": "1.46.2",
+  "step": 82,
+  "slug": "build-batches",
+  "description_ar": "تقليل مساحة التجميع المؤقتة أثناء بناء نسخ الزبائن"
 }
