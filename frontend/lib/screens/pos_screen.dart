@@ -3913,7 +3913,7 @@ class PosScreenState extends State<PosScreen> {
 
   final _productSearch = TextEditingController();
 
-  Widget _buildProductsArea() => Column(
+  Widget _buildProductsArea({List<Widget> toolbarActions = const []}) => Column(
     children: [
       Padding(
         padding: const EdgeInsets.all(12),
@@ -3945,6 +3945,10 @@ class PosScreenState extends State<PosScreen> {
                 ),
               ),
             ),
+            if (toolbarActions.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              ...toolbarActions,
+            ],
             if (appPermissions.canManageProducts) ...[
               const SizedBox(width: 8),
               IconButton.filled(
@@ -4319,6 +4323,19 @@ class PosScreenState extends State<PosScreen> {
             final cartWidth = _cartDesignWidth * cartScale;
             final compact = constraints.maxWidth <
                 cartWidth + _minimumProductsWidth + 2 * _widePagePadding + _columnGap;
+            final actionsInProductToolbar = !compact &&
+                (_selectedTabIndex == 0 || _selectedTabIndex == 2);
+            final receiptButton = _lastReceiptScope == ApiService.checkoutScope &&
+                    _lastReceipt != null
+                ? TextButton.icon(
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: const Text('آخر وصل بيع'),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => SaleReceiptDialog(sale: _lastReceipt!),
+                    ),
+                  )
+                : null;
             final gameButton = appPermissions.has('sales.create') &&
                     (_activeTable == null || appPermissions.has('tables.edit'))
                 ? TextButton.icon(
@@ -4330,40 +4347,40 @@ class PosScreenState extends State<PosScreen> {
             return Stack(
               children: [
                 Padding(
-                  padding: EdgeInsets.all(compact ? 10 : _widePagePadding),
+                  padding: compact
+                      ? const EdgeInsets.all(10)
+                      : const EdgeInsets.fromLTRB(
+                          _widePagePadding, 10, _widePagePadding, _widePagePadding,
+                        ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (!compact) ...[
-                        Text(
-                          'المبيعات والطاولات',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 26,
-                            fontWeight: FontWeight.w900,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'المبيعات والطاولات',
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                            if (!actionsInProductToolbar && receiptButton != null)
+                              receiptButton,
+                          ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'إدارة المنتجات والطلبات وحساب الطاولات من مكان واحد',
-                          style: TextStyle(color: AppColors.textSecondary),
-                        ),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 8),
                       ],
-                      if (_lastReceiptScope == ApiService.checkoutScope && _lastReceipt != null)
+                      if (compact && receiptButton != null)
                         Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: TextButton.icon(
-                            icon: const Icon(Icons.receipt_long_outlined),
-                            label: const Text('آخر وصل بيع'),
-                            onPressed: () => showDialog<void>(
-                              context: context,
-                              builder: (_) => SaleReceiptDialog(sale: _lastReceipt!),
-                            ),
-                          ),
+                          child: receiptButton,
                         ),
                       if (_pendingCheckout != null) _buildPendingCheckout(),
-                      if (_activeTable == null && gameButton != null &&
+                      if (compact && _activeTable == null && gameButton != null &&
                           (_selectedTabIndex == 0 || _selectedTabIndex == 2))
                         Align(
                           alignment: AlignmentDirectional.centerStart,
@@ -4399,7 +4416,8 @@ class PosScreenState extends State<PosScreen> {
                                           ),
                                         ),
                                       ),
-                                      if (!compact && gameButton != null)
+                                      if (!compact && !actionsInProductToolbar &&
+                                          gameButton != null)
                                         gameButton,
                                       TextButton.icon(
                                         onPressed: _returnToTables,
@@ -4438,7 +4456,14 @@ class PosScreenState extends State<PosScreen> {
                                             ? 2
                                             : _selectedTabIndex == 1 ? 1 : 0,
                                         children: [
-                                          _buildProductsArea(),
+                                          _buildProductsArea(
+                                            toolbarActions: [
+                                              if (actionsInProductToolbar) ...[
+                                                if (receiptButton != null) receiptButton,
+                                                if (gameButton != null) gameButton,
+                                              ],
+                                            ],
+                                          ),
                                           _buildTableSections(),
                                           if (_showKitchenQueue) _buildKitchenQueue(),
                                         ],

@@ -1,6 +1,6 @@
 {
-  "version": "1.40.0",
-  "step": 71,
-  "slug": "device-table-carts",
-  "description_ar": "حساب طاولة مستقل لكل جهاز لعب يجمع المنتجات ووقت اللعب"
+  "version": "1.40.1",
+  "step": 72,
+  "slug": "compact-pos-toolbar",
+  "description_ar": "تقليل ارتفاع رأس المبيعات ونقل اختصارات اللعب والوصل إلى شريط المنتجات"
 }
