@@ -1,6 +1,6 @@
 {
-  "version": "1.46.3",
-  "step": 83,
-  "slug": "brand-colors",
-  "description_ar": "توزيع ألوان الهوية على الكروت والأزرار والتحديد والخلفية"
+  "version": "1.47.0",
+  "step": 84,
+  "slug": "color-opacity",
+  "description_ar": "التحكم بشفافية كل لون من ألوان الهوية"
 }

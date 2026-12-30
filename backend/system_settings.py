@@ -18,6 +18,8 @@ DEFAULTS = {
     'session_hours': 12,
     'branding': {'primary': '#0EA5E9', 'secondary': '#176E65',
                  'accent': '#D6AB67', 'background': '#F1F5F9',
+                 'primary_opacity': 14, 'secondary_opacity': 100,
+                 'accent_opacity': 100, 'background_opacity': 100,
                  'logo': '', 'app_icon': ''},
 }
 TAB_LABELS = {'sales':'المبيعات', 'tables':'الطاولات', 'expenses':'المصاريف', 'analytics':'الإحصائيات', 'employees':'الموظفون', 'inventory':'المخزن والمطبخ', 'games':'الألعاب'}
@@ -76,6 +78,9 @@ def validate_branding(value):
         if not isinstance(result[key], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', result[key]):
             raise ValueError('أدخل لوناً بصيغة HEX.')
         result[key] = result[key].upper()
+        opacity = result[key + '_opacity']
+        if type(opacity) is not int or not 0 <= opacity <= 100:
+            raise ValueError('شفافية اللون يجب أن تكون بين 0 و100.')
     for key in ('logo', 'app_icon'):
         encoded = result[key]
         if not isinstance(encoded, str) or len(encoded) > 2_000_000:

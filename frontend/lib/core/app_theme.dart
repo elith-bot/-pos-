@@ -8,8 +8,17 @@ Color _brand(String key, Color fallback) {
   return Color(0xff000000 | int.parse(value.substring(1), radix: 16));
 }
 
+double brandOpacity(Map value, String key) {
+  final opacity = value['${key}_opacity'];
+  return (opacity is num ? opacity.toDouble() : (key == 'primary' ? 14.0 : 100.0))
+      .clamp(0.0, 100.0) / 100;
+}
+
 class AppColors {
-  static Color get brandBackground => _brand('background', const Color(0xFFF1F5F9));
+  static double opacity(String key) => brandOpacity(
+    SystemSettingsService.values['branding'] as Map? ?? const {}, key);
+  static Color get brandBackground => Color.lerp(Colors.white,
+    _brand('background', const Color(0xFFF1F5F9)), opacity('background'))!;
   static bool get isDark => ThemeService.isDark || brandBackground.computeLuminance() < .179;
 
   // === الخلفيات والأسطح (Backgrounds & Surfaces) ===
@@ -18,8 +27,8 @@ class AppColors {
 
   // A light tint keeps text legible while carrying the brand onto every card.
   static Color get surface => Color.lerp(
-    isDark ? const Color(0xFF101010) : Colors.white, primarySolid,
-    isDark ? .22 : .14,
+    background, primarySolid,
+    opacity('primary'),
   )!;
 
   static Color get surfaceVariant => isDark
@@ -30,13 +39,15 @@ class AppColors {
   static Color get button => secondary;
   static Color get onButton =>
       button.computeLuminance() > .179 ? Colors.black : Colors.white;
-  static Color get selectedSurface => Color.lerp(surface, accent, .30)!;
+  static Color get selectedSurface => accent;
 
   // === الألوان الأساسية (Primary Colors) ===
   static Color get primarySolid => _brand('primary', const Color(0xFF0EA5E9));
   static Color get primaryLight => accent; // Interactive icons and selection
-  static Color get secondary => _brand('secondary', const Color(0xFF176E65));
-  static Color get accent => _brand('accent', const Color(0xFFD6AB67));
+  static Color get secondary => Color.lerp(surface,
+    _brand('secondary', const Color(0xFF176E65)), opacity('secondary'))!;
+  static Color get accent => Color.lerp(surface,
+    _brand('accent', const Color(0xFFD6AB67)), opacity('accent'))!;
 
   // === النصوص (Text Colors) ===
   static Color get textPrimary =>

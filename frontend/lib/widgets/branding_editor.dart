@@ -7,6 +7,8 @@ import '../services/system_settings_service.dart';
 const defaultBranding = <String, dynamic>{
   'primary': '#0EA5E9', 'secondary': '#176E65', 'accent': '#D6AB67',
   'background': '#F1F5F9', 'logo': '', 'app_icon': '',
+  'primary_opacity': 14, 'secondary_opacity': 100,
+  'accent_opacity': 100, 'background_opacity': 100,
 };
 const brandLabels = {
   'primary': 'اللون الأساسي', 'secondary': 'اللون الثانوي',
@@ -72,12 +74,14 @@ class _BrandingEditorState extends State<BrandingEditor> {
 
   Future<void> pickColor(String key) async {
     var selected = brandColor(current[key], Colors.blue);
+    var opacity = (current['${key}_opacity'] as num).toDouble().clamp(0.0, 100.0);
     final controller = TextEditingController(text: _hex(selected));
-    final result = await showDialog<String>(context: context, builder: (context) =>
+    final result = await showDialog<({String hex, int opacity})>(context: context, builder: (context) =>
       StatefulBuilder(builder: (context, setDialog) => AlertDialog(
         title: Text(brandLabels[key]!),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(height: 46, color: selected),
+          Container(height: 46, color: Colors.white,
+            child: ColoredBox(color: selected.withValues(alpha: opacity / 100))),
           TextField(controller: controller, textDirection: TextDirection.ltr,
             decoration: const InputDecoration(labelText: 'HEX'),
             onChanged: (v) => setDialog(() => selected = brandColor(v, selected))),
@@ -89,18 +93,22 @@ class _BrandingEditorState extends State<BrandingEditor> {
                   blue: channel == 2 ? v : null);
                 controller.text = _hex(selected);
               })),
+          Text('الشفافية ${(100 - opacity).round()}٪'),
+          Slider(value: 100 - opacity, min: 0, max: 100, divisions: 100,
+            onChanged: (v) => setDialog(() => opacity = 100 - v)),
+          const Text('0٪ معتم · 100٪ شفاف', style: TextStyle(fontSize: 12)),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
           FilledButton(onPressed: () {
             if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(controller.text)) {
-              Navigator.pop(context, controller.text.toUpperCase());
+              Navigator.pop(context, (hex: controller.text.toUpperCase(), opacity: opacity.round()));
             }
           }, child: const Text('اختيار')),
         ],
       )));
     controller.dispose();
-    if (result != null && mounted) update({...current, key: result});
+    if (result != null && mounted) update({...current, key: result.hex, '${key}_opacity': result.opacity});
   }
 
   Future<void> extract() async {
@@ -132,17 +140,19 @@ class _BrandingEditorState extends State<BrandingEditor> {
   Widget build(BuildContext context) {
     final value = current;
     final primary = brandColor(value['primary'], Colors.blue);
-    final secondary = brandColor(value['secondary'], Colors.teal);
-    final accent = brandColor(value['accent'], Colors.amber);
-    final background = brandColor(value['background'], Colors.white);
-    final card = Color.lerp(Colors.white, primary, .14)!;
+    double opacity(String key) => (value['${key}_opacity'] as num).toDouble() / 100;
+    final background = Color.lerp(Colors.white, brandColor(value['background'], Colors.white), opacity('background'))!;
+    final card = Color.lerp(background, primary, opacity('primary'))!;
+    final secondary = Color.lerp(card, brandColor(value['secondary'], Colors.teal), opacity('secondary'))!;
+    final accent = Color.lerp(card, brandColor(value['accent'], Colors.amber), opacity('accent'))!;
     final pageInk = background.computeLuminance() > .179 ? Colors.black : Colors.white;
     final buttonInk = secondary.computeLuminance() > .179 ? Colors.black : Colors.white;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final entry in brandLabels.entries)
           OutlinedButton.icon(onPressed: () => pickColor(entry.key),
-            icon: CircleAvatar(radius: 10, backgroundColor: brandColor(value[entry.key], Colors.blue)),
+              icon: CircleAvatar(radius: 10, backgroundColor: brandColor(value[entry.key], Colors.blue)
+                .withValues(alpha: opacity(entry.key))),
             label: Text(entry.value)),
       ]),
       for (final key in ['logo', 'app_icon'])
