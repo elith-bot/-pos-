@@ -19,7 +19,7 @@ from security import install_security, issue_session, manageable, revoke, failur
 from transactions import (create_sale_transaction, get_checkout_target, save_table_transaction,
                           table_order_revision)
 from transactions import number
-from timed_games import active_table_games, install_timed_games, lock_game_table
+from timed_games import GameTable, active_table_games, ensure_game_tables, install_timed_games, lock_game_table
 from hr_finance import install_hr_finance
 from report_exports import install_exports
 from roles_api import install_roles
@@ -58,6 +58,7 @@ def create_app(test_config=None):
     with app.app_context():
         try:
             db.create_all()
+            ensure_game_tables()
             if ProductCategory.query.count() == 0:
                 db.session.add_all(ProductCategory(name=name) for name in ['مشروبات', 'حلويات', 'سناكس', 'ملابس', 'أحذية'])
             if VariantType.query.count() == 0:
@@ -1081,7 +1082,7 @@ def create_app(test_config=None):
         if count <= 0:
             return jsonify({'status': 'error', 'message': 'العدد يجب أن يكون أكبر من صفر'}), 400
 
-        max_table = db.session.query(db.func.max(Table.table_number)).scalar() or 0
+        max_table = db.session.query(db.func.max(Table.table_number)).filter(Table.table_number > 0).scalar() or 0
         
         new_tables = []
         for i in range(1, count + 1):
@@ -1098,6 +1099,8 @@ def create_app(test_config=None):
         table = lock_game_table(table_id)
         if not table:
             return jsonify({'status': 'error', 'message': 'الطاولة غير موجودة'}), 404
+        if GameTable.query.filter_by(table_id=table_id).first():
+            return failure('حساب الجهاز مرتبط بمحطة اللعب.', 409)
             
         if table.is_active or active_table_games(table_id).with_for_update().first():
             return jsonify({'status': 'error', 'message': 'لا يمكن حذف طاولة مشغولة بطلبات حالياً'}), 400

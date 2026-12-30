@@ -5,7 +5,7 @@ from werkzeug.security import generate_password_hash
 
 from app import create_app
 from models import Product, Sale, Table, User, db
-from timed_games import GameSession
+from timed_games import GameSession, GameStation, GameTable, ensure_game_tables
 
 
 class TimedGameTests(unittest.TestCase):
@@ -99,6 +99,57 @@ class TimedGameTests(unittest.TestCase):
         self.assertEqual(result.status_code, 201, result.json)
         self.assertEqual(self.checkout('second', items=[], game_session_ids=[session]).status_code, 400)
         self.assertEqual(Sale.query.count(), 1)
+
+    def test_device_carts_hold_food_and_play_time_independently(self):
+        for name in ('PlayStation 1', 'PlayStation 2'):
+            created = self.post_game('stations', {
+                'name': name, 'game': 'playstation', 'hourly_rate': 6000,
+            }, role='owner')
+            self.assertEqual(created.status_code, 201, created.json)
+        headers = self.cookies['cash']
+        stations = self.client.get('/api/sales/games/stations', headers=headers).json['stations']
+        first, second = stations
+        first_table, second_table = [station['table']['id'] for station in stations]
+        self.assertNotEqual(first_table, second_table)
+        self.assertEqual(first['table']['game_station_id'], first['id'])
+        first_order = f'/api/tables/{first_table}/order'
+        second_order = f'/api/tables/{second_table}/order'
+        for path, quantity in ((first_order, 2), (second_order, 1)):
+            saved = self.client.post(path, headers=headers, json={
+                'items': [{'product_id': self.product_id, 'quantity': quantity}],
+            })
+            self.assertEqual(saved.status_code, 200, saved.json)
+        start = f"stations/{first['id']}/start"
+        self.assertEqual(self.post_game(start, {'table_id': second_table}).status_code, 409)
+        booked = self.post_game(start, {'table_id': first_table, 'duration_minutes': 60})
+        self.assertEqual(booked.status_code, 201, booked.json)
+        session = booked.json['session']
+        first_cart = self.client.get(first_order, headers=headers).json
+        self.assertEqual(first_cart['game_sessions'], [session])
+        self.assertEqual(first_cart['order']['total_amount'], 3000)
+        sale = self.checkout('device-account', table_id=first_table, game_session_ids=[session['id']],
+                             items=[{'product_id': self.product_id, 'quantity': 2}])
+        self.assertEqual(sale.status_code, 201, sale.json)
+        self.assertEqual(sale.json['sale']['total_selling_amount'], 9000)
+        self.assertEqual(sale.json['sale']['table_name'], first['name'])
+        second_cart = self.client.get(second_order, headers=headers).json
+        self.assertEqual(second_cart['order']['total_amount'], 1500)
+        self.assertEqual(second_cart['game_sessions'], [])
+
+    def test_existing_device_gets_one_table_without_moving_its_open_session(self):
+        station = GameStation(name='Legacy billiards', game='billiards', hourly_rate=6000)
+        db.session.add(station)
+        db.session.flush()
+        session = GameSession(active_station_id=station.id, station_name=station.name,
+                              game=station.game, table_id=1, hourly_rate=6000, started_at=1000)
+        db.session.add(session)
+        db.session.commit()
+        ensure_game_tables()
+        ensure_game_tables()
+        db.session.commit()
+        mapping = GameTable.query.filter_by(station_id=station.id).one()
+        self.assertEqual(mapping.table.name, station.name)
+        self.assertEqual(session.table_id, 1)
 
     def test_linked_table_cannot_be_deleted_and_cancel_requires_permission(self):
         session = self.start(table_id=1)

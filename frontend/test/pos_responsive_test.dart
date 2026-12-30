@@ -32,6 +32,7 @@ void main() {
   Map<String, dynamic>? startedGame;
   Map<String, dynamic>? gameSession;
   Map<String, dynamic>? assignedGame;
+  Map<String, dynamic>? deviceTable;
   http.Response response(Object body, [int status = 200]) => http.Response(
     jsonEncode(body),
     status,
@@ -47,6 +48,7 @@ void main() {
           'game': 'billiards',
           'hourly_rate': 6000,
           'session': gameSession,
+          'table': deviceTable,
         }],
       });
     }
@@ -93,6 +95,7 @@ void main() {
             'total_price': 1500,
           },
           {'id': 2, 'name': 'طاولة 2', 'table_number': 2, 'is_active': false},
+          if (deviceTable case final table?) table,
         ],
       });
     if (path.endsWith('/order')) {
@@ -181,6 +184,7 @@ void main() {
     failSave = false;
     startedGame = null;
     gameSession = null;
+    deviceTable = null;
     assignedGame = null;
     ApiService.authToken = 'test';
     ApiService.currentUser = UserModel(
@@ -260,6 +264,40 @@ void main() {
       await tester.pumpAndSettle();
       expect(assignedGame, {'table_id': 2});
       expect(find.text('المبلغ المستحق  200 د.ع'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('device account opens the products and starts its own session', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    deviceTable = {
+      'id': 7,
+      'name': 'بليارد 1',
+      'table_number': -7,
+      'game_station_id': 7,
+      'is_active': false,
+    };
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.byKey(const ValueKey('pos-section-1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('table-7')), findsNothing);
+      await tester.tap(find.text('الألعاب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('فتح حساب الجهاز'));
+      await tester.pumpAndSettle();
+      expect(find.text('طلب بليارد 1'), findsWidgets);
+      expect(find.text(product['name'] as String), findsWidgets);
+      await tester.tap(find.text('إضافة لعب'));
+      await tester.pumpAndSettle();
+      expect(find.text('ألعاب • بليارد 1'), findsOneWidget);
+      await tester.tap(find.text('بدء الجلسة'));
+      await tester.pumpAndSettle();
+      expect(startedGame, {'table_id': 7});
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }, client);
   });

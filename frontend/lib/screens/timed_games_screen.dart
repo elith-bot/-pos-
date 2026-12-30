@@ -23,6 +23,8 @@ class TimedGamesScreen extends StatefulWidget {
     required this.tables,
     this.onAddToSale,
     this.onRemoveFromSale,
+    this.onOpenStationTable,
+    this.stationId,
     this.tableId,
     this.forDirectSale = false,
     this.onTableChanged,
@@ -31,6 +33,8 @@ class TimedGamesScreen extends StatefulWidget {
   final List<Map<String, dynamic>> tables;
   final ValueChanged<Map<String, dynamic>>? onAddToSale;
   final ValueChanged<int>? onRemoveFromSale;
+  final ValueChanged<Map<String, dynamic>>? onOpenStationTable;
+  final int? stationId;
   final int? tableId;
   final bool forDirectSale;
   final Future<void> Function()? onTableChanged;
@@ -50,6 +54,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   bool _reading = false;
   bool _working = false;
   bool get _inSalePanel => widget.tableId != null || widget.forDirectSale;
+  Iterable<Map<String, dynamic>> get _visibleStations => _stations.where(
+    (station) => widget.stationId == null || station['id'] == widget.stationId,
+  );
 
   @override
   void initState() {
@@ -201,6 +208,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final selected = await _chooseDestination(
       title: 'بدء جلسة ${station['name']}',
       action: 'ابدأ',
+      stationTable: station['table'] as Map<String, dynamic>?,
     );
     if (selected != null && mounted) {
       await _mutate(path, body: {'table_id': selected == 0 ? null : selected});
@@ -210,23 +218,31 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
   Future<int?> _chooseDestination({
     required String title,
     required String action,
+    Map<String, dynamic>? stationTable,
   }) {
-    final tables = appPermissions.has('tables.edit')
-        ? widget.tables
-        : <Map<String, dynamic>>[];
-    if (tables.isEmpty) {
+    final canUseTables = appPermissions.has('tables.edit');
+    final tables = canUseTables
+        ? widget.tables.where((table) => table['game_station_id'] == null)
+        : const <Map<String, dynamic>>[];
+    final ownTable = canUseTables ? stationTable : null;
+    if (ownTable == null && tables.isEmpty) {
       return Future.value(0);
     }
-    var tableId = 0;
+    var tableId = (ownTable?['id'] as int?) ?? 0;
     return showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
         content: DropdownButtonFormField<int>(
-          initialValue: 0,
+          initialValue: tableId,
           isExpanded: true,
           decoration: const InputDecoration(labelText: 'لحساب'),
           items: [
+            if (ownTable != null)
+              DropdownMenuItem(
+                value: ownTable['id'] as int,
+                child: Text('حساب الجهاز • ${ownTable['name']}'),
+              ),
             const DropdownMenuItem(value: 0, child: Text('بيع مباشر')),
             for (final table in tables)
               DropdownMenuItem(
@@ -250,7 +266,10 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     );
   }
 
-  Future<void> _addToSale(Map<String, dynamic> session) async {
+  Future<void> _addToSale(
+    Map<String, dynamic> session,
+    Map<String, dynamic>? stationTable,
+  ) async {
     if (widget.forDirectSale) {
       widget.onAddToSale?.call(session);
       return;
@@ -262,6 +281,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final table = await _chooseDestination(
       title: 'إضافة لسلة البيع',
       action: 'إضافة',
+      stationTable: stationTable,
     );
     if (table == null || !mounted) return;
     if (table == 0) {
@@ -303,6 +323,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
 
   Widget _stationCard(Map<String, dynamic> station) {
     final session = station['session'] as Map<String, dynamic>?;
+    final stationTable = station['table'] as Map<String, dynamic>?;
     final running = session?['running'] == true;
     final elapsed = session == null
         ? 0
@@ -325,9 +346,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
     final tableId = session?['table_id'];
     final belongsToPanel = !_inSalePanel || tableId == widget.tableId;
     final canAttach = widget.tableId != null && tableId == null && !running;
-    final table = widget.tables
-        .where((table) => table['id'] == tableId)
-        .firstOrNull;
+    final table = stationTable?['id'] == tableId
+        ? stationTable
+        : widget.tables.where((table) => table['id'] == tableId).firstOrNull;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -389,6 +410,14 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
+                if (stationTable != null && widget.onOpenStationTable != null)
+                  FilledButton.tonalIcon(
+                    onPressed: enabled
+                        ? () => widget.onOpenStationTable!(stationTable)
+                        : null,
+                    icon: const Icon(Icons.shopping_bag_outlined),
+                    label: const Text('فتح حساب الجهاز'),
+                  ),
                 if (session == null) ...[
                   FilledButton.icon(
                     onPressed: enabled ? () => _start(station) : null,
@@ -405,7 +434,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                 ] else if (!belongsToPanel) ...[
                   if (canAttach)
                     OutlinedButton(
-                      onPressed: enabled ? () => _addToSale(session) : null,
+                      onPressed: enabled
+                          ? () => _addToSale(session, stationTable)
+                          : null,
                       child: const Text('إضافة لحساب الطاولة'),
                     ),
                 ] else if (running) ...[
@@ -433,7 +464,9 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                     ),
                   if (widget.onAddToSale != null)
                     OutlinedButton(
-                      onPressed: enabled ? () => _addToSale(session) : null,
+                      onPressed: enabled
+                          ? () => _addToSale(session, stationTable)
+                          : null,
                       child: const Text('إضافة لسلة البيع'),
                     ),
                 ],
@@ -474,7 +507,8 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (appPermissions.has('games.manage'))
+                if (widget.stationId == null &&
+                    appPermissions.has('games.manage'))
                   FilledButton.icon(
                     onPressed: _working || !_ready || _error != null
                         ? null
@@ -508,7 +542,7 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            if (_ready && _stations.isEmpty)
+            if (_ready && _visibleStations.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Text('بعد ماكو أجهزة بليستيشن أو طاولات بليارد مضافة.'),
@@ -516,8 +550,12 @@ class _TimedGamesScreenState extends State<TimedGamesScreen> {
             Wrap(
               children: [
                 for (final station in [
-                  ..._stations.where((station) => station['session'] == null),
-                  ..._stations.where((station) => station['session'] != null),
+                  ..._visibleStations.where(
+                    (station) => station['session'] == null,
+                  ),
+                  ..._visibleStations.where(
+                    (station) => station['session'] != null,
+                  ),
                 ])
                   SizedBox(
                     width: (space.maxWidth - 32) / columns,

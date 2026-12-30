@@ -29,7 +29,9 @@ def get_snapshot():
     products = [p.to_dict() for p in Product.query.all()]
     categories = [row.to_dict() for row in ProductCategory.query.all()]
     variant_types = [row.to_dict() for row in VariantType.query.all()]
-    tables = [t.to_dict() for t in Table.query.all()]
+    # The terminal's shadow database receives dining tables only. Device
+    # carts and their station mappings are accessed through the primary.
+    tables = [t.to_dict() for t in Table.query.filter(Table.table_number >= 0)]
     settings_row = SystemSettings.query.first()
     settings_data = json.loads(settings_row.value) if settings_row else {}
 

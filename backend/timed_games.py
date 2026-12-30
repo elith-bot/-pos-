@@ -22,6 +22,14 @@ class GameStation(db.Model):
     hourly_rate = db.Column(db.Integer, nullable=False)
 
 
+class GameTable(db.Model):
+    __tablename__ = 'game_tables'
+
+    station_id = db.Column(db.Integer, db.ForeignKey('game_stations.id'), primary_key=True)
+    table_id = db.Column(db.Integer, db.ForeignKey('tables.id'), nullable=False, unique=True)
+    table = db.relationship(Table)
+
+
 class GameSession(db.Model):
     __tablename__ = 'game_sessions'
 
@@ -100,6 +108,23 @@ def _lock_station(station_id):
     return db.session.get(GameStation, station_id, with_for_update=True)
 
 
+def _create_station_table(station):
+    # Device accounts use the same cart model without taking restaurant numbers.
+    table = Table(table_number=-station.id, name=station.name)
+    account = GameTable(station_id=station.id, table=table)
+    db.session.add(account)
+    return account
+
+
+def ensure_game_tables():
+    missing = (db.session.query(GameStation.id).outerjoin(GameTable)
+               .filter(GameTable.station_id.is_(None)).order_by(GameStation.id).all())
+    for station_id, in missing:
+        station = _lock_station(station_id)
+        if station and not db.session.get(GameTable, station_id, with_for_update=True):
+            _create_station_table(station)
+
+
 def _session_for_update(session_id):
     # Lock by station before reloading the session, matching edits and starts.
     session = db.session.get(GameSession, session_id)
@@ -115,13 +140,16 @@ def install_timed_games(app):
     @app.get('/api/sales/games/stations')
     def game_stations():
         now = int(time())
-        rows = (db.session.query(GameStation, GameSession)
+        rows = (db.session.query(GameStation, GameSession, Table).select_from(GameStation)
+                .join(GameTable, GameTable.station_id == GameStation.id)
+                .join(Table, Table.id == GameTable.table_id)
                 .outerjoin(GameSession, GameSession.active_station_id == GameStation.id)
                 .order_by(GameStation.game, GameStation.id).all())
         return jsonify(stations=[
             dict(id=station.id, name=station.name, game=station.game,
-                 hourly_rate=station.hourly_rate, session=session.payload(now) if session else None)
-            for station, session in rows
+                 hourly_rate=station.hourly_rate, session=session.payload(now) if session else None,
+                 table=dict(table.to_dict(), game_station_id=station.id))
+            for station, session, table in rows
         ])
 
     @app.post('/api/sales/games/stations')
@@ -132,7 +160,11 @@ def install_timed_games(app):
             if station_id is None:
                 station = GameStation(**values)
                 db.session.add(station)
+                db.session.flush()
+                _create_station_table(station)
             else:
+                account = db.session.get(GameTable, station_id)
+                table = lock_game_table(account.table_id) if account else None
                 station = _lock_station(station_id)
                 if not station:
                     return failure('المحطة غير موجودة.', 404)
@@ -141,11 +173,13 @@ def install_timed_games(app):
                 station.name = values['name']
                 station.game = values['game']
                 station.hourly_rate = values['hourly_rate']
+                if table:
+                    table.name = station.name
             db.session.commit()
             return jsonify(id=station.id), 201 if station_id is None else 200
         except ValueError as error:
             return failure(str(error), 400)
-        except OperationalError:
+        except (IntegrityError, OperationalError):
             db.session.rollback()
             return failure('تغيّرت المحطة على جهاز آخر. حدّث وأعد المحاولة.', 409)
 
@@ -163,6 +197,9 @@ def install_timed_games(app):
                 error = _validate_target_table(table_id)
                 if error:
                     return error
+                account = GameTable.query.filter_by(table_id=table_id).first()
+                if account and account.station_id != station_id:
+                    return failure('هذا الحساب خاص بجهاز لعب آخر.', 409)
             station = _lock_station(station_id)
             if not station:
                 return failure('المحطة غير موجودة.', 404)
@@ -192,6 +229,9 @@ def install_timed_games(app):
                 return failure('الجلسة غير موجودة.', 404)
             if session.active_station_id is None or session.stopped_at is None:
                 return failure('اربط جلسة منتهية وبانتظار الدفع.', 409)
+            account = GameTable.query.filter_by(table_id=table_id).first()
+            if account and account.station_id != session.active_station_id:
+                return failure('هذا الحساب خاص بجهاز لعب آخر.', 409)
             if session.table_id is not None and session.table_id != table_id:
                 return failure('الجلسة مرتبطة بطاولة ثانية.', 409)
             session.table_id = table_id

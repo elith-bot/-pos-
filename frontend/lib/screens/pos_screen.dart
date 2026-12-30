@@ -417,6 +417,7 @@ class PosScreenState extends State<PosScreen> {
     if (!mounted) return;
     setState(() {
       _busy = false;
+      if (_activeTable?['game_station_id'] != null) _showTableGames = true;
       _activeTable = null;
       _cartNotifier.value = [];
       _cardQuantitiesNotifier.value = {};
@@ -1023,6 +1024,7 @@ class PosScreenState extends State<PosScreen> {
           child: _showTableGames && _selectedTabIndex == 1
               ? TimedGamesScreen(
                   tables: _tables,
+                  onOpenStationTable: appPermissions.has('tables.edit') ? _openTable : null,
                   onAddToSale: _activeTable == null
                       ? (session) => setState(() {
                             _directGames[session['id'] as int] = session;
@@ -1038,8 +1040,9 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Widget _buildTablesGrid() {
-    final occupied = _tables.where((t) => t['is_active'] == true).length;
-    final visible = _tables
+    final diningTables = _tables.where((table) => table['game_station_id'] == null);
+    final occupied = diningTables.where((t) => t['is_active'] == true).length;
+    final visible = diningTables
         .where(
           (t) =>
               _tableFilter == 'all' ||
@@ -1056,9 +1059,9 @@ class PosScreenState extends State<PosScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               for (final filter in [
-                ('all', 'الكل (${_tables.length})'),
+                ('all', 'الكل (${diningTables.length})'),
                 ('busy', 'مشغولة ($occupied)'),
-                ('free', 'متاحة (${_tables.length - occupied})'),
+                ('free', 'متاحة (${diningTables.length - occupied})'),
               ])
                 ChoiceChip(
                   label: Text(filter.$2),
@@ -3403,6 +3406,7 @@ class PosScreenState extends State<PosScreen> {
                   child: TimedGamesScreen(
                     tables: _tables,
                     tableId: table?['id'] as int?,
+                    stationId: table?['game_station_id'] as int?,
                     forDirectSale: table == null,
                     onTableChanged: table == null ? null : _refreshTableGames,
                     onAddToSale: table == null
