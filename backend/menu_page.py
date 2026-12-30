@@ -14,6 +14,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 button:disabled{opacity:.55;cursor:default}a{color:inherit}h1,h2,h3,p{margin:0}
 .shell{max-width:1400px;margin:auto;padding-inline:clamp(16px,4vw,60px)}
 .top{background:#152e35;color:#f8f4e8;border-bottom:1px solid #ffffff19}
+.top{background:color-mix(in srgb,var(--teal) 35%,#152e35)}
+.hero{background:linear-gradient(115deg,color-mix(in srgb,var(--teal) 78%,#182f35),#152e35 80%)!important}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline-color:var(--brand-primary,var(--gold))}
 .top-inner{min-height:66px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .brand{display:flex;align-items:center;gap:10px;direction:ltr}
 .mark{width:36px;height:36px;border:1px solid #d6ab6799;border-radius:12px;display:grid;place-items:center;color:var(--gold);font-size:24px}
@@ -209,6 +212,15 @@ el('send').onclick=async()=>{
 (async()=>{try{
  const response=await fetch('/menu/data'+location.search);data=await response.json();
  if(!response.ok)throw Error(data.message);
+ if(data.branding){
+   const b=data.branding, root=document.documentElement.style;
+   root.setProperty('--teal',b.secondary);root.setProperty('--gold',b.accent);
+   root.setProperty('--paper',b.background);
+   root.setProperty('--brand-primary',b.primary);
+   if(b.logo){const mark=document.querySelector('.mark');const img=document.createElement('img');
+     img.src='data:image/'+(b.logo.startsWith('/9j/')?'jpeg':'png')+';base64,'+b.logo;
+     img.alt='';img.style.cssText='width:100%;height:100%;object-fit:contain';mark.replaceChildren(img);}
+ }
  el('business').textContent=data.business_name;el('location').textContent=data.table_name||'المنيو العام';
  el('table').textContent=data.table_id?'أهلاً بك، اطلب من طاولتك مباشرة.':'للطلب امسح رمز الطاولة أو الجهاز.';
  render();renderCart();

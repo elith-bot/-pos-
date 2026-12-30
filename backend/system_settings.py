@@ -1,6 +1,10 @@
 """Shared, validated settings used by the POS and customer edition builder."""
 import copy
 import json
+import base64
+import io
+import re
+from PIL import Image
 from flask import jsonify, request
 from sqlalchemy.exc import IntegrityError
 from models import db, ActiveOrder, ActiveOrderItem
@@ -12,6 +16,9 @@ DEFAULTS = {
     'tabs': {'sales': True, 'tables': True, 'expenses': True, 'analytics': True, 'employees': True, 'inventory': False, 'games': False},
     'kitchen_enabled': False,
     'session_hours': 12,
+    'branding': {'primary': '#0EA5E9', 'secondary': '#176E65',
+                 'accent': '#D6AB67', 'background': '#F1F5F9',
+                 'logo': '', 'app_icon': ''},
 }
 TAB_LABELS = {'sales':'المبيعات', 'tables':'الطاولات', 'expenses':'المصاريف', 'analytics':'الإحصائيات', 'employees':'الموظفون', 'inventory':'المخزن والمطبخ', 'games':'الألعاب'}
 PRESETS = {'general': 'نشاط عام', 'restaurant': 'مطعم أو مقهى', 'supermarket': 'سوبر ماركت', 'retail': 'متجر تجزئة'}
@@ -40,6 +47,7 @@ def validate_settings(value):
         raise ValueError('توجد إعدادات غير معروفة.')
     result = copy.deepcopy(DEFAULTS)
     result.update(value)
+    result['branding'] = validate_branding(result['branding'])
     for key, limit in [('business_name', 120), ('business_phone', 40), ('business_address', 300)]:
         if not isinstance(result[key], str) or len(result[key].strip()) > limit:
             raise ValueError('بيانات النشاط أطول من الحد المسموح أو غير صالحة.')
@@ -59,12 +67,43 @@ def validate_settings(value):
     return result
 
 
+def validate_branding(value):
+    defaults = DEFAULTS['branding']
+    if not isinstance(value, dict) or set(value) - set(defaults):
+        raise ValueError('الهوية البصرية غير صالحة.')
+    result = {**defaults, **value}
+    for key in ('primary', 'secondary', 'accent', 'background'):
+        if not isinstance(result[key], str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', result[key]):
+            raise ValueError('أدخل لوناً بصيغة HEX.')
+        result[key] = result[key].upper()
+    for key in ('logo', 'app_icon'):
+        encoded = result[key]
+        if not isinstance(encoded, str) or len(encoded) > 2_000_000:
+            raise ValueError('الصورة أكبر من الحجم المسموح.')
+        if encoded:
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+                with Image.open(io.BytesIO(raw)) as image:
+                    if image.format not in ('PNG', 'JPEG') or max(image.size) > 4096:
+                        raise ValueError()
+                    image.verify()
+            except Exception as exc:
+                raise ValueError('اختر صورة PNG أو JPG بأبعاد لا تتجاوز 4096.') from exc
+    return result
+
+
 def get_settings():
     row = db.session.get(SystemSettings, 1)
     return validate_settings(json.loads(row.value)) if row else copy.deepcopy(DEFAULTS)
 
 
 def install_settings(app):
+    @app.get('/branding')
+    def public_branding():
+        settings = get_settings()
+        return jsonify(settings={'branding': settings['branding'],
+                                 'business_name': settings['business_name']})
+
     @app.route('/api/settings', methods=['GET', 'PUT'])
     def system_settings():
         row = db.session.get(SystemSettings, 1)

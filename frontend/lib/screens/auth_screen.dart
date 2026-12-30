@@ -5,6 +5,7 @@ import '../services/session_service.dart';
 import '../services/theme_service.dart';
 import 'main_navigation_screen.dart';
 import 'activation_screen.dart';
+import '../widgets/branding_editor.dart';
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
@@ -235,11 +236,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             width: 2,
                           ),
                         ),
-                        child: Icon(
-                          Icons.storefront,
-                          size: 48,
-                          color: AppColors.primaryLight,
-                        ),
+                        child: const BusinessLogo(),
                       ),
                       const SizedBox(height: 16),
                       Text(

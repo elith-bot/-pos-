@@ -7,6 +7,7 @@ import 'core/app_theme.dart';
 import 'services/api_service.dart';
 import 'services/session_service.dart';
 import 'services/theme_service.dart';
+import 'services/system_settings_service.dart';
 import 'screens/auth_screen.dart';
 import 'screens/main_navigation_screen.dart';
 import 'screens/activation_screen.dart';
@@ -75,6 +76,11 @@ class _StartupAppState extends State<StartupApp> {
     try {
       ApiService.baseUrl = SessionService.serverUrl;
       ApiService.authToken = SessionService.token;
+      try {
+        SystemSettingsService.apply(await ApiService.businessRequest('/branding'));
+      } catch (_) {
+        // Older servers can still be used with the default colors.
+      }
       final license = await ApiService.businessRequest('/api/license');
       activationRequired = license['active'] != true;
       if (activationRequired) return false;
@@ -120,7 +126,9 @@ class MyApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: ThemeService.themeModeNotifier,
       builder: (context, themeMode, _) {
-        return MaterialApp(
+        return ValueListenableBuilder<int>(
+          valueListenable: SystemSettingsService.revision,
+          builder: (context, _, child) => MaterialApp(
           title: 'نظام الكاشير والمبيعات المتكامل',
           debugShowCheckedModeBanner: false,
           scrollBehavior: AppScrollBehavior(),
@@ -148,7 +156,7 @@ class MyApp extends StatelessWidget {
               : isLoggedIn
               ? const MainNavigationScreen()
               : const AuthScreen(),
-        );
+        ));
       },
     );
   }

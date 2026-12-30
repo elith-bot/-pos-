@@ -1,6 +1,8 @@
 """Customer receipts rendered from the sale recorded by the cashier."""
 from dataclasses import dataclass
 from datetime import timedelta
+import base64
+import io
 
 from PIL import Image, ImageDraw, ImageFont, ImageWin
 
@@ -36,6 +38,8 @@ def receipt_rows(sale, settings, offset):
         return f'{number(value)} د.ع'
 
     rows = [('Moon POS', 'title')]
+    if logo := (settings.get('branding') or {}).get('logo'):
+        rows.insert(0, (logo, 'logo'))
     if business_name := settings.get('business_name'):
         rows.append((business_name, 'business'))
     for key in ('business_phone', 'business_address'):
@@ -114,7 +118,9 @@ def _render_lines(rows, width):
     bounds = _table_columns(width)
     rendered = []
     for text, style in rows:
-        if style == 'rule':
+        if style == 'logo':
+            rendered.append((text, None, style))
+        elif style == 'rule':
             rendered.append(('', None, style))
         elif style in {'table_heading', 'table_row'}:
             font = fonts[style]
@@ -186,7 +192,16 @@ def _receipt_image(lines, width):
                                 font=font, fill='black', anchor='mt')
             continue
         text, font, style = line
-        if style == 'rule':
+        if style == 'logo':
+            try:
+                with Image.open(io.BytesIO(base64.b64decode(text))) as source:
+                    logo = source.convert('RGBA')
+                    logo.thumbnail((width // 3, _LINE_HEIGHT - 4))
+                    left = (width - logo.width) // 2
+                    image.paste(logo, (left, y + 2), logo)
+            except (ValueError, OSError):
+                pass
+        elif style == 'rule':
             canvas.line((_SIDE_MARGIN, y + 12, width - _SIDE_MARGIN, y + 12), fill='black', width=2)
         elif style in {'title', 'business', 'center', 'receipt_number'}:
             canvas.text((width // 2, y), text, font=font, fill='black', anchor='mt')

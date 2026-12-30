@@ -1,5 +1,12 @@
 import 'package:flutter/material.dart';
 import '../services/theme_service.dart';
+import '../services/system_settings_service.dart';
+
+Color _brand(String key, Color fallback) {
+  final value = (SystemSettingsService.values['branding'] as Map?)?[key];
+  if (value is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(value)) return fallback;
+  return Color(0xff000000 | int.parse(value.substring(1), radix: 16));
+}
 
 class AppColors {
   static bool get isDark => ThemeService.isDark;
@@ -7,7 +14,7 @@ class AppColors {
   // === الخلفيات والأسطح (Backgrounds & Surfaces) ===
   static Color get background => isDark
       ? const Color(0xFF0F172A)
-      : const Color(0xFFF1F5F9); // الخلفية الرئيسية
+      : _brand('background', const Color(0xFFF1F5F9)); // الخلفية الرئيسية
 
   static Color get surface => isDark
       ? const Color(0xFF1E293B)
@@ -22,12 +29,12 @@ class AppColors {
       : const Color(0xFFE2E8F0); // الحواف والحدود
 
   // === الألوان الأساسية (Primary Colors) ===
-  static const Color primarySolid = Color(
-    0xFF0EA5E9,
-  ); // الأزرار الرئيسية المليئة
+  static Color get primarySolid => _brand('primary', const Color(0xFF0EA5E9));
   static Color get primaryLight => isDark
       ? const Color(0xFF38BDF8)
-      : const Color(0xFF0284C7); // الأيقونات والحواف النشطة
+      : _brand('primary', const Color(0xFF0284C7)); // الأيقونات والحواف النشطة
+  static Color get secondary => _brand('secondary', const Color(0xFF176E65));
+  static Color get accent => _brand('accent', const Color(0xFFD6AB67));
 
   // === النصوص (Text Colors) ===
   static Color get textPrimary =>
@@ -135,9 +142,11 @@ class AppTheme {
       scaffoldBackgroundColor: const Color(0xFF0F172A),
       cardColor: const Color(0xFF1E293B),
       dividerColor: const Color(0xFF334155),
-      colorScheme: const ColorScheme.dark(
+      colorScheme: ColorScheme.dark(
         primary: AppColors.primarySolid,
-        surface: Color(0xFF1E293B),
+        secondary: AppColors.secondary,
+        tertiary: AppColors.accent,
+        surface: const Color(0xFF1E293B),
         error: AppColors.danger,
       ),
       appBarTheme: const AppBarTheme(
@@ -164,11 +173,13 @@ class AppTheme {
       fontFamily: 'NotoSansArabic',
       fontFamilyFallback: const ['Roboto'],
     ).copyWith(
-      scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+      scaffoldBackgroundColor: AppColors.background,
       cardColor: const Color(0xFFFFFFFF),
       dividerColor: const Color(0xFFE2E8F0),
-      colorScheme: const ColorScheme.light(
-        primary: const Color(0xFF0284C7),
+      colorScheme: ColorScheme.light(
+        primary: AppColors.primarySolid,
+        secondary: AppColors.secondary,
+        tertiary: AppColors.accent,
         surface: Color(0xFFFFFFFF),
         error: AppColors.danger,
       ),

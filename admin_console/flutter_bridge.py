@@ -191,7 +191,7 @@ def create_bridge(root, data, token, web_root=None, key_provider=None, *,
                         business_address=profile['address'], tabs=settings['tabs'] | tabs,
                         kitchen_enabled=info.get('kitchen_enabled', previous.get('kitchen_enabled', settings['kitchen_enabled'])
                                                  if mode == previous['business_type'] else settings['kitchen_enabled']),
-                        session_hours=hours)
+                        session_hours=hours, branding=info.get('branding', previous.get('branding', {})))
         return validate_settings(settings)
 
     def active_profile(identity):

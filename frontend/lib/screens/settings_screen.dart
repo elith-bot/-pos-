@@ -8,6 +8,7 @@ import 'auth_screen.dart';
 import 'cashier_network_settings.dart';
 import 'support_screen.dart';
 import '../services/system_settings_service.dart';
+import '../widgets/branding_editor.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -340,6 +341,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ],
           if (appPermissions.canManageSettings && _settings.isNotEmpty) ...[
+            _panel('الهوية البصرية', BrandingEditor(
+              value: Map<String, dynamic>.from(_settings['branding'] as Map? ?? {}),
+              onChanged: (v) => setState(() => _settings['branding'] = v),
+            )),
             _panel(
               'بيانات النشاط',
               Column(

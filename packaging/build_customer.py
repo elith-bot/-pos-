@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import uuid
+import base64
+import io
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +40,18 @@ def build(edition, compiler=None, output_dir=None):
     if not compiler: raise RuntimeError('يتطلب إنشاء ملف التنصيب تثبيت Inno Setup 6 على جهاز الإدارة.')
     work = ROOT / 'release-build' / (edition_id + '-' + uuid.uuid4().hex[:8])
     work.mkdir(parents=True)
+    icon_args = []
+    icon = manifest.get('settings', {}).get('branding', {}).get('app_icon')
+    if icon:
+        from PIL import Image
+        with Image.open(io.BytesIO(base64.b64decode(icon))) as source:
+            image = source.convert('RGBA')
+            image.thumbnail((256, 256))
+            canvas = Image.new('RGBA', (256, 256))
+            canvas.alpha_composite(image, ((256-image.width)//2, (256-image.height)//2))
+            icon_path = work / 'customer.ico'
+            canvas.save(icon_path, sizes=[(16,16), (32,32), (48,48), (256,256)])
+            icon_args = ['--icon', str(icon_path)]
     # Public trust anchor is embedded in compiled Python bytecode, not loaded from an editable PEM.
     (work / 'trusted_license.py').write_text(f'PUBLIC_KEY = {public_key!r}\nEDITION_ID = {edition_id!r}\nAPP_NAME = {display_name!r}\n', encoding='utf-8')
     shutil.copyfile(ROOT / 'packaging' / 'customer_entry.py', work / 'customer_entry.py')
@@ -48,6 +62,7 @@ def build(edition, compiler=None, output_dir=None):
     env['PYTHONPATH'] = os.pathsep.join([str(ROOT / 'release-build' / 'tooling'), str(compiled), str(work)])
     print('POS_EXPORT_STEP 2', flush=True)
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onedir', '--windowed', '--uac-admin',
+        *icon_args,
         '--name', 'POSCashier', '--exclude-module', 'tkinter', '--exclude-module', '_tkinter', '--distpath', str(work / 'dist'), '--workpath', str(work / 'build'), '--specpath', str(work),
         '--paths', str(compiled), '--paths', str(work),
         *[value for module in hidden_imports for value in ('--hidden-import', module)],

@@ -1,0 +1,173 @@
+import 'dart:convert';
+import 'dart:ui' as ui;
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import '../services/system_settings_service.dart';
+
+const defaultBranding = <String, dynamic>{
+  'primary': '#0EA5E9', 'secondary': '#176E65', 'accent': '#D6AB67',
+  'background': '#F1F5F9', 'logo': '', 'app_icon': '',
+};
+const brandLabels = {
+  'primary': 'اللون الأساسي', 'secondary': 'اللون الثانوي',
+  'accent': 'لون التمييز', 'background': 'الخلفية',
+};
+
+Color brandColor(dynamic hex, Color fallback) {
+  if (hex is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(hex)) return fallback;
+  return Color(0xff000000 | int.parse(hex.substring(1), radix: 16));
+}
+
+String _hex(Color color) => '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+class BusinessLogo extends StatelessWidget {
+  const BusinessLogo({super.key, this.size = 48});
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final logo = (SystemSettingsService.values['branding'] as Map?)?['logo'];
+    if (logo is String && logo.isNotEmpty) {
+      try {
+        return Image.memory(base64Decode(logo), width: size, height: size, fit: BoxFit.contain);
+      } catch (_) {}
+    }
+    return Icon(Icons.storefront, size: size, color: Theme.of(context).colorScheme.primary);
+  }
+}
+
+class BrandingEditor extends StatefulWidget {
+  const BrandingEditor({super.key, required this.value, required this.onChanged});
+  final Map<String, dynamic> value;
+  final ValueChanged<Map<String, dynamic>> onChanged;
+  @override
+  State<BrandingEditor> createState() => _BrandingEditorState();
+}
+
+class _BrandingEditorState extends State<BrandingEditor> {
+  String? error;
+  Map<String, dynamic> get current => {...defaultBranding, ...widget.value};
+  void update(Map<String, dynamic> value) {
+    if (!mounted) return;
+    setState(() => error = null);
+    widget.onChanged(value);
+  }
+
+  Future<void> image(String key) async {
+    try {
+      final file = await openFile(acceptedTypeGroups: [
+        const XTypeGroup(label: 'PNG / JPG', extensions: ['png', 'jpg', 'jpeg']),
+      ]);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 1500000) throw const FormatException('حجم الصورة الأقصى 1.5 ميغابايت');
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 64);
+      final frame = await codec.getNextFrame();
+      frame.image.dispose();
+      codec.dispose();
+      update({...current, key: base64Encode(bytes)});
+    } catch (e) {
+      if (mounted) setState(() => error = e is FormatException ? e.message : 'تعذر قراءة الصورة');
+    }
+  }
+
+  Future<void> pickColor(String key) async {
+    var selected = brandColor(current[key], Colors.blue);
+    final controller = TextEditingController(text: _hex(selected));
+    final result = await showDialog<String>(context: context, builder: (context) =>
+      StatefulBuilder(builder: (context, setDialog) => AlertDialog(
+        title: Text(brandLabels[key]!),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(height: 46, color: selected),
+          TextField(controller: controller, textDirection: TextDirection.ltr,
+            decoration: const InputDecoration(labelText: 'HEX'),
+            onChanged: (v) => setDialog(() => selected = brandColor(v, selected))),
+          for (var channel = 0; channel < 3; channel++)
+            Slider(value: [selected.r, selected.g, selected.b][channel],
+              onChanged: (v) => setDialog(() {
+                selected = selected.withValues(
+                  red: channel == 0 ? v : null, green: channel == 1 ? v : null,
+                  blue: channel == 2 ? v : null);
+                controller.text = _hex(selected);
+              })),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+          FilledButton(onPressed: () {
+            if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(controller.text)) {
+              Navigator.pop(context, controller.text.toUpperCase());
+            }
+          }, child: const Text('اختيار')),
+        ],
+      )));
+    controller.dispose();
+    if (result != null && mounted) update({...current, key: result});
+  }
+
+  Future<void> extract() async {
+    try {
+      final bytes = base64Decode(current['logo'] as String);
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 48);
+      final frame = await codec.getNextFrame();
+      final data = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      frame.image.dispose();
+      codec.dispose();
+      if (data == null) return;
+      final counts = <int, int>{};
+      for (var i = 0; i + 3 < data.lengthInBytes; i += 4) {
+        final r = data.getUint8(i), g = data.getUint8(i+1), b = data.getUint8(i+2);
+        if (data.getUint8(i+3) < 128 || (r > 235 && g > 235 && b > 235)) continue;
+        final c = ((r & 0xe0) << 16) | ((g & 0xe0) << 8) | (b & 0xe0);
+        counts[c] = (counts[c] ?? 0) + 1;
+      }
+      final ranked = counts.keys.toList()..sort((a,b) => counts[b]!.compareTo(counts[a]!));
+      if (ranked.isEmpty) return;
+      String colorAt(int i) => '#${ranked[i % ranked.length].toRadixString(16).padLeft(6, '0').toUpperCase()}';
+      update({...current, 'primary': colorAt(0), 'secondary': colorAt(1), 'accent': colorAt(2)});
+    } catch (_) {
+      if (mounted) setState(() => error = 'تعذر استخراج الألوان');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final value = current;
+    final primary = brandColor(value['primary'], Colors.blue);
+    final background = brandColor(value['background'], Colors.white);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final entry in brandLabels.entries)
+          OutlinedButton.icon(onPressed: () => pickColor(entry.key),
+            icon: CircleAvatar(radius: 10, backgroundColor: brandColor(value[entry.key], Colors.blue)),
+            label: Text(entry.value)),
+      ]),
+      for (final key in ['logo', 'app_icon'])
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+          if ((value[key] as String).isNotEmpty)
+            Image.memory(base64Decode(value[key]), width: 40, height: 40, fit: BoxFit.contain),
+          Text(key == 'logo' ? 'شعار النشاط' : 'أيقونة التطبيق'),
+          TextButton(onPressed: () => image(key), child: const Text('اختيار صورة')),
+          if ((value[key] as String).isNotEmpty)
+            TextButton(onPressed: () => update({...value, key: ''}), child: const Text('إزالة')),
+        ]),
+      Wrap(spacing: 8, children: [
+        if ((value['logo'] as String).isNotEmpty)
+          TextButton(onPressed: extract, child: const Text('استخراج ألوان من الشعار')),
+        TextButton(onPressed: () => update({...defaultBranding}), child: const Text('استعادة الافتراضي')),
+      ]),
+      if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      const Text('معاينة الهوية'),
+      Container(padding: const EdgeInsets.all(12), color: background,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if ((value['logo'] as String).isNotEmpty)
+            Image.memory(base64Decode(value['logo']), height: 40, fit: BoxFit.contain),
+          Text('Moon POS', style: TextStyle(color: primary, fontSize: 20, fontWeight: FontWeight.bold)),
+          Wrap(spacing: 8, children: [
+            for (final key in ['primary', 'secondary', 'accent'])
+              Container(padding: const EdgeInsets.all(8), color: brandColor(value[key], primary),
+                child: Text(brandLabels[key]!, style: TextStyle(color:
+                  brandColor(value[key], primary).computeLuminance() > .45 ? Colors.black : Colors.white))),
+          ]),
+        ])),
+    ]);
+  }
+}

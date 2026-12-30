@@ -95,7 +95,8 @@ def install_menu(app):
             for station in GameStation.query.order_by(GameStation.id):
                 games.append(dict(id=station.id, name=station.name, hourly_rate=station.hourly_rate,
                                   available=not bool(GameSession.query.filter_by(active_station_id=station.id).first())))
-        return jsonify(business_name=get_settings()['business_name'], table_name=table.name if table else None,
+        activity = get_settings()
+        return jsonify(business_name=activity['business_name'], branding=activity['branding'], table_name=table.name if table else None,
                        table_id=table.id if table else None, products=products, games=games)
 
     @app.post('/menu/order')

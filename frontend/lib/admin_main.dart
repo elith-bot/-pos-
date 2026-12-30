@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'admin_environment.dart';
+import 'widgets/branding_editor.dart';
 
 void main() => runApp(const VendorAdmin());
 
@@ -885,6 +886,7 @@ class _CustomerFormState extends State<CustomerForm> {
   bool saving = false;
   String? saveError;
   late String preset;
+  late Map<String, dynamic> branding;
   late bool kitchenEnabled;
   late Map<String, bool> tabs;
   late List<Map<String, dynamic>> presets;
@@ -925,6 +927,7 @@ class _CustomerFormState extends State<CustomerForm> {
       'session_hours': int.parse(values['session_hours']!),
       if (tabs.isNotEmpty) 'tabs': tabs,
       'kitchen_enabled': kitchenEnabled,
+      'branding': branding,
       if (roles.isNotEmpty) 'roles': roles,
       'online': online,
     };
@@ -951,6 +954,7 @@ class _CustomerFormState extends State<CustomerForm> {
   void initState() {
     super.initState();
     final settings = widget.item?['settings'] as Map? ?? {};
+    branding = {...defaultBranding, ...Map<String, dynamic>.from(settings['branding'] as Map? ?? {})};
     presets = List<Map<String, dynamic>>.from(
       widget.activity['presets'] as List? ?? [],
     );
@@ -1274,6 +1278,9 @@ class _CustomerFormState extends State<CustomerForm> {
                       ],
                     ),
                   ),
+                  section('الهوية البصرية', innerWidth, [
+                    BrandingEditor(value: branding, onChanged: (v) => setState(() => branding = v)),
+                  ]),
                   if (creating && widget.onlineAvailable)
                     section('التفعيل', innerWidth, [
                       SwitchListTile(
