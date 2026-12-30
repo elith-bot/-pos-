@@ -17,7 +17,7 @@ from core_system import core
 import actions
 from security import install_security, issue_session, manageable, revoke, failure, normalize_owner_phone
 from transactions import (create_sale_transaction, get_checkout_target, save_table_transaction,
-                          table_order_revision)
+                          table_order_revision, transfer_account)
 from transactions import number
 from timed_games import GameTable, active_table_games, ensure_game_tables, install_timed_games, lock_game_table, upgrade_game_sessions
 from hr_finance import install_hr_finance
@@ -1132,6 +1132,9 @@ def create_app(test_config=None):
 
     @app.route('/api/tables/<int:table_id>/order', methods=['POST'])
     def save_table_order(table_id):
+        data = request.get_json() or {}
+        if data.get('operation') == 'transfer':
+            return transfer_account(data)
         return save_table_transaction(table_id)
 
     # ================= EXPENSES APIs =================

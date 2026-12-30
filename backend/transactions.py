@@ -14,6 +14,122 @@ from system_settings import get_settings
 from timed_games import GameSession, active_table_games, add_game_line
 
 
+def transfer_account(data):
+    """Move selected lines and sessions between open accounts in one transaction."""
+    source_id, destination_id = data.get('source_id'), data.get('destination_id')
+    if (source_id is not None and (type(source_id) is not int or source_id < 1)
+            or type(destination_id) is not int or destination_id < 1
+            or source_id == destination_id):
+        return failure('اختر حسابين مختلفين.', 400)
+    if not has_permission('tables.edit'):
+        return failure('لا تملك صلاحية نقل الحساب.', 403)
+    try:
+        for key in sorted({destination_id, *([source_id] if source_id else [])}):
+            lock_cart(key)
+        destination = db.session.get(Table, destination_id)
+        source = db.session.get(Table, source_id) if source_id else None
+        if not destination or (source_id and not source):
+            raise ValueError('الحساب غير موجود.')
+        orders = {key: ActiveOrder.query.filter_by(table_id=key).first()
+                  for key in (source_id, destination_id) if key}
+        for key in orders:
+            if current_ticket(key)[0]:
+                raise ValueError('يوجد طلب مرتبط بالمطبخ. أكمل طلب المطبخ قبل النقل.')
+            table = source if key == source_id else destination
+            if data.get('revisions', {}).get(str(key)) != table_order_revision(table, orders[key]):
+                raise ValueError('تغيّر الحساب. حدّث البيانات وأعد المحاولة.')
+        if source_id is None:
+            lock_cart(None)
+            if current_ticket(None)[0]:
+                raise ValueError('أكمل طلب المطبخ قبل نقل الحساب.')
+
+        def snapshot(order):
+            return json.loads(order.cart_state) if order and order.cart_state else {
+                'items': [], 'global_discount': 0}
+
+        src = snapshot(orders.get(source_id)) if source_id else {
+            'items': data.get('items', []), 'global_discount': data.get('global_discount', 0)}
+        dst = snapshot(orders[destination_id])
+        items = src.get('items', [])
+        selected = data.get('indices')
+        if selected is None:
+            selected = list(range(len(items)))
+        if (not isinstance(selected, list) or any(type(i) is not int or i < 0 or i >= len(items) for i in selected)
+                or len(set(selected)) != len(selected)):
+            raise ValueError('اختيار المنتجات غير صالح.')
+        selected = set(selected)
+        moved = [item for i, item in enumerate(items) if i in selected]
+        left = [item for i, item in enumerate(items) if i not in selected]
+        # Direct carts are supplied by the client and must pass normal price checks.
+        if not source_id:
+            normalized_items(src)
+        def subtotal(lines):
+            return sum((p-d)*q for _, _, _, p, d, q in normalized_items(
+                {'items': lines}, saved_prices=True))
+        total = subtotal(items)
+        discount = number(src.get('global_discount', 0))
+        if discount < 0 or discount > total:
+            raise ValueError('خصم الحساب غير صالح.')
+        moved_discount = discount if not left else (round(discount * subtotal(moved) / total, 2) if total else 0)
+        dst = {'items': dst.get('items', []) + moved,
+               'global_discount': number(dst.get('global_discount', 0)) + moved_discount}
+        src = {'items': left, 'global_discount': round(discount - moved_discount, 2)}
+        ids = data.get('session_ids')
+        games = (GameSession.query.filter(GameSession.table_id == source_id,
+                                          GameSession.state.in_(['running', 'paused', 'finished']))
+                 .order_by(GameSession.id).with_for_update().all())
+        if ids is None:
+            ids = [game.id for game in games] if source_id else []
+        if not isinstance(ids, list) or any(type(i) is not int for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError('اختيار الجلسات غير صالح.')
+        if not set(ids).issubset({game.id for game in games}):
+            raise ValueError('إحدى الجلسات لم تعد في الحساب.')
+        if not moved and not ids:
+            raise ValueError('اختر منتجات أو جلسات للنقل.')
+        for game in games:
+            if game.id in ids:
+                game.table_id = destination_id
+
+        def persist(table, order, state):
+            lines = state['items']
+            if not lines:
+                if order:
+                    db.session.delete(order)
+                table.is_active = bool(active_table_games(table.id).first())
+                return
+            normalized = normalized_items(state, saved_prices=True)
+            amount = subtotal(lines) - number(state.get('global_discount', 0))
+            if amount < -0.000001:
+                raise ValueError('الخصم أكبر من مجموع الطلب.')
+            if not order:
+                order = ActiveOrder(table_id=table.id)
+                db.session.add(order)
+                db.session.flush()
+            else:
+                for item in list(order.items):
+                    db.session.delete(item)
+            for product, variant, qty, price, discount, effective in normalized:
+                name = f"{product.name} ({variant.name})" if variant else product.name
+                db.session.add(ActiveOrderItem(active_order_id=order.id, product_id=product.id,
+                    variant_id=variant.id if variant else None, variant_name=variant.name if variant else None,
+                    product_name=name, quantity=qty, unit_price=price-discount,
+                    total_price=(price-discount)*effective))
+            order.cart_state = json.dumps(state)
+            order.total_amount = max(0, amount)
+            order.cashier_id = g.current_user.id
+            table.is_active = True
+
+        db.session.flush()
+        persist(destination, orders[destination_id], dst)
+        if source:
+            persist(source, orders[source_id], src)
+        db.session.commit()
+        return jsonify(status='success', remaining_discount=src['global_discount'])
+    except (ValueError, TypeError, AttributeError, IntegrityError, OperationalError) as error:
+        db.session.rollback()
+        return failure(str(error) if isinstance(error, ValueError) else 'تعذر نقل الحساب. حدّث البيانات وأعد المحاولة.', 409)
+
+
 class CheckoutTarget(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     identity = db.Column(db.String(32), nullable=False)

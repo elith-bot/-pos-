@@ -34,7 +34,12 @@ def archive_previous_kit(kit, next_version):
         if (kit / 'client-source/lib/main.dart').is_file():
             copy_client_source(kit / 'client-source', stage / 'client-source')
         shutil.copy2(file, stage / file.name)
-        stage.rename(archive)
+        try:
+            stage.rename(archive)
+        except PermissionError:
+            # Windows can deny renaming a directory while a file scanner has
+            # it open. Copy the complete staged archive in that case.
+            shutil.copytree(stage, archive)
 
 
 def refresh_build_kit(root, kit):

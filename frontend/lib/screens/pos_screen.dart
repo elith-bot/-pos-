@@ -614,6 +614,146 @@ class PosScreenState extends State<PosScreen> {
     }
   }
 
+  Future<void> _transferAccount() async {
+    if (_busy || _pendingCheckout != null || !appPermissions.has('tables.edit')) return;
+    final sourceId = _activeTable?['id'] as int?;
+    _saveDebounce?.cancel();
+    if (sourceId != null && !await _queueSave()) return;
+    if (!mounted) return;
+    final sourceSnapshot = sourceId == null ? null : await ApiService.getTableOrder(sourceId);
+    if (!mounted) return;
+    if (sourceId != null && sourceSnapshot == null) {
+      _notice('تعذر تحميل الحساب.');
+      return;
+    }
+    final destinations = _tables.where((t) => t['id'] != sourceId).toList();
+    if (destinations.isEmpty) {
+      _notice('ماكو طاولة أو جهاز متاح للنقل.');
+      return;
+    }
+    final lines = List<CartItemModel>.from(_cart);
+    final games = List<Map<String, dynamic>>.from(_saleGames);
+    if (lines.isEmpty && games.isEmpty) {
+      _notice('الحساب فارغ.');
+      return;
+    }
+    int? destinationId;
+    bool partial = false;
+    final indices = Set<int>.from(List.generate(lines.length, (i) => i));
+    final gameIds = games.map((g) => g['id'] as int).toSet();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('نقل ودمج الحساب'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    decoration: const InputDecoration(labelText: 'الطاولة أو الجهاز المستلم'),
+                    value: destinationId,
+                    items: [
+                      for (final t in destinations)
+                        DropdownMenuItem<int>(
+                          value: t['id'] as int,
+                          child: Text("${t['name']} • ${t['is_active'] == true ? 'مشغول، يندمج الحساب' : 'فارغ'}"),
+                        ),
+                    ],
+                    onChanged: (value) => update(() => destinationId = value),
+                  ),
+                  SwitchListTile(
+                    title: const Text('نقل جزئي'),
+                    subtitle: const Text('اختيار منتجات وجلسات محددة'),
+                    value: partial,
+                    onChanged: (value) => update(() {
+                      partial = value;
+                      indices..clear()..addAll(List.generate(lines.length, (i) => i));
+                      gameIds..clear()..addAll(games.map((g) => g['id'] as int));
+                    }),
+                  ),
+                  if (partial) ...[
+                    for (var i = 0; i < lines.length; i++)
+                      CheckboxListTile(
+                        title: Text('${lines[i].displayName} × ${lines[i].quantity}'),
+                        value: indices.contains(i),
+                        onChanged: (v) => update(() => v == true ? indices.add(i) : indices.remove(i)),
+                      ),
+                    for (final game in games)
+                      CheckboxListTile(
+                        title: Text('${game['name']} • ${game['minutes']} دقيقة'),
+                        value: gameIds.contains(game['id']),
+                        onChanged: (v) => update(() => v == true
+                            ? gameIds.add(game['id'] as int)
+                            : gameIds.remove(game['id'] as int)),
+                      ),
+                  ],
+                  const Text('إذا الوجهة بيها حساب، تنضاف العناصر إليه.'),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('رجوع')),
+            FilledButton(
+              onPressed: destinationId == null || (indices.isEmpty && gameIds.isEmpty)
+                  ? null : () => Navigator.pop(dialogContext, true),
+              child: const Text('تأكيد النقل'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final destination = await ApiService.getTableOrder(destinationId!);
+      if (destination == null) {
+        throw Exception('تعذر تحميل الحسابات.');
+      }
+      final result = await ApiService.businessRequest(
+        '/api/tables/$destinationId/order',
+        method: 'POST',
+        body: {
+          'operation': 'transfer',
+          'source_id': sourceId,
+          'destination_id': destinationId,
+          'revisions': {
+            '$destinationId': destination['revision'],
+            if (sourceId != null) '$sourceId': sourceSnapshot!['revision'],
+          },
+          if (sourceId == null) 'items': lines.map((i) => i.toJson()).toList(),
+          if (sourceId == null) 'global_discount': _globalDiscount,
+          'indices': indices.toList(),
+          'session_ids': gameIds.toList(),
+        },
+      );
+      if (!mounted) return;
+      if (sourceId == null) {
+        final remaining = [
+          for (var i = 0; i < lines.length; i++) if (!indices.contains(i)) lines[i],
+        ];
+        _cartNotifier.value = remaining;
+        _globalDiscount = (result['remaining_discount'] as num).toDouble();
+        for (final id in gameIds) { _directGames.remove(id); }
+      } else {
+        _activeTable = null;
+        _cartNotifier.value = [];
+        _globalDiscount = 0;
+        _tableGames = [];
+        _selectedTabIndex = 1;
+      }
+      await _loadTables();
+      _notice('تم نقل الحساب بنجاح.');
+    } catch (error) {
+      if (mounted) _notice(error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _openTable(Map<String, dynamic> table) async {
     if (_pendingCheckout?.body['table_id'] == table['id']) {
       _notice('حساب هذه الطاولة بانتظار التأكيد أو المراجعة.');
@@ -4252,6 +4392,13 @@ class PosScreenState extends State<PosScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (appPermissions.has('tables.edit') &&
+                    (_cart.isNotEmpty || _saleGames.isNotEmpty))
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _transferAccount,
+                    icon: const Icon(Icons.swap_horiz),
+                    label: const Text('نقل أو دمج الحساب'),
+                  ),
                 if (_activeTable != null)
                   TextButton.icon(
                     onPressed: _busy ? null : _refreshTableGames,
@@ -4477,6 +4624,12 @@ class PosScreenState extends State<PosScreen> {
                                       if (!compact && !actionsInProductToolbar &&
                                           gameButton != null)
                                         gameButton,
+                                      if (!compact && appPermissions.has('tables.edit'))
+                                        TextButton.icon(
+                                          onPressed: _busy ? null : _transferAccount,
+                                          icon: const Icon(Icons.swap_horiz, size: 18),
+                                          label: const Text('نقل الحساب'),
+                                        ),
                                       TextButton.icon(
                                         onPressed: _returnToTables,
                                         icon: const Icon(Icons.arrow_back, size: 18),

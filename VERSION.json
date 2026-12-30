@@ -1,6 +1,6 @@
 {
-  "version": "1.43.1",
-  "step": 76,
-  "slug": "group-device-sessions",
-  "description_ar": "عرض الجلسات المنتهية داخل كارت الجهاز"
+  "version": "1.44.0",
+  "step": 77,
+  "slug": "account-transfer",
+  "description_ar": "نقل ودمج الحسابات بالكامل أو جزئياً"
 }
