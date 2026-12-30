@@ -330,10 +330,6 @@ class PosScreenState extends State<PosScreen> {
   String? _checkoutMessage;
   Future<String>? _checkoutTarget;
   Timer? _checkoutTimer;
-  Timer? _gameLimitTimer;
-  final _notifiedGameLimits = <int>{};
-  String? _gameLimitScope;
-  bool _checkingGameLimits = false;
   bool _sendingCheckout = false;
   String? _tableRevision;
   String? _kitchenRequestId;
@@ -352,42 +348,6 @@ class PosScreenState extends State<PosScreen> {
   void _notice(String text) {
     if (mounted)
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-  }
-
-  Future<void> _checkGameLimits() async {
-    if (_checkingGameLimits || !appPermissions.has('sales.create')) return;
-    final scope = ApiService.checkoutScope;
-    if (_gameLimitScope != scope) {
-      _notifiedGameLimits.clear();
-      _gameLimitScope = scope;
-    }
-    _checkingGameLimits = true;
-    try {
-      final response = await ApiService.businessRequest('/api/sales/games/stations');
-      if (!mounted || scope != ApiService.checkoutScope) return;
-      final activeLimits = <int>{};
-      final endedNames = <String>[];
-      for (final station in response['stations'] as List) {
-        if (station['session'] case {
-          'id': final int id,
-          'remaining_seconds': final int remaining,
-          'running': true,
-        }) {
-          activeLimits.add(id);
-          if (remaining == 0 && _notifiedGameLimits.add(id)) {
-            endedNames.add(station['name'] as String);
-          }
-        }
-      }
-      _notifiedGameLimits.retainAll(activeLimits);
-      if (endedNames.isNotEmpty) {
-        _notice('انتهى وقت اللعب • ${endedNames.join('، ')}');
-      }
-    } catch (_) {
-      // A lost connection can be retried on the next poll.
-    } finally {
-      _checkingGameLimits = false;
-    }
   }
 
   Future<bool> prepareToLeave() async {
@@ -495,7 +455,6 @@ class PosScreenState extends State<PosScreen> {
     _searchDebounce?.cancel();
     _kitchenQueueTimer?.cancel();
     _checkoutTimer?.cancel();
-    _gameLimitTimer?.cancel();
     _saveDebounce?.cancel();
     ThemeService.themeModeNotifier.removeListener(_onThemeChanged);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
@@ -628,10 +587,6 @@ class PosScreenState extends State<PosScreen> {
       restore: _pendingCheckout == null,
     )));
     _loadTables();
-    _gameLimitTimer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => unawaited(_checkGameLimits()),
-    );
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     ThemeService.themeModeNotifier.addListener(_onThemeChanged);
     SystemSettingsService.revision.addListener(_settingsChanged);

@@ -34,6 +34,7 @@ class GameSession(db.Model):
     __tablename__ = 'game_sessions'
 
     id = db.Column(db.Integer, primary_key=True)
+    station_id = db.Column(db.Integer)
     active_station_id = db.Column(db.Integer, db.ForeignKey('game_stations.id'), unique=True)
     station_name = db.Column(db.String(50), nullable=False)
     game = db.Column(db.String(20), nullable=False)
@@ -59,6 +60,21 @@ class GameSession(db.Model):
                     remaining_seconds=remaining)
 
 
+class GameNotificationRead(db.Model):
+    __tablename__ = 'game_notification_reads'
+
+    session_id = db.Column(db.Integer, db.ForeignKey('game_sessions.id'), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), primary_key=True)
+
+
+def _expired_game_sessions(now):
+    deadline = GameSession.started_at + GameSession.limit_minutes * 60
+    return GameSession.query.filter(
+        GameSession.limit_minutes.is_not(None),
+        deadline <= db.func.coalesce(GameSession.stopped_at, now),
+    )
+
+
 def active_table_games(table_id):
     return GameSession.query.filter(GameSession.table_id == table_id,
                                    GameSession.active_station_id.is_not(None))
@@ -71,6 +87,7 @@ def add_game_line(sale, session):
                             unit_purchase_price=0, unit_selling_price=amount, discount=0,
                             total_price=amount, profit=amount))
     session.sale_id = sale.id
+    session.station_id = session.station_id or session.active_station_id
     session.active_station_id = None
 
 
@@ -140,6 +157,39 @@ def _session_for_update(session_id):
 
 
 def install_timed_games(app):
+    @app.get('/api/sales/games/notifications')
+    def game_notifications():
+        sessions = _expired_game_sessions(int(time())).outerjoin(
+            GameNotificationRead,
+            db.and_(GameNotificationRead.session_id == GameSession.id,
+                    GameNotificationRead.user_id == g.current_user.id),
+        ).add_columns(GameNotificationRead.user_id).order_by(
+            (GameSession.started_at + GameSession.limit_minutes * 60).desc(),
+            GameSession.id.desc(),
+        ).all()
+        return jsonify(notifications=[
+            dict(id=session.id, type='game_time_expired', station_name=session.station_name,
+                 station_id=session.station_id or session.active_station_id,
+                 timestamp=session.started_at + session.limit_minutes * 60,
+                 read=reader is not None)
+            for session, reader in sessions
+        ])
+
+    @app.post('/api/sales/games/notifications/<int:session_id>/read')
+    def read_game_notification(session_id):
+        if _expired_game_sessions(int(time())).filter_by(id=session_id).first() is None:
+            return failure('الإشعار غير موجود.', 404)
+        key = (session_id, g.current_user.id)
+        if db.session.get(GameNotificationRead, key) is None:
+            try:
+                db.session.add(GameNotificationRead(session_id=key[0], user_id=key[1]))
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                if db.session.get(GameNotificationRead, key) is None:
+                    raise
+        return jsonify(status='success')
+
     @app.get('/api/sales/games/stations')
     def game_stations():
         now = int(time())
@@ -211,7 +261,8 @@ def install_timed_games(app):
             if not station:
                 return failure('المحطة غير موجودة.', 404)
             now = int(time())
-            session = GameSession(active_station_id=station.id, station_name=station.name,
+            session = GameSession(station_id=station.id, active_station_id=station.id,
+                                  station_name=station.name,
                                   game=station.game, hourly_rate=station.hourly_rate,
                                   started_at=now - minutes * 60 if minutes is not None else now,
                                   stopped_at=now if minutes is not None else None,
@@ -273,6 +324,7 @@ def install_timed_games(app):
                 return jsonify(session=session.payload(now))
             if action == 'cancel':
                 session.stopped_at = session.stopped_at or now
+                session.station_id = session.station_id or session.active_station_id
                 session.active_station_id = None
                 db.session.commit()
                 return jsonify(status='success')

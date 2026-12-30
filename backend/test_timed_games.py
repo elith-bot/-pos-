@@ -227,3 +227,26 @@ class TimedGameTests(unittest.TestCase):
         stopped = self.stop(game['id'], now=4660)
         self.assertFalse(stopped['running'])
         self.assertEqual(stopped['amount'], 6100)
+
+    def test_game_notification_is_read_per_cashier_and_keeps_its_destination_after_payment(self):
+        station = self.post_game('stations', {
+            'name': 'Timed device', 'game': 'playstation', 'hourly_rate': 6000,
+        }, role='owner').json['id']
+        feed = '/api/sales/games/notifications'
+        with patch('timed_games.time', return_value=1000):
+            result = self.post_game(f'stations/{station}/start', {'limit_minutes': 1})
+            session_id = result.json['session']['id']
+            read = f'{feed}/{session_id}/read'
+            self.assertEqual(self.client.get(feed, headers=self.cookies['cash']).json['notifications'], [])
+            self.assertEqual(self.client.post(read, headers=self.cookies['cash']).status_code, 404)
+        self.stop(session_id, now=1060)
+        self.assertEqual(self.post_game(f'sessions/{session_id}/pay').status_code, 201)
+        for role in ('cash', 'owner'):
+            notification, = self.client.get(feed, headers=self.cookies[role]).json['notifications']
+            self.assertEqual(notification['station_id'], station)
+            self.assertEqual(notification['timestamp'], 1060)
+            self.assertFalse(notification['read'])
+        for _ in range(2):
+            self.assertEqual(self.client.post(read, headers=self.cookies['cash']).status_code, 200)
+        self.assertTrue(self.client.get(feed, headers=self.cookies['cash']).json['notifications'][0]['read'])
+        self.assertFalse(self.client.get(feed, headers=self.cookies['owner']).json['notifications'][0]['read'])

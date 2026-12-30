@@ -79,6 +79,7 @@ def create_app(test_config=None):
                 'CREATE UNIQUE INDEX IF NOT EXISTS ix_expenses_source_key ON expenses (source_key)',
                 'ALTER TABLE active_orders ADD COLUMN cart_state TEXT',
                 'ALTER TABLE game_sessions ADD COLUMN limit_minutes INTEGER',
+                'ALTER TABLE game_sessions ADD COLUMN station_id INTEGER',
                 'ALTER TABLE sales ADD COLUMN checkout_key VARCHAR(80)',
                 'ALTER TABLE sales ADD COLUMN order_type VARCHAR(20)',
                 'ALTER TABLE sales ADD COLUMN table_name VARCHAR(50)',

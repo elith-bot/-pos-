@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../core/app_theme.dart';
 import '../services/api_service.dart';
@@ -15,6 +17,8 @@ import 'exports_screen.dart';
 import 'activation_screen.dart';
 import 'support_screen.dart';
 import 'inventory_kitchen_screen.dart';
+import 'notifications_screen.dart';
+import 'timed_games_screen.dart';
 import '../services/system_settings_service.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -28,6 +32,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final Set<int> _visited = {0};
   int _selected = 0;
   bool _navigating = false;
+  final _notifications = ValueNotifier<(List<PosNotification>, String?)>(([], null));
+  Future<void>? _notificationRefresh;
+  Timer? _notificationTimer;
   late final List<(String, IconData, Widget)> _pages;
   @override
   void initState() {
@@ -60,6 +67,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ApiService.onLicenseRequired = _licenseRequired;
     SystemSettingsService.revision.addListener(_settingsChanged);
     SystemSettingsService.refresh().catchError((_) {});
+    if (appPermissions.has('sales.create')) {
+      unawaited(_refreshNotifications());
+      _notificationTimer = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => unawaited(_refreshNotifications()),
+      );
+    }
   }
 
   String _tabKey(Widget page) => page is PosScreen
@@ -119,11 +133,81 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    _notificationTimer?.cancel();
+    _notifications.dispose();
     ThemeService.themeModeNotifier.removeListener(_themeChanged);
     ApiService.onSessionExpired = null;
     ApiService.onLicenseRequired = null;
     SystemSettingsService.revision.removeListener(_settingsChanged);
     super.dispose();
+  }
+
+  Future<void> _refreshNotifications() =>
+      _notificationRefresh ??= _loadNotifications().whenComplete(() {
+        _notificationRefresh = null;
+      });
+
+  Future<void> _loadNotifications() async {
+    try {
+      final result = await ApiService.businessRequest('/api/sales/games/notifications');
+      if (!mounted) return;
+      _notifications.value = (
+        [
+          for (final item in result['notifications'] as List)
+            PosNotification.fromJson(item as Map<String, dynamic>),
+        ],
+        null,
+      );
+    } catch (_) {
+      if (mounted) {
+        _notifications.value = (_notifications.value.$1, 'تعذر تحديث الإشعارات');
+      }
+    }
+  }
+
+  Future<void> _showNotifications() async {
+    unawaited(_refreshNotifications());
+    final notification = await Navigator.push<PosNotification>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NotificationsScreen(
+          feed: _notifications,
+          onRefresh: _refreshNotifications,
+        ),
+      ),
+    );
+    if (!mounted || notification == null) return;
+    if (!notification.read) {
+      try {
+        await ApiService.businessRequest(
+          '/api/sales/games/notifications/${notification.id}/read',
+          method: 'POST',
+        );
+        await _notificationRefresh;
+        if (mounted) unawaited(_refreshNotifications());
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تعذر تعليم الإشعار كمقروء')),
+          );
+        }
+      }
+    }
+    if (!mounted || notification.type != 'game_time_expired') return;
+    final tables = await ApiService.getTables();
+    if (!mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            appBar: AppBar(title: Text('ألعاب • ${notification.stationName}')),
+            body: TimedGamesScreen(tables: tables, stationId: notification.stationId),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _select(int index) async {
@@ -247,6 +331,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 onPressed: _logout,
                 icon: const Icon(Icons.logout),
               ),
+              if (appPermissions.has('sales.create'))
+                ValueListenableBuilder(
+                  valueListenable: _notifications,
+                  builder: (context, feed, _) {
+                    final count = feed.$1.where((item) => !item.read).length;
+                    return IconButton(
+                      tooltip: count == 0 ? 'الإشعارات' : 'الإشعارات • $count غير مقروءة',
+                      onPressed: _showNotifications,
+                      icon: Badge.count(
+                        count: count,
+                        isLabelVisible: count > 0,
+                        child: const Icon(Icons.notifications_outlined),
+                      ),
+                    );
+                  },
+                ),
             ],
             bottom: compact
                 ? null

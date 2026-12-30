@@ -1,6 +1,6 @@
 {
-  "version": "1.41.0",
-  "step": 73,
-  "slug": "game-time-limits",
-  "description_ar": "تسجيل مدة اللعب مباشرة وتنبيه انتهاء المدة المحددة للعدّاد"
+  "version": "1.42.0",
+  "step": 74,
+  "slug": "notification-center",
+  "description_ar": "صفحة الإشعارات وعدّاد غير المقروء والوصول إلى جهاز اللعب المعني"
 }

@@ -80,6 +80,7 @@ ENDPOINTS = {
  'get_products':'products.view','get_product_by_barcode':'products.view','create_product':'products.create','update_product':'products.edit','delete_product':'products.delete','restock_product':'products.restock','get_restock_history':'stock.history','label_printers':'products.print_labels','preview_product_sticker':'products.print_labels','print_product_stickers':'products.print_labels','catalog_categories':{'GET':'products.view','POST':'catalog.manage'},'catalog_category':{'PUT':'catalog.manage','DELETE':'catalog.manage'},'catalog_variant_types':{'GET':'products.view','POST':'catalog.manage'},'catalog_variant_type':{'PUT':'catalog.manage','DELETE':'catalog.manage'},
  'create_sale':'sales.create','checkout_target':'sales.create','get_sales':'sales.view_all','get_stats':'reports.view',
  'game_stations':'sales.create','start_game_session':'sales.create','change_game_session':'sales.create','assign_game_table':'sales.create',
+ 'game_notifications':'sales.create','read_game_notification':'sales.create',
  'save_game_station':'games.manage',
  'get_tables':'tables.view','get_table_order':'tables.view','save_table_order':'tables.edit','create_tables':'tables.create','delete_table':'tables.delete',
  'get_expenses':'expenses.view','create_expense':'expenses.create','update_expense':'expenses.edit','delete_expense':'expenses.delete',

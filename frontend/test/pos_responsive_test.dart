@@ -33,6 +33,7 @@ void main() {
   Map<String, dynamic>? gameSession;
   Map<String, dynamic>? assignedGame;
   Map<String, dynamic>? deviceTable;
+  var notificationRead = false;
   http.Response response(Object body, [int status = 200]) => http.Response(
     jsonEncode(body),
     status,
@@ -40,6 +41,22 @@ void main() {
   );
   MockClient client() => MockClient((request) async {
     final path = request.url.path;
+    if (path == '/api/sales/games/notifications') {
+      return response({
+        'notifications': [
+          if (gameSession?['remaining_seconds'] == 0)
+            {
+              'id': 9, 'type': 'game_time_expired', 'station_name': 'بليارد 1',
+              'station_id': 7, 'timestamp': 1000, 'read': notificationRead,
+            },
+        ],
+      });
+    }
+    if (path == '/api/sales/games/notifications/9/read' &&
+        request.method == 'POST') {
+      notificationRead = true;
+      return response({'status': 'success'});
+    }
     if (path == '/api/sales/games/stations') {
       return response({
         'stations': [{
@@ -191,6 +208,7 @@ void main() {
     startedGame = null;
     gameSession = null;
     deviceTable = null;
+    notificationRead = false;
     assignedGame = null;
     ApiService.authToken = 'test';
     ApiService.currentUser = UserModel(
@@ -308,13 +326,13 @@ void main() {
     }, client);
   });
 
-  testWidgets('a timed game alerts from products when the limit expires', (
+  testWidgets('expired game alerts count as unread and open the right device', (
     tester,
   ) async {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     await http.runWithClient(() async {
-      await open(tester, 390);
+      await open(tester, 390, navigation: true);
       await tester.tap(find.text('إضافة لعب'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('بدء عدّاد بمدة'));
@@ -330,10 +348,17 @@ void main() {
       gameSession!['seconds'] = 3600;
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('انتهى وقت اللعب • بليارد 1'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 6));
+      expect(find.byTooltip('الإشعارات • 1 غير مقروءة'), findsOneWidget);
+      await tester.tap(find.byTooltip('الإشعارات • 1 غير مقروءة'));
       await tester.pumpAndSettle();
-      expect(find.text('انتهى وقت اللعب • بليارد 1'), findsNothing);
+      await tester.tap(find.text('انتهى وقت اللعب'));
+      await tester.pumpAndSettle();
+      expect(notificationRead, isTrue);
+      expect(find.text('ألعاب • بليارد 1'), findsOneWidget);
+      expect(find.text('إنهاء الوقت'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('الإشعارات'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     }, client);
   });
