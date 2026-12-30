@@ -1,0 +1,242 @@
+"""Electronic menu and staff review of customer requests."""
+import base64
+import io
+import json
+from datetime import datetime
+from time import time
+from uuid import uuid4
+from flask import g, jsonify, request
+from PIL import Image, ImageDraw
+from reportlab.graphics.barcode import qrencoder
+from sqlalchemy.exc import IntegrityError, OperationalError
+from models import db, Product, ActiveOrder, ActiveOrderItem, Table
+from timed_games import GameStation, GameTable, GameSession
+from kitchen import lock_cart, current_ticket
+from system_settings import get_settings
+from security import failure
+from transactions import normalized_items, table_order_revision
+from menu_page import MENU_HTML
+
+
+class MenuSettings(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=True)
+    games = db.Column(db.Boolean, nullable=False, default=False)
+    hidden_products = db.Column(db.Text, nullable=False, default='[]')
+    public_origin = db.Column(db.String(500), nullable=False, default='')
+
+
+class MenuOrder(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    request_key = db.Column(db.String(64), unique=True, nullable=False)
+    table_id = db.Column(db.Integer, db.ForeignKey('tables.id'), nullable=False)
+    items = db.Column(db.Text, nullable=False)
+    games = db.Column(db.Text, nullable=False)
+    state = db.Column(db.String(20), nullable=False, default='pending')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def payload(self):
+        table = db.session.get(Table, self.table_id)
+        return dict(id=self.id, table_id=self.table_id, table_name=table.name if table else '',
+                    items=json.loads(self.items), games=json.loads(self.games), state=self.state,
+                    created_at=self.created_at.isoformat())
+
+
+def menu_settings():
+    return db.session.get(MenuSettings, 1) or MenuSettings(
+        id=1, enabled=True, games=False, hidden_products='[]', public_origin='')
+
+
+def qr_png(url):
+    code = qrencoder.QRCode(None, qrencoder.QRErrorCorrectLevel.M)
+    code.addData(url)
+    code.make()
+    size = len(code.modules)
+    image = Image.new('RGB', ((size + 8) * 5, (size + 8) * 5), 'white')
+    draw = ImageDraw.Draw(image)
+    for y, row in enumerate(code.modules):
+        for x, dark in enumerate(row):
+            if dark:
+                draw.rectangle(((x + 4)*5, (y + 4)*5, (x + 5)*5-1, (y + 5)*5-1), fill='black')
+    output = io.BytesIO()
+    image.save(output, format='PNG')
+    return base64.b64encode(output.getvalue()).decode()
+
+
+def install_menu(app):
+    @app.get('/menu')
+    def electronic_menu_page():
+        return MENU_HTML, 200, {'Content-Type': 'text/html; charset=utf-8'}
+
+    @app.get('/menu/data')
+    def electronic_menu_data():
+        settings = menu_settings()
+        if not settings.enabled:
+            return failure('المنيو غير متاح حالياً.', 404)
+        table_id = request.args.get('table', type=int)
+        table = db.session.get(Table, table_id) if table_id else None
+        if table_id and not table:
+            return failure('الطاولة غير موجودة.', 404)
+        hidden = set(json.loads(settings.hidden_products))
+        products = []
+        for p in Product.query.order_by(Product.category, Product.name):
+            if p.id in hidden:
+                continue
+            variants = [dict(id=v.id, name=v.name, price=v.selling_price,
+                             available=(p.stock_quantity if p.shared_stock else v.stock_quantity) > 0)
+                        for v in p.variants] if p.has_variants else []
+            products.append(dict(id=p.id, name=p.name, category=p.category, description=p.description or '',
+                                 price=p.selling_price, available=p.stock_quantity > 0,
+                                 weight=bool(p.is_weight), unit=p.weight_unit_grams or 1000,
+                                 variants=variants))
+        games = []
+        if settings.games and get_settings()['tabs']['games']:
+            for station in GameStation.query.order_by(GameStation.id):
+                games.append(dict(id=station.id, name=station.name, hourly_rate=station.hourly_rate,
+                                  available=not bool(GameSession.query.filter_by(active_station_id=station.id).first())))
+        return jsonify(business_name=get_settings()['business_name'], table_name=table.name if table else None,
+                       table_id=table.id if table else None, products=products, games=games)
+
+    @app.post('/menu/order')
+    def electronic_menu_order():
+        settings = menu_settings()
+        data = request.get_json(silent=True) or {}
+        if not settings.enabled:
+            return failure('المنيو غير متاح حالياً.', 404)
+        try:
+            table_id = data.get('table_id')
+            if type(table_id) is not int or not db.session.get(Table, table_id):
+                raise ValueError('امسح رمز الطاولة أو الجهاز لإرسال الطلب.')
+            key = data.get('request_key')
+            if not isinstance(key, str) or len(key) != 32 or not all(c in '0123456789abcdef' for c in key):
+                raise ValueError('معرّف الطلب غير صالح.')
+            old = MenuOrder.query.filter_by(request_key=key).first()
+            if old:
+                return jsonify(id=old.id, state=old.state)
+            hidden = set(json.loads(settings.hidden_products))
+            raw = data.get('items', [])
+            if not isinstance(raw, list) or len(raw) > 100:
+                raise ValueError('قائمة المنتجات غير صالحة.')
+            clean = []
+            for item in raw:
+                p = db.session.get(Product, item.get('product_id'))
+                if not p or p.id in hidden:
+                    raise ValueError('أحد الأصناف غير متاح.')
+                clean.append(dict(product_id=p.id, variant_id=item.get('variant_id'),
+                                  quantity=item.get('quantity')))
+            normalized = normalized_items({'items': clean}, saved_prices=True)
+            snapshots = []
+            for p, v, qty, price, _, effective in normalized:
+                stock = v.stock_quantity if v and not p.shared_stock else p.stock_quantity
+                if qty > stock:
+                    raise ValueError('الكمية المطلوبة غير متوفرة.')
+                if p.has_variants and not v:
+                    raise ValueError('اختر قياس المنتج.')
+                snapshots.append(dict(product_id=p.id, variant_id=v.id if v else None,
+                                      quantity=qty, unit_selling_price=price, discount=0,
+                                      name=f'{p.name} ({v.name})' if v else p.name,
+                                      total=round(price * effective, 2)))
+            games = data.get('games', [])
+            if not isinstance(games, list) or len(games) > 20 or (games and
+                    not (settings.games and get_settings()['tabs']['games'])):
+                raise ValueError('قسم الألعاب غير متاح.')
+            game_rows = []
+            for game in games:
+                station = db.session.get(GameStation, game.get('station_id'))
+                minutes = game.get('minutes')
+                if not station or type(minutes) is not int or not 1 <= minutes <= 1440:
+                    raise ValueError('مدة اللعب غير صالحة.')
+                game_rows.append(dict(station_id=station.id, name=station.name, minutes=minutes,
+                                      total=round(station.hourly_rate * minutes / 60)))
+            if not snapshots and not game_rows:
+                raise ValueError('السلة فارغة.')
+            order = MenuOrder(request_key=key, table_id=table_id, items=json.dumps(snapshots),
+                              games=json.dumps(game_rows), state='pending')
+            db.session.add(order)
+            db.session.commit()
+            return jsonify(id=order.id, state=order.state), 201
+        except (ValueError, TypeError, AttributeError, IntegrityError) as error:
+            db.session.rollback()
+            return failure(str(error) if isinstance(error, ValueError) else 'تعذر إرسال الطلب.', 400)
+
+    @app.route('/api/menu/manage', methods=['GET', 'PUT'])
+    def menu_management():
+        row = menu_settings()
+        if request.method == 'PUT':
+            data = request.get_json() or {}
+            hidden = data.get('hidden_products', [])
+            origin = data.get('public_origin', '').strip().rstrip('/')
+            if (type(data.get('enabled')) is not bool or type(data.get('games')) is not bool
+                    or not isinstance(hidden, list) or any(type(i) is not int for i in hidden)
+                    or len(origin) > 500 or (origin and not origin.startswith(('http://', 'https://')))):
+                return failure('إعدادات المنيو غير صالحة.', 400)
+            row.enabled, row.games = data['enabled'], data['games']
+            row.hidden_products, row.public_origin = json.dumps(hidden), origin
+            db.session.merge(row)
+            db.session.commit()
+        origin = row.public_origin or request.url_root.rstrip('/')
+        links = []
+        for table in Table.query.order_by(Table.table_number):
+            url = f'{origin}/menu?table={table.id}'
+            links.append(dict(id=table.id, name=table.name or f'طاولة {table.table_number}',
+                              url=url, qr=qr_png(url)))
+        return jsonify(enabled=row.enabled, games=row.games, public_origin=row.public_origin,
+                       hidden_products=json.loads(row.hidden_products), links=links,
+                       url=f'{origin}/menu', products=[dict(id=p.id, name=p.name)
+                       for p in Product.query.order_by(Product.name)])
+
+    @app.route('/api/menu/orders', methods=['GET', 'POST'])
+    def menu_staff_orders():
+        if request.method == 'GET':
+            return jsonify(orders=[o.payload() for o in MenuOrder.query.filter_by(state='pending')
+                                  .order_by(MenuOrder.id).all()])
+        data = request.get_json() or {}
+        try:
+            order = db.session.get(MenuOrder, data.get('id'), with_for_update=True)
+            if not order or order.state != 'pending':
+                raise ValueError('الطلب غير متاح للمراجعة.')
+            if data.get('action') == 'reject':
+                order.state = 'rejected'
+            elif data.get('action') == 'accept':
+                lock_cart(order.table_id)
+                table = db.session.get(Table, order.table_id)
+                if not table or current_ticket(order.table_id)[0]:
+                    raise ValueError('أكمل طلب المطبخ المرتبط بالطاولة أولاً.')
+                lines = json.loads(order.items)
+                normalized = normalized_items({'items': lines}, saved_prices=True)
+                active = ActiveOrder.query.filter_by(table_id=table.id).first()
+                snapshot = json.loads(active.cart_state) if active and active.cart_state else {
+                    'items': [], 'global_discount': 0}
+                if not active and lines:
+                    active = ActiveOrder(table_id=table.id, cashier_id=g.current_user.id)
+                    db.session.add(active)
+                    db.session.flush()
+                for p, v, qty, price, discount, effective in normalized:
+                    name = f'{p.name} ({v.name})' if v else p.name
+                    snapshot['items'].append(dict(product_id=p.id, variant_id=v.id if v else None,
+                        quantity=qty, unit_selling_price=price, discount=discount, product_name=name,
+                        is_weight=p.is_weight, weight_unit_grams=p.weight_unit_grams))
+                    db.session.add(ActiveOrderItem(active_order_id=active.id, product_id=p.id,
+                        variant_id=v.id if v else None, variant_name=v.name if v else None,
+                        product_name=name, quantity=qty, unit_price=price-discount,
+                        total_price=(price-discount)*effective))
+                    active.total_amount = (active.total_amount or 0) + (price-discount)*effective
+                if active and lines:
+                    active.cart_state = json.dumps(snapshot)
+                    table.is_active = True
+                for game in json.loads(order.games):
+                    station = db.session.get(GameStation, game['station_id'], with_for_update=True)
+                    if not station or GameSession.query.filter_by(active_station_id=station.id).first():
+                        raise ValueError('جهاز اللعب مشغول أو غير موجود.')
+                    now = int(time())
+                    db.session.add(GameSession(station_id=station.id, active_station_id=station.id,
+                        station_name=station.name, game=station.game, hourly_rate=station.hourly_rate,
+                        started_at=now, limit_minutes=game['minutes'], state='running', table_id=table.id))
+                order.state = 'accepted'
+            else:
+                raise ValueError('الإجراء غير صالح.')
+            db.session.commit()
+            return jsonify(status='success')
+        except (ValueError, TypeError, IntegrityError, OperationalError) as error:
+            db.session.rollback()
+            return failure(str(error) if isinstance(error, ValueError) else 'تعذر تحديث الطلب.', 409)

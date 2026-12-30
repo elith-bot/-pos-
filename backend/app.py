@@ -34,6 +34,7 @@ from remote_support import support_bp
 from peer_gateway import install_peer_gateway
 from cashier_network import install_cashier_network
 from db_replication import replication_bp
+from electronic_menu import install_menu
 
 def create_app(test_config=None):
     app = Flask(__name__)
@@ -52,6 +53,7 @@ def create_app(test_config=None):
     install_roles(app)
     install_hr_finance(app)
     install_timed_games(app)
+    install_menu(app)
     app.register_blueprint(support_bp)
     app.register_blueprint(replication_bp)
 

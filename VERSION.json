@@ -1,6 +1,6 @@
 {
-  "version": "1.44.0",
-  "step": 77,
-  "slug": "account-transfer",
-  "description_ar": "نقل ودمج الحسابات بالكامل أو جزئياً"
+  "version": "1.45.0",
+  "step": 78,
+  "slug": "electronic-menu",
+  "description_ar": "المنيو الإلكتروني وروابط الطاولات والأجهزة"
 }

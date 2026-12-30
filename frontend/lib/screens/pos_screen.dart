@@ -381,6 +381,7 @@ class PosScreenState extends State<PosScreen> {
         id,
         items,
         globalDiscount: discount,
+        revision: _tableRevision,
       );
       if (result == null) {
         _notice('لم تُحفظ الطاولة: ${ApiService.lastError}');
@@ -595,6 +596,7 @@ class PosScreenState extends State<PosScreen> {
   void _settingsChanged() {
     if (!mounted) return;
     setState(() {
+      if (!SystemSettingsService.visible('games')) _showTableGames = false;
       if (!SystemSettingsService.visible('tables') && _selectedTabIndex == 1) _selectedTabIndex = 0;
       if (!_showKitchenQueue && _selectedTabIndex == _kitchenSection) {
         _kitchenQueueTimer?.cancel();
@@ -1144,6 +1146,8 @@ class PosScreenState extends State<PosScreen> {
 
   Widget _buildTableSections() {
     if (!appPermissions.has('sales.create')) return _buildTablesGrid();
+    final showGames = SystemSettingsService.visible('games') && appPermissions.has('games.view');
+    if (!showGames) return _buildTablesGrid();
     return Column(
       children: [
         Padding(
@@ -4541,7 +4545,8 @@ class PosScreenState extends State<PosScreen> {
                     ),
                   )
                 : null;
-            final gameButton = appPermissions.has('sales.create') &&
+            final gameButton = SystemSettingsService.visible('games') &&
+                    appPermissions.has('games.view') && appPermissions.has('sales.create') &&
                     (_activeTable == null || appPermissions.has('tables.edit'))
                 ? TextButton.icon(
                     onPressed: _busy ? null : _showGamePicker,

@@ -6,8 +6,9 @@ from models import db, CustomRole
 BUILTINS = {'cashier': 'كاشير', 'admin': 'مدير', 'owner': 'مالك', 'developer': 'مطور'}
 RANKS = {'cashier': 0, 'admin': 1, 'owner': 2, 'developer': 3}
 GROUPS = {
+ 'المنيو الإلكتروني': {'menu.manage':'إدارة ظهور المنيو وأصنافه وروابطه', 'menu.orders':'مراجعة طلبات المنيو وإضافتها للحساب'},
  'ربط الكاشيرات': {'network.host':'إظهار وإدارة خيار الكاشير الرئيسي', 'network.connect':'إظهار وإدارة خيار الاتصال بكاشير رئيسي'},
- 'ألعاب بالساعة': {'games.manage':'إضافة محطات اللعب وتعديلها وإلغاء جلساتها'},
+ 'ألعاب بالساعة': {'games.view':'عرض قسم الألعاب', 'games.manage':'إضافة محطات اللعب وتعديلها وإلغاء جلساتها'},
  'المخزن والمطبخ': {'inventory.view':'عرض المخزن والمواد', 'inventory.manage':'إضافة مواد أولية', 'inventory.supply':'توريد المواد وعرض التوريد', 'inventory.recipes':'تعديل وصفات وإعدادات تحضير المنتجات', 'kitchen.view':'عرض طلبات المطبخ', 'kitchen.send':'إرسال الطلبات للمطبخ', 'kitchen.prepare':'بدء التحضير وتجهيز الطلبات', 'kitchen.cancel':'إلغاء صنف من طلب مطبخ'},
  'المنتجات والمخزون': {'products.view':'عرض المنتجات', 'products.create':'إضافة منتج', 'products.edit':'تعديل منتج', 'products.delete':'حذف منتج', 'products.restock':'توريد المخزون', 'stock.history':'عرض سجل التوريد', 'products.print_labels':'طباعة ستيكرات الباركود', 'catalog.manage':'إدارة الفئات وأنواع القياسات'},
  'المبيعات والطاولات': {'sales.create':'إكمال البيع', 'sales.discount':'تطبيق الخصومات وتعديل المجاميع', 'sales.price':'تغيير سعر البيع', 'sales.view_all':'عرض طلبات جميع الموظفين', 'tables.view':'عرض الطاولات', 'tables.edit':'حفظ وتعديل طلب الطاولة', 'tables.create':'إضافة طاولات', 'tables.delete':'حذف طاولة'},
@@ -17,12 +18,13 @@ GROUPS = {
  'الموارد البشرية': {'hr.view':'عرض ملفات الموظفين والعقود', 'hr.edit':'إضافة وتعديل ملفات الموظفين والعقود', 'attendance.view':'عرض الحضور والإجازات', 'attendance.edit':'تسجيل وتعديل الحضور والإجازات', 'payroll.view':'عرض الرواتب', 'payroll.prepare':'إعداد الرواتب والمكافآت والخصومات', 'payroll.pay':'صرف الرواتب'},
 }
 CAPABILITIES = {key: label for group in GROUPS.values() for key, label in group.items()}
-BASE = {'products.view','sales.create','sales.discount','sales.price','tables.view','tables.edit','exports.orders','exports.cart','kitchen.send'}
+BASE = {'products.view','sales.create','sales.discount','sales.price','tables.view','tables.edit','exports.orders','exports.cart','kitchen.send','games.view','menu.orders'}
 OWNER_ONLY = {'network.host','network.connect','hr.view','hr.edit','attendance.view','attendance.edit','payroll.view','payroll.prepare','payroll.pay','fixed.view','fixed.edit','fixed.pay'}
 DEFAULTS = {'cashier': BASE, 'admin': set(CAPABILITIES)-OWNER_ONLY,
             'owner': set(CAPABILITIES)|{'roles.manage','settings.manage'},
             'developer': set(CAPABILITIES)|{'roles.manage','settings.manage','system.core'}}
 DEPENDENCIES = {
+ 'menu.orders': {'tables.edit'}, 'menu.manage': {'products.view'},
  'inventory.view': {'products.view'}, 'inventory.manage': {'inventory.view'}, 'inventory.supply': {'inventory.view','financial.costs'}, 'inventory.recipes': {'inventory.view','products.view'},
  'kitchen.send': {'products.view'}, 'kitchen.prepare': {'kitchen.view'}, 'kitchen.cancel': {'kitchen.view'},
  'products.create': {'products.view'}, 'products.edit': {'products.view'}, 'products.delete': {'products.view'}, 'products.restock': {'products.view','stock.history','financial.costs'}, 'products.print_labels': {'products.view'}, 'catalog.manage': {'products.view'},
@@ -73,6 +75,7 @@ def normalize_permissions(values):
         selected = expanded
 
 ENDPOINTS = {
+ 'menu_management':'menu.manage', 'menu_staff_orders':'menu.orders',
  'inventory_materials':'inventory.view', 'inventory_add_material':'inventory.manage', 'inventory_supply':'inventory.supply', 'inventory_receipts':'inventory.supply', 'inventory_movements':'inventory.view', 'inventory_product':'inventory.recipes',
  'kitchen_send':'kitchen.send', 'kitchen_draft':'kitchen.send', 'kitchen_clear_draft':'kitchen.send', 'kitchen_orders':'kitchen.view',
  'kitchen_checkout_queue':'kitchen.send', 'kitchen_dismiss_cancelled':'kitchen.send',

@@ -19,6 +19,7 @@ import 'support_screen.dart';
 import 'inventory_kitchen_screen.dart';
 import 'notifications_screen.dart';
 import 'timed_games_screen.dart';
+import 'menu_management_screen.dart';
 import '../services/system_settings_service.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -60,6 +61,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         ('الإحصائيات', Icons.bar_chart, const AnalyticsScreen()),
       if (appPermissions.canManageEmployees)
         ('الموظفون', Icons.badge_outlined, const EmployeesScreen()),
+      if (appPermissions.has('menu.manage') || appPermissions.has('menu.orders'))
+        ('المنيو الإلكتروني', Icons.menu_book_outlined, const MenuManagementScreen()),
       ('الإعدادات', Icons.settings_outlined, const SettingsScreen()),
     ];
     ThemeService.themeModeNotifier.addListener(_themeChanged);
@@ -86,6 +89,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       ? 'analytics'
       : page is EmployeesScreen
       ? 'employees'
+      : page is MenuManagementScreen
+      ? 'menu'
       : 'settings';
   List<int> get _visible => [
     for (var i = 0; i < _pages.length; i++)

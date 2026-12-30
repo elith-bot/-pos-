@@ -596,10 +596,12 @@ class ApiService {
     int tableId,
     List<CartItemModel> cartItems, {
     double globalDiscount = 0,
+    String? revision,
   }) async {
     try {
       final body = {
         'global_discount': globalDiscount,
+        if (revision != null) 'revision': revision,
         'cashier_id': currentUser?.id,
         'items': cartItems.map((item) => item.toJson()).toList(),
       };

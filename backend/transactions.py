@@ -207,6 +207,10 @@ def save_table_transaction(table_id):
         lock_cart(table_id)
         db.session.refresh(table)
         data = request.get_json() or {}
+        if 'revision' in data:
+            current = ActiveOrder.query.filter_by(table_id=table_id).first()
+            if data['revision'] != table_order_revision(table, current):
+                return failure('تغيّر حساب الطاولة. أعد فتحه قبل الحفظ.', 409)
         items = normalized_items(data)
         ticket, _ = current_ticket(table_id)
         ensure_sent_quantities(items, sent_lines(ticket))
