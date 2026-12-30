@@ -40,6 +40,7 @@ class GameSession(db.Model):
     hourly_rate = db.Column(db.Integer, nullable=False)
     started_at = db.Column(db.BigInteger, nullable=False)
     stopped_at = db.Column(db.BigInteger)
+    limit_minutes = db.Column(db.Integer)
     sale_id = db.Column(db.Integer, db.ForeignKey('sales.id'))
     table_id = db.Column(db.Integer, index=True)
 
@@ -51,9 +52,11 @@ class GameSession(db.Model):
 
     def payload(self, now):
         seconds, minutes, amount = self.bill(now)
+        remaining = max(0, self.limit_minutes * 60 - seconds) if self.limit_minutes is not None else None
         return dict(id=self.id, name=self.station_name, game=self.game, table_id=self.table_id,
                     hourly_rate=self.hourly_rate, seconds=seconds, minutes=minutes,
-                    amount=amount, running=self.stopped_at is None)
+                    amount=amount, running=self.stopped_at is None,
+                    remaining_seconds=remaining)
 
 
 def active_table_games(table_id):
@@ -191,8 +194,12 @@ def install_timed_games(app):
                 return failure('طلب بدء الجلسة غير صالح.', 400)
             table_id = (body or {}).get('table_id')
             minutes = (body or {}).get('duration_minutes')
+            limit_minutes = (body or {}).get('limit_minutes')
             if minutes is not None and (type(minutes) is not int or not 1 <= minutes <= 1440):
                 return failure('أدخل مدة صحيحة من دقيقة إلى 24 ساعة.', 400)
+            if limit_minutes is not None and (
+                    type(limit_minutes) is not int or not 1 <= limit_minutes <= 1440 or minutes is not None):
+                return failure('حدد وقتاً للعداد من دقيقة إلى 24 ساعة أو سجّل مدة لعب مباشرة.', 400)
             if table_id is not None:
                 error = _validate_target_table(table_id)
                 if error:
@@ -208,6 +215,7 @@ def install_timed_games(app):
                                   game=station.game, hourly_rate=station.hourly_rate,
                                   started_at=now - minutes * 60 if minutes is not None else now,
                                   stopped_at=now if minutes is not None else None,
+                                  limit_minutes=limit_minutes,
                                   table_id=table_id)
             db.session.add(session)
             db.session.commit()

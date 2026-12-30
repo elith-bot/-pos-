@@ -60,6 +60,12 @@ void main() {
           'running': false, 'minutes': minutes, 'seconds': minutes * 60,
           'amount': minutes * 100, 'hourly_rate': 6000,
         };
+      } else if (startedGame?['limit_minutes'] case final int minutes) {
+        gameSession = {
+          'id': 9, 'name': 'بليارد 1', 'table_id': startedGame?['table_id'],
+          'running': true, 'minutes': 1, 'seconds': 0, 'amount': 100,
+          'hourly_rate': 6000, 'remaining_seconds': minutes * 60,
+        };
       }
       return response({'session': gameSession}, 201);
     }
@@ -298,6 +304,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(startedGame, {'table_id': 7});
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
+  testWidgets('a timed game alerts from products when the limit expires', (
+    tester,
+  ) async {
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await http.runWithClient(() async {
+      await open(tester, 390);
+      await tester.tap(find.text('إضافة لعب'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('بدء عدّاد بمدة'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ساعة واحدة'));
+      await tester.tap(find.text('متابعة'));
+      await tester.pumpAndSettle();
+      expect(startedGame, {'table_id': null, 'limit_minutes': 60});
+      expect(find.textContaining('الوقت المتبقي'), findsOneWidget);
+      await tester.tap(find.byTooltip('إغلاق'));
+      await tester.pumpAndSettle();
+      gameSession!['remaining_seconds'] = 0;
+      gameSession!['seconds'] = 3600;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('انتهى وقت اللعب • بليارد 1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(find.text('انتهى وقت اللعب • بليارد 1'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     }, client);
   });

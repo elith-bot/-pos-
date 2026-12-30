@@ -204,3 +204,26 @@ class TimedGameTests(unittest.TestCase):
         self.assertEqual(game['amount'], 2000)
         self.assertEqual(Sale.query.count(), 0)
         self.assertEqual(self.checkout('duration-direct', game_session_ids=[game['id']]).status_code, 201)
+
+    def test_timed_limit_counts_down_and_keeps_the_session_open_for_manual_stop(self):
+        station = self.post_game('stations', {
+            'name': 'Timed PlayStation', 'game': 'playstation', 'hourly_rate': 6000,
+        }, role='owner').json['id']
+        start = f'stations/{station}/start'
+        for limit in (0, 1441, 1.5, True):
+            self.assertEqual(self.post_game(start, {'limit_minutes': limit}).status_code, 400)
+        self.assertEqual(self.post_game(start, {'duration_minutes': 60, 'limit_minutes': 60}).status_code, 400)
+        with patch('timed_games.time', return_value=1000):
+            result = self.post_game(start, {'table_id': 1, 'limit_minutes': 60})
+        self.assertEqual(result.status_code, 201, result.json)
+        game = result.json['session']
+        self.assertEqual(game['remaining_seconds'], 3600)
+        for now, remaining in ((4599, 1), (4600, 0), (4660, 0)):
+            with patch('timed_games.time', return_value=now):
+                response = self.client.get('/api/sales/games/stations', headers=self.cookies['cash'])
+                game = response.json['stations'][0]['session']
+            self.assertTrue(game['running'])
+            self.assertEqual(game['remaining_seconds'], remaining)
+        stopped = self.stop(game['id'], now=4660)
+        self.assertFalse(stopped['running'])
+        self.assertEqual(stopped['amount'], 6100)
