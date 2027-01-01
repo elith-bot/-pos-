@@ -1,6 +1,6 @@
 {
-  "version": "1.54.1",
-  "step": 96,
-  "slug": "railway-upload-exclusions",
-  "description_ar": "استثناء قواعد البيانات المحلية وملفات الزبائن من رفع Railway"
+  "version": "1.54.2",
+  "step": 97,
+  "slug": "mysql-authentication-dependency",
+  "description_ar": "إضافة اعتماد مصادقة MySQL لخدمة Moon POS السحابية"
 }
