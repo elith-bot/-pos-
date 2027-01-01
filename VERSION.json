@@ -1,6 +1,6 @@
 {
-  "version": "1.54.0",
-  "step": 95,
-  "slug": "cloud-service-bootstrap",
-  "description_ar": "إضافة خدمة سحابية مستقلة وإعداد MySQL وفحص الصحة والترحيل الأول"
+  "version": "1.54.1",
+  "step": 96,
+  "slug": "railway-upload-exclusions",
+  "description_ar": "استثناء قواعد البيانات المحلية وملفات الزبائن من رفع Railway"
 }

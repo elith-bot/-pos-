@@ -1,0 +1,18 @@
+# Never upload local customer data or release artifacts to the cloud builder.
+.git/
+.railway/
+dist/
+release-build/
+local-backups/
+packaging/
+image.png
+
+# Exclude local databases, environment files, and generated caches.
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/*.db-*
+**/*.sqlite-*
+**/*.sqlite3-*
+**/.env
+**/__pycache__/
