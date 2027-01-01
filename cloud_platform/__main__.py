@@ -20,6 +20,9 @@ def main():
         print("اكتملت ترحيلات قاعدة Moon POS السحابية.")
         return
 
+    if os.environ.get("CLOUD_AUTO_MIGRATE", "").strip().lower() in {"1", "true", "yes"}:
+        migrate_database(engine)
+
     app = create_app({"CLOUD_ENGINE": engine})
     serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), threads=8)
 

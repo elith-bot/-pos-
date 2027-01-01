@@ -1,6 +1,6 @@
 {
-  "version": "1.54.2",
-  "step": 97,
-  "slug": "mysql-authentication-dependency",
-  "description_ar": "إضافة اعتماد مصادقة MySQL لخدمة Moon POS السحابية"
+  "version": "1.54.3",
+  "step": 98,
+  "slug": "startup-migrations",
+  "description_ar": "إتاحة تطبيق ترحيلات MySQL قبل تشغيل خدمة السحابة"
 }
