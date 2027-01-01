@@ -1,6 +1,7 @@
 import '../services/system_settings_service.dart';
 import '../widgets/product_recipe_editor.dart';
 import '../widgets/menu_visibility_tile.dart';
+import '../widgets/product_details_dialog.dart';
 
 import 'dart:convert';
 import 'dart:math';
@@ -2379,7 +2380,8 @@ class PosScreenState extends State<PosScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  MenuVisibilityTile(productId: product.id),
+                  if (appPermissions.has('menu.manage'))
+                    MenuVisibilityTile(productId: product.id),
                   TextField(
                     controller: nameCtrl,
                     textInputAction: TextInputAction.next,
@@ -3816,6 +3818,21 @@ class PosScreenState extends State<PosScreen> {
     }
   }
 
+  void _showProductDetails(ProductModel product) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => ProductDetailsDialog(
+        product: product,
+        showPurchase: appPermissions.canViewPurchasePrice,
+        showProfit: appPermissions.canViewProfit,
+        showMenuOption: appPermissions.has('menu.manage'),
+        showRecipe: appPermissions.has('inventory.recipes') &&
+            SystemSettingsService.visible('inventory'),
+        image: _buildProductImage(product.imageUrl),
+      ),
+    );
+  }
+
   Widget _buildProductCard(
     ProductModel product,
   ) => ValueListenableBuilder<Map<int, double>>(
@@ -3892,63 +3909,67 @@ class PosScreenState extends State<PosScreen> {
                       ],
                     ),
                   ),
-                  if (appPermissions.canManageProducts ||
-                      appPermissions.has('inventory.recipes'))
-                    PopupMenuButton<String>(
-                      tooltip: 'إدارة المنتج',
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.more_vert, size: 20),
-                      onSelected: (action) {
-                        switch (action) {
-                          case 'edit':
-                            _showEditProductDialog(product);
-                          case 'restock':
-                            _showRestockDialog(product);
-                          case 'recipe':
-                            _editExistingRecipe(product);
-                          case 'history':
-                            _showRestockHistoryDialog(product);
-                          case 'print_labels':
-                            _showStickerPrintDialog(product);
-                          case 'delete':
-                            _confirmDeleteProduct(product);
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        if (appPermissions.has('products.edit'))
-                          const PopupMenuItem(
-                            value: 'edit',
-                            child: Text('تعديل المنتج'),
-                          ),
-                        if (appPermissions.has('inventory.recipes') &&
-                            SystemSettingsService.visible('inventory'))
-                          const PopupMenuItem(
-                            value: 'recipe',
-                            child: Text('الوصفة والتحضير'),
-                          ),
-                        if (!product.recipeStock &&
-                            appPermissions.has('products.restock'))
-                          const PopupMenuItem(
-                            value: 'restock',
-                            child: Text('توريد المخزون'),
-                          ),
-                        if (appPermissions.has('stock.history'))
-                          const PopupMenuItem(
-                            value: 'history',
-                            child: Text('سجل التوريد'),
-                          ),
-                        if (appPermissions.has('products.print_labels'))
-                          const PopupMenuItem(
-                            value: 'print_labels',
-                            child: Text('طباعة ستيكرات الباركود'),
-                          ),
-                        if (appPermissions.has('products.delete'))
-                          const PopupMenuItem(
-                            value: 'delete',
-                            child: Text('حذف المنتج'),
-                          ),
-                      ],
-                    ),
+                  PopupMenuButton<String>(
+                    tooltip: 'خيارات المنتج',
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.more_vert, size: 20),
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'details':
+                          _showProductDetails(product);
+                        case 'edit':
+                          _showEditProductDialog(product);
+                        case 'restock':
+                          _showRestockDialog(product);
+                        case 'recipe':
+                          _editExistingRecipe(product);
+                        case 'history':
+                          _showRestockHistoryDialog(product);
+                        case 'print_labels':
+                          _showStickerPrintDialog(product);
+                        case 'delete':
+                          _confirmDeleteProduct(product);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'details',
+                        child: Text('تفاصيل المنتج'),
+                      ),
+                      if (appPermissions.has('products.edit'))
+                        const PopupMenuItem(
+                          value: 'edit',
+                          child: Text('تعديل المنتج'),
+                        ),
+                      if (appPermissions.has('inventory.recipes') &&
+                          SystemSettingsService.visible('inventory'))
+                        const PopupMenuItem(
+                          value: 'recipe',
+                          child: Text('الوصفة والتحضير'),
+                        ),
+                      if (!product.recipeStock &&
+                          appPermissions.has('products.restock'))
+                        const PopupMenuItem(
+                          value: 'restock',
+                          child: Text('توريد المخزون'),
+                        ),
+                      if (appPermissions.has('stock.history'))
+                        const PopupMenuItem(
+                          value: 'history',
+                          child: Text('سجل التوريد'),
+                        ),
+                      if (appPermissions.has('products.print_labels'))
+                        const PopupMenuItem(
+                          value: 'print_labels',
+                          child: Text('طباعة ستيكرات الباركود'),
+                        ),
+                      if (appPermissions.has('products.delete'))
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Text('حذف المنتج'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
               const SizedBox(height: 10),

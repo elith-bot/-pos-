@@ -46,6 +46,9 @@ class _RolesScreenState extends State<RolesScreen> {
     final selected = Set<String>.from(
       (role?['permissions'] as List? ?? []).where(editable.contains),
     );
+    final allGroups = groups.entries.map((group) => MapEntry(
+      group.key, Map<String, dynamic>.from(group.value as Map),
+    )).toList();
     bool busy = false;
     String? message;
     void enable(String key) {
@@ -94,20 +97,47 @@ class _RolesScreenState extends State<RolesScreen> {
                         'اختر الصلاحيات المطلوبة. الصلاحيات المرتبطة تُحدد تلقائياً؛ مثلاً صرف الراتب يحتاج عرض الرواتب. عرض الربح يحتاج عرض التكلفة. الأدوار الجديدة دون المالك والمطور ولا تدير أدواراً بمستواها.',
                       ),
                       Text('الصلاحيات المحددة: ${selected.length}'),
-                      for (final group in groups.entries) ...[
-                        Padding(
-                          padding: const EdgeInsets.only(top: 16),
-                          child: Text(
-                            group.key,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
-                        ),
-                        for (final permission in Map<String, dynamic>.from(
-                          group.value,
-                        ).entries)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('تحديد كل الأقسام'),
+                        value: editable.isNotEmpty && selected.length == editable.length,
+                        onChanged: busy ? null : (value) => update(() {
+                          if (value == true) {
+                            for (final group in allGroups) {
+                              for (final key in group.value.keys) {
+                                enable('$key');
+                              }
+                            }
+                          } else {
+                            selected.clear();
+                          }
+                        }),
+                      ),
+                      for (final group in allGroups) ...[
+                        Builder(builder: (context) {
+                          final keys = group.value.keys.cast<String>().toList();
+                          final count = keys.where(selected.contains).length;
+                          return CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(group.key, style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 18,
+                            )),
+                            value: count == 0 ? false : count == keys.length ? true : null,
+                            tristate: true,
+                            onChanged: busy ? null : (value) => update(() {
+                              if (value == true) {
+                                for (final key in keys) {
+                                  enable(key);
+                                }
+                              } else {
+                                for (final key in keys) {
+                                  if (selected.contains(key)) disable(key);
+                                }
+                              }
+                            }),
+                          );
+                        }),
+                        for (final permission in group.value.entries)
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text('${permission.value}'),
