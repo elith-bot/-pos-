@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../core/app_theme.dart';
 import '../services/api_service.dart';
 import '../services/permissions_service.dart';
 
@@ -159,14 +160,12 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     ));
   }
 
-  Color _border(BuildContext context) => Theme.of(context).colorScheme.outlineVariant;
-
-  Widget _surface(Widget child, {EdgeInsets padding = const EdgeInsets.all(16)}) =>
+  Widget _surface(Widget child, {EdgeInsets padding = const EdgeInsets.all(16), Color? hue}) =>
       Container(
         padding: padding,
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          border: Border.all(color: _border(context)),
+          color: AppColors.cardTint(hue ?? AppColors.cardHues[0]),
+          border: Border.all(color: AppColors.cardBorder(hue ?? AppColors.cardHues[0])),
           borderRadius: BorderRadius.circular(20),
         ),
         child: child,
@@ -184,7 +183,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
           Text(title, style: Theme.of(context).textTheme.bodySmall),
           Text(value, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
         ])),
-      ]));
+      ]), hue: color);
 
   Widget _header() => Container(
     padding: const EdgeInsets.all(24),
@@ -248,7 +247,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
         OutlinedButton(onPressed: busy ? null : () => _decide(order['id'] as int, 'reject'),
             child: const Text('رفض')),
       ]),
-    ]));
+    ]), hue: AppColors.cardHues[(order['id'] as int) % AppColors.cardHues.length]);
   }
 
   Widget _catalog() {

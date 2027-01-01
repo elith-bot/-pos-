@@ -411,13 +411,13 @@ class _HrScreenState extends State<HrScreen> {
     if (mounted) setState(() => busyIds.remove(p['id']));
   }
 
-  Widget panel(Widget child) => Container(
+  Widget panel(Widget child, {Color? hue}) => Container(
     margin: const EdgeInsets.only(bottom: 12),
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: AppColors.surface,
+      color: AppColors.cardTint(hue ?? AppColors.cardHues[(section + 2) % AppColors.cardHues.length]),
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.border),
+      border: Border.all(color: AppColors.cardBorder(hue ?? AppColors.cardHues[(section + 2) % AppColors.cardHues.length])),
     ),
     child: child,
   );

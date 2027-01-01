@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../core/app_theme.dart';
 
 import '../services/api_service.dart';
 import '../services/permissions_service.dart';
@@ -37,6 +38,11 @@ class InventoryKitchenScreen extends StatefulWidget {
 }
 
 class _InventoryKitchenScreenState extends State<InventoryKitchenScreen> {
+  Color _tint(int index) => AppColors.cardTint(AppColors.cardHues[index % AppColors.cardHues.length]);
+  ShapeBorder _cardShape(int index) => RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(16),
+    side: BorderSide(color: AppColors.cardBorder(AppColors.cardHues[index % AppColors.cardHues.length])),
+  );
   List<dynamic> materials = [];
   List<dynamic> orders = [];
   List<ProductModel> products = [];
@@ -348,8 +354,10 @@ class _InventoryKitchenScreenState extends State<InventoryKitchenScreen> {
           if (inKitchen) ...[
             if (orders.isEmpty && !loading)
               const Text('ماكو طلبات مطبخ مفتوحة.'),
-            for (final order in orders)
+            for (final (index, order) in orders.indexed)
               Card(
+                color: _tint(index),
+                shape: _cardShape(index),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(
@@ -404,8 +412,10 @@ class _InventoryKitchenScreenState extends State<InventoryKitchenScreen> {
           ] else if (canInventory && showProducts) ...[
             if (products.isEmpty && !loading)
               const Text('ماكو منتجات بالمخزن.'),
-            for (final product in products)
+            for (final (index, product) in products.indexed)
               Card(
+                color: _tint(index),
+                shape: _cardShape(index),
                 child: ListTile(
                   title: Text(product.name),
                   subtitle: Text(
@@ -425,8 +435,10 @@ class _InventoryKitchenScreenState extends State<InventoryKitchenScreen> {
           ] else if (canInventory) ...[
             if (materials.isEmpty && !loading)
               const Text('أضف مادة أولية حتى تسجّل توريدها وتربطها بالوصفات.'),
-            for (final item in materials)
+            for (final (index, item) in materials.indexed)
               Card(
+                color: _tint(index),
+                shape: _cardShape(index),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Wrap(

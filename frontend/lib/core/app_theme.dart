@@ -15,6 +15,26 @@ double brandOpacity(Map value, String key) {
 }
 
 class AppColors {
+  static const cardHues = [
+    Color(0xFF168577),
+    Color(0xFF386BC0),
+    Color(0xFF8054B8),
+    Color(0xFFB77916),
+    Color(0xFFB94C70),
+    Color(0xFF39824A),
+  ];
+
+  static Color cardTint(Color hue) => Color.lerp(
+    background, hue, isDark ? .22 : .10,
+  )!;
+
+  static Color cardBorder(Color hue) => Color.lerp(
+    background, hue, isDark ? .48 : .32,
+  )!;
+
+  static Color cardInk(Color hue) => isDark
+      ? Color.lerp(hue, Colors.white, .45)!
+      : Color.lerp(hue, Colors.black, .18)!;
   static double opacity(String key) => brandOpacity(
     SystemSettingsService.values['branding'] as Map? ?? const {}, key);
   static Color get brandBackground => Color.lerp(Colors.white,

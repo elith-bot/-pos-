@@ -208,15 +208,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Widget _panel(String title, Widget child) => Padding(
+  Widget _pair(Widget first, Widget second) => LayoutBuilder(
+    builder: (context, constraints) => constraints.maxWidth < 900
+        ? Column(children: [first, second])
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: first),
+              const SizedBox(width: 16),
+              Expanded(child: second),
+            ],
+          ),
+  );
+
+  Widget _panel(String title, Widget child) {
+    final (hue, icon) = switch (title) {
+      'المظهر' => (AppColors.cardHues[2], Icons.palette_outlined),
+      'حسابك' => (AppColors.cardHues[1], Icons.person_outline),
+      'الدعم والصيانة' => (AppColors.cardHues[0], Icons.headset_mic_outlined),
+      'ربط الكاشيرات' => (AppColors.cardHues[5], Icons.devices_outlined),
+      'الهوية البصرية' => (AppColors.cardHues[4], Icons.color_lens_outlined),
+      'بيانات النشاط' => (AppColors.cardHues[3], Icons.storefront_outlined),
+      'إظهار وإخفاء التبويبات' => (AppColors.cardHues[0], Icons.view_module_outlined),
+      _ => (AppColors.cardHues[1], Icons.tune),
+    };
+    Widget heading() => Row(children: [
+      Container(
+        padding: const EdgeInsets.all(9),
+        decoration: BoxDecoration(
+          color: hue.withValues(alpha: .15),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, color: AppColors.cardInk(hue)),
+      ),
+      const SizedBox(width: 12),
+      Expanded(child: Text(title, style: const TextStyle(
+        fontSize: 20, fontWeight: FontWeight.bold,
+      ))),
+    ]);
+    return Padding(
     padding: const EdgeInsets.only(bottom: 18),
     child: Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: AppColors.cardTint(hue),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppColors.cardBorder(hue)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -229,13 +267,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 childrenPadding: const EdgeInsets.only(top: 12, bottom: 8),
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 maintainState: true,
-                title: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+                title: heading(),
                 children: [child],
               ),
             );
@@ -243,13 +275,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              heading(),
               const SizedBox(height: 16),
               child,
             ],
@@ -258,6 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     ),
   );
+  }
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.rtl,
@@ -271,7 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 20),
-          _panel(
+          _pair(_panel(
             'المظهر',
             Wrap(
               spacing: 12,
@@ -308,7 +335,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
-          ),
+          )),
           if (appPermissions.canManageSettings) _panel(
             'الدعم والصيانة',
             Column(

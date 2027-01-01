@@ -135,9 +135,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: AppColors.cardTint(color),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: color.withOpacity(.28)),
+          border: Border.all(color: AppColors.cardBorder(color)),
         ),
         child: Row(
           children: [
@@ -178,19 +178,21 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ],
         ),
       );
-  Widget section(String title, Widget child, IconData icon) => Container(
+  Widget section(String title, Widget child, IconData icon) {
+    final hue = AppColors.cardHues[title.codeUnits.fold<int>(0, (a, b) => a + b) % AppColors.cardHues.length];
+    return Container(
     padding: const EdgeInsets.all(18),
     decoration: BoxDecoration(
-      color: AppColors.surface,
+      color: AppColors.cardTint(hue),
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.border),
+      border: Border.all(color: AppColors.cardBorder(hue)),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(icon, color: AppColors.primaryLight),
+            Icon(icon, color: AppColors.cardInk(hue)),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -209,6 +211,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       ],
     ),
   );
+  }
 
   Widget timeline() {
     final rows = List<Map<String, dynamic>>.from(data['timeline'] ?? const []);

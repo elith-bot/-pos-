@@ -321,12 +321,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     );
   }
 
-  Widget _panel(Widget child) => Container(
+  Widget _panel(Widget child, {Color? hue}) => Container(
     padding: const EdgeInsets.all(20),
     decoration: BoxDecoration(
-      color: AppColors.surface,
+      color: AppColors.cardTint(hue ?? AppColors.cardHues[1]),
       borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: AppColors.border),
+      border: Border.all(color: AppColors.cardBorder(hue ?? AppColors.cardHues[1])),
     ),
     child: child,
   );
@@ -368,6 +368,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         ),
       ],
     ),
+    hue: color,
   );
   InputDecoration _input(String label, IconData icon) => InputDecoration(
     labelText: label,
