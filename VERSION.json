@@ -1,6 +1,6 @@
 {
-  "version": "1.52.0",
-  "step": 92,
-  "slug": "save-menu-sales-categories-qr",
-  "description_ar": "حفظ الأدوار وطلبات المنيو وفئات المبيعات وتصدير QR للطاولات"
+  "version": "1.53.0",
+  "step": 93,
+  "slug": "cloud-platform-foundation",
+  "description_ar": "تحديد أساس منصة Moon POS السحابية متعددة الحسابات والمتاجر"
 }
