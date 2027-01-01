@@ -10,6 +10,7 @@ class CustomRole(db.Model):
     id = db.Column(db.String(20), primary_key=True)
     name = db.Column(db.String(80), unique=True, nullable=False)
     permissions_json = db.Column(db.Text, nullable=False, default='[]')
+    default_page = db.Column(db.String(24), nullable=False, default='')
 
 class User(db.Model):
     __tablename__ = 'users'

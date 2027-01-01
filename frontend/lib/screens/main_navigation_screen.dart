@@ -30,20 +30,25 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final _posKey = GlobalKey<PosScreenState>();
-  final Set<int> _visited = {0};
+  final Set<int> _visited = {};
   int _selected = 0;
   bool _navigating = false;
   final _notifications = ValueNotifier<(List<PosNotification>, String?)>(([], null));
   Future<void>? _notificationRefresh;
   Timer? _notificationTimer;
   late final List<(String, IconData, Widget)> _pages;
+  String _landingPage = 'none';
   @override
   void initState() {
     super.initState();
+    final descriptors = ApiService.roleCatalog.isNotEmpty
+        ? ApiService.roleCatalog
+        : ApiService.currentUser?.availableRoles ?? <Map<String, dynamic>>[];
+    _landingPage = '${descriptors.where((r) => r['id'] == ApiService.currentUser?.role).firstOrNull?['default_page'] ?? _roleLandingFallback()}';
     _pages = [
       if (appPermissions.has('products.view') ||
           appPermissions.has('tables.view'))
-        ('المبيعات والطاولات', Icons.point_of_sale, PosScreen(key: _posKey)),
+        ('المبيعات والطاولات', Icons.point_of_sale, PosScreen(key: _posKey, startOnTables: _landingPage == 'tables')),
       if (appPermissions.has('inventory.view') ||
           appPermissions.has('kitchen.view'))
         (
@@ -63,8 +68,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         ('الموظفون', Icons.badge_outlined, const EmployeesScreen()),
       if (appPermissions.has('menu.manage') || appPermissions.has('menu.orders'))
         ('المنيو الإلكتروني', Icons.menu_book_outlined, const MenuManagementScreen()),
-      ('الإعدادات', Icons.settings_outlined, const SettingsScreen()),
+      if (appPermissions.canManageSettings)
+        ('الإعدادات', Icons.settings_outlined, const SettingsScreen()),
     ];
+    final landingIndex = _pages.indexWhere((page) =>
+        _tabKey(page.$3) == _landingPage ||
+        (_landingPage == 'tables' && page.$3 is PosScreen));
+    _selected = landingIndex >= 0 ? landingIndex : 0;
+    if (_pages.isNotEmpty) _visited.add(_selected);
     ThemeService.themeModeNotifier.addListener(_themeChanged);
     ApiService.onSessionExpired = _expired;
     ApiService.onLicenseRequired = _licenseRequired;
@@ -78,6 +89,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
     }
   }
+
+  String _roleLandingFallback() => switch (ApiService.currentUser?.role) {
+    'owner' || 'developer' => 'analytics',
+    _ => 'sales',
+  };
 
   String _tabKey(Widget page) => page is PosScreen
       ? 'sales'
@@ -102,8 +118,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (!mounted) return;
     setState(() {
       if (!_visible.contains(_selected)) {
-        _selected = _pages.length - 1;
-        _visited.add(_selected);
+        if (_pages.isNotEmpty) {
+          _selected = _pages.length - 1;
+          _visited.add(_selected);
+        }
       }
     });
   }
@@ -276,7 +294,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  compact
+                  compact && _pages.isNotEmpty
                       ? _pages[_selected].$1
                       : SystemSettingsService.businessName,
                   maxLines: 1,
@@ -306,15 +324,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   MaterialPageRoute(builder: (_) => const SupportScreen()),
                 ),
               ),
-              IconButton(
-                tooltip: 'الملفات المصدّرة',
-                icon: const Icon(Icons.folder_open_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ExportsScreen()),
+              if (_pages.isNotEmpty && (appPermissions.has('exports.cart') || appPermissions.has('exports.orders') || appPermissions.has('exports.reports')))
+                IconButton(
+                  tooltip: 'الملفات المصدّرة',
+                  icon: const Icon(Icons.folder_open_outlined),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ExportsScreen()),
+                  ),
                 ),
-              ),
-              IconButton(
+              if (_pages.isNotEmpty) IconButton(
                 tooltip: 'عقدي وشروط العمل',
                 icon: const Icon(Icons.description_outlined),
                 onPressed: () => Navigator.push(
@@ -404,7 +423,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   ],
                 )
               : null,
-          body: IndexedStack(
+          body: _pages.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(28),
+                    child: Text(
+                      'لا توجد واجهة متاحة لهذا الدور. اطلب من المالك تفعيل صلاحية عرض مناسبة لهذا الدور.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : IndexedStack(
             index: _selected,
             children: [
               for (var i = 0; i < _pages.length; i++)

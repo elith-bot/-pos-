@@ -4,7 +4,7 @@ from flask import request, jsonify, g
 from sqlalchemy.exc import IntegrityError
 from models import db, CustomRole, User
 from security import failure, revoke
-from role_access import GROUPS, DEPENDENCIES, BUILTINS, RANKS, DEFAULTS, permissions_for, normalize_permissions, role_descriptors, role_rank
+from role_access import GROUPS, DEPENDENCIES, BUILTINS, RANKS, DEFAULTS, PAGE_PERMISSIONS, permissions_for, normalize_permissions, role_descriptors, role_rank
 
 def install_roles(app):
     @app.get('/api/roles')
@@ -32,15 +32,20 @@ def install_roles(app):
             name = str(data.get('name','')).strip()
             if not name or len(name)>80: raise ValueError('اكتب اسم الدور من 1 إلى 80 حرفاً.')
             permissions = normalize_permissions(data.get('permissions',[]))
+            default_page = data.get('default_page', 'none')
+            if default_page != 'none' and default_page not in PAGE_PERMISSIONS:
+                raise ValueError('الواجهة الافتراضية غير معروفة.')
+            if default_page != 'none' and not (PAGE_PERMISSIONS[default_page] & permissions):
+                raise ValueError('اختر واجهة يملك الدور صلاحية عرضها.')
             ceiling = DEFAULTS[g.current_user.role] if builtin and role_id == g.current_user.role else permissions_for(g.current_user.role)
             if not permissions <= ceiling: return failure('لا يمكنك منح صلاحية لا تملكها.')
             if not role:
                 role = CustomRole(id=role_id if builtin else 'role_'+uuid.uuid4().hex[:12], name=name)
                 db.session.add(role)
-            role.name, role.permissions_json = name, json.dumps(sorted(permissions))
+            role.name, role.permissions_json, role.default_page = name, json.dumps(sorted(permissions)), default_page
             for user in User.query.filter_by(role=role.id).all(): revoke(user.id)
             db.session.commit()
-            return jsonify(status='success', role=dict(id=role.id,name=name,permissions=sorted(permissions))), 201 if role_id is None else 200
+            return jsonify(status='success', role=dict(id=role.id,name=name,permissions=sorted(permissions),default_page=default_page)), 201 if role_id is None else 200
         except (ValueError, TypeError) as error:
             db.session.rollback(); return failure(str(error),400)
         except IntegrityError:

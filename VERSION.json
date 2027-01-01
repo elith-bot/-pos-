@@ -1,6 +1,6 @@
 {
-  "version": "1.49.0",
-  "step": 89,
-  "slug": "product-details",
-  "description_ar": "تفاصيل المنتج وتحديد صلاحيات الأقسام"
+  "version": "1.50.0",
+  "step": 90,
+  "slug": "role-landing",
+  "description_ar": "الواجهة الافتراضية حسب الدور"
 }

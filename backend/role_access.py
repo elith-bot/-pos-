@@ -23,6 +23,14 @@ OWNER_ONLY = {'network.host','network.connect','hr.view','hr.edit','attendance.v
 DEFAULTS = {'cashier': BASE, 'admin': set(CAPABILITIES)-OWNER_ONLY,
             'owner': set(CAPABILITIES)|{'roles.manage','settings.manage'},
             'developer': set(CAPABILITIES)|{'roles.manage','settings.manage','system.core'}}
+DEFAULT_PAGES = {'cashier': 'sales', 'admin': 'sales', 'owner': 'analytics', 'developer': 'analytics'}
+PAGE_PERMISSIONS = {
+    'sales': {'products.view'}, 'tables': {'tables.view'},
+    'inventory': {'inventory.view', 'kitchen.view'},
+    'expenses': {'expenses.view', 'fixed.view'}, 'analytics': {'reports.view'},
+    'employees': {'employees.view', 'hr.view', 'roles.manage'},
+    'menu': {'menu.manage', 'menu.orders'}, 'settings': {'settings.manage'},
+}
 DEPENDENCIES = {
  'menu.orders': {'tables.edit'}, 'menu.manage': {'products.view'},
  'inventory.view': {'products.view'}, 'inventory.manage': {'inventory.view'}, 'inventory.supply': {'inventory.view','financial.costs'}, 'inventory.recipes': {'inventory.view','products.view'},
@@ -54,6 +62,20 @@ def role_label(role):
     row = db.session.get(CustomRole, role)
     return row.name if row else BUILTINS.get(role, 'دور غير موجود')
 
+def default_page_for(role):
+    row = db.session.get(CustomRole, role)
+    if row and row.default_page:
+        return row.default_page
+    if role in DEFAULT_PAGES:
+        candidate = DEFAULT_PAGES[role]
+        if PAGE_PERMISSIONS[candidate] & permissions_for(role):
+            return candidate
+    permissions = permissions_for(role)
+    for page in ('sales', 'tables', 'inventory', 'expenses', 'analytics', 'employees', 'menu', 'settings'):
+        if PAGE_PERMISSIONS[page] & permissions:
+            return page
+    return 'none'
+
 def role_exists(role):
     return isinstance(role, str) and (role in BUILTINS or db.session.get(CustomRole, role) is not None)
 
@@ -62,8 +84,8 @@ def has_permission(key, user=None):
     return bool(user and user.is_active and key in permissions_for(user.role))
 
 def role_descriptors():
-    return [dict(id=k, name=role_label(k), rank=RANKS[k], builtin=True) for k in BUILTINS] + [
-        dict(id=r.id, name=r.name, rank=1, builtin=False) for r in CustomRole.query.order_by(CustomRole.name).all() if r.id not in BUILTINS]
+    return [dict(id=k, name=role_label(k), rank=RANKS[k], builtin=True, default_page=default_page_for(k)) for k in BUILTINS] + [
+        dict(id=r.id, name=r.name, rank=1, builtin=False, default_page=default_page_for(r.id)) for r in CustomRole.query.order_by(CustomRole.name).all() if r.id not in BUILTINS]
 
 def normalize_permissions(values):
     if not isinstance(values, list) or any(not isinstance(v,str) or v not in CAPABILITIES for v in values):

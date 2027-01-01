@@ -272,7 +272,9 @@ class _KitchenNoteDialogState extends State<_KitchenNoteDialog> {
 }
 
 class PosScreen extends StatefulWidget {
-  const PosScreen({super.key});
+  const PosScreen({super.key, this.startOnTables = false});
+
+  final bool startOnTables;
 
   @override
   State<PosScreen> createState() => PosScreenState();
@@ -585,6 +587,7 @@ class PosScreenState extends State<PosScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.startOnTables) _selectedTabIndex = 1;
     _initializeCheckout();
     unawaited(_loadProducts().then((_) => _refreshKitchenDraft(
       restore: _pendingCheckout == null,

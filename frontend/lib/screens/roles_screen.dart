@@ -46,6 +46,7 @@ class _RolesScreenState extends State<RolesScreen> {
     final selected = Set<String>.from(
       (role?['permissions'] as List? ?? []).where(editable.contains),
     );
+    String defaultPage = '${role?['default_page'] ?? 'none'}';
     final allGroups = groups.entries.map((group) => MapEntry(
       group.key, Map<String, dynamic>.from(group.value as Map),
     )).toList();
@@ -97,6 +98,22 @@ class _RolesScreenState extends State<RolesScreen> {
                         'اختر الصلاحيات المطلوبة. الصلاحيات المرتبطة تُحدد تلقائياً؛ مثلاً صرف الراتب يحتاج عرض الرواتب. عرض الربح يحتاج عرض التكلفة. الأدوار الجديدة دون المالك والمطور ولا تدير أدواراً بمستواها.',
                       ),
                       Text('الصلاحيات المحددة: ${selected.length}'),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        value: _landingPages(selected).any((p) => p.$1 == defaultPage)
+                            ? defaultPage : 'none',
+                        decoration: const InputDecoration(
+                          labelText: 'الواجهة الافتراضية عند فتح التطبيق',
+                          border: OutlineInputBorder(),
+                          helperText: 'تُفتح هذه الواجهة عند تسجيل الدخول أو إعادة تحميل التطبيق.',
+                        ),
+                        items: [
+                          for (final page in _landingPages(selected))
+                            DropdownMenuItem(value: page.$1, child: Text(page.$2)),
+                        ],
+                        onChanged: busy ? null : (value) => update(() => defaultPage = value ?? 'none'),
+                      ),
+                      const SizedBox(height: 12),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('تحديد كل الأقسام'),
@@ -179,6 +196,10 @@ class _RolesScreenState extends State<RolesScreen> {
                           }
                           update(() => busy = true);
                           try {
+                            final safeDefaultPage = _landingPages(selected)
+                                    .any((page) => page.$1 == defaultPage)
+                                ? defaultPage
+                                : 'none';
                             await ApiService.businessRequest(
                               role == null
                                   ? '/api/roles'
@@ -187,6 +208,7 @@ class _RolesScreenState extends State<RolesScreen> {
                               body: {
                                 'name': name.text.trim(),
                                 'permissions': selected.toList(),
+                                'default_page': safeDefaultPage,
                               },
                             );
                             if (ctx.mounted) Navigator.pop(ctx);
@@ -210,6 +232,18 @@ class _RolesScreenState extends State<RolesScreen> {
     // Dialog transition may still reference its controller for one frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => name.dispose());
   }
+
+  List<(String, String)> _landingPages(Set<String> permissions) => [
+    ('none', 'بدون واجهة (يعرض تنبيه عدم وجود صلاحيات)'),
+    if (permissions.contains('products.view')) ('sales', 'المبيعات'),
+    if (permissions.contains('tables.view')) ('tables', 'الطاولات'),
+    if (permissions.contains('inventory.view') || permissions.contains('kitchen.view')) ('inventory', 'المخزن والمطبخ'),
+    if (permissions.contains('expenses.view') || permissions.contains('fixed.view')) ('expenses', 'المصاريف'),
+    if (permissions.contains('reports.view')) ('analytics', 'الإحصائيات'),
+    if (permissions.contains('employees.view') || permissions.contains('hr.view') || permissions.contains('roles.manage')) ('employees', 'الموظفون'),
+    if (permissions.contains('menu.manage') || permissions.contains('menu.orders')) ('menu', 'المنيو الإلكتروني'),
+    if (permissions.contains('settings.manage')) ('settings', 'الإعدادات'),
+  ];
 
   Future<void> remove(Map<String, dynamic> role) async {
     final ok = await showDialog<bool>(

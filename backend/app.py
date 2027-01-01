@@ -80,6 +80,7 @@ def create_app(test_config=None):
                 'ALTER TABLE expenses ADD COLUMN source_key VARCHAR(100)',
                 'CREATE UNIQUE INDEX IF NOT EXISTS ix_expenses_source_key ON expenses (source_key)',
                 'ALTER TABLE active_orders ADD COLUMN cart_state TEXT',
+                "ALTER TABLE custom_roles ADD COLUMN default_page VARCHAR(24) NOT NULL DEFAULT ''",
                 'ALTER TABLE game_sessions ADD COLUMN limit_minutes INTEGER',
                 'ALTER TABLE game_sessions ADD COLUMN station_id INTEGER',
                 'ALTER TABLE game_sessions ADD COLUMN state VARCHAR(12)',
