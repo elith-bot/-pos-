@@ -21,6 +21,8 @@ import 'notifications_screen.dart';
 import 'timed_games_screen.dart';
 import 'menu_management_screen.dart';
 import '../services/system_settings_service.dart';
+import '../widgets/branding_editor.dart';
+import '../widgets/moon_pos_brand.dart';
 
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
@@ -290,26 +292,42 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         final visible = _visible;
         return Scaffold(
           appBar: AppBar(
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            title: Row(
               children: [
-                Text(
-                  compact && _pages.isNotEmpty
-                      ? _pages[_selected].$1
-                      : SystemSettingsService.businessName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: compact ? 17 : 20,
-                    fontWeight: FontWeight.bold,
-                  ),
+                MoonPosBrand(size: compact ? 28 : 36),
+                const SizedBox(width: 8),
+                Container(
+                  height: compact ? 30 : 38,
+                  width: 1,
+                  color: AppColors.border.withValues(alpha: .35),
                 ),
-                Text(
-                  '${ApiService.currentUser?.fullName ?? ''} • ${ApiService.currentUser?.roleArabic ?? ''}',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AppColors.textSecondary,
+                const SizedBox(width: 8),
+                BusinessLogo(size: compact ? 26 : 34),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        SystemSettingsService.businessName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: compact ? 13 : 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        '${ApiService.currentUser?.fullName ?? ''} • ${ApiService.currentUser?.roleArabic ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: compact ? 9 : 11,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],

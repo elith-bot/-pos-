@@ -25,6 +25,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .hero{background:radial-gradient(ellipse at 15% 30%,#36615a 0%,transparent 44%),linear-gradient(115deg,#1c4646,#152e35 68%);color:#fffaf0;overflow:hidden}
 .hero-inner{min-height:242px;display:flex;align-items:center;position:relative;padding-block:30px}
 .hero-copy{position:relative;z-index:1;max-width:75%}
+.business-title{display:flex;align-items:center;gap:15px}
+.business-mark{width:62px;height:62px;flex:none;display:grid;place-items:center;border-radius:19px;
+ background:color-mix(in srgb,var(--brand-background,#f1f5f9) 80%,transparent);color:var(--brand-secondary,#176e65);
+ border:1px solid color-mix(in srgb,var(--brand-accent,#d6ab67) 75%,transparent);box-shadow:0 8px 24px #10282c20}
+.business-mark svg{width:31px;height:31px}.business-mark img{width:100%;height:100%;object-fit:contain;padding:7px;border-radius:18px;background:white}
+.business-title h1{min-width:0;overflow-wrap:anywhere}
 .eyebrow{display:inline-flex;align-items:center;gap:8px;color:#e4bf82;font-size:12px;font-weight:bold;letter-spacing:.02em}
 .eyebrow:before{content:"";width:24px;height:2px;background:var(--gold)}
 h1{font-size:clamp(32px,5vw,65px);line-height:1.25;margin:10px 0 6px;letter-spacing:-.035em}
@@ -40,10 +46,10 @@ h1{font-size:clamp(32px,5vw,65px);line-height:1.25;margin:10px 0 6px;letter-spac
 .tabs button.active{background:var(--teal);color:white;border-color:var(--teal)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(225px,100%),1fr));gap:15px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:20px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column;min-width:0}
-.visual{height:138px;position:relative;display:grid;place-items:center;overflow:hidden;background:linear-gradient(135deg,#dce9df,#c3d9cc)}
+.visual{height:138px;position:relative;display:grid;place-items:center;overflow:hidden;background:linear-gradient(135deg,color-mix(in srgb,var(--brand-primary,#0EA5E9) 13%,var(--brand-background,#F1F5F9)),color-mix(in srgb,var(--brand-accent,#D6AB67) 28%,var(--brand-background,#F1F5F9)))}
 .visual:before,.visual:after{content:"";position:absolute;border:1px solid #ffffff75;border-radius:50%;width:160px;height:160px;left:-65px;top:-90px}
 .visual:after{left:auto;top:auto;right:-50px;bottom:-100px;width:200px;height:200px}
-.visual svg{width:86px;height:86px;color:#38665a;position:relative;z-index:1}
+.visual svg{width:86px;height:86px;color:var(--brand-secondary,#176E65);position:relative;z-index:1}
 .visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:2}
 .visual.warm{background:linear-gradient(135deg,#f1e0c5,#e5c594)}.visual.warm svg{color:#855c31}
 .visual.rose{background:linear-gradient(135deg,#efddd5,#d9b7a8)}.visual.rose svg{color:#86544a}
@@ -75,14 +81,15 @@ footer{border-top:1px solid var(--line);padding-block:18px;color:var(--muted);fo
 @media(max-width:480px){
  .top-inner{min-height:54px}.brand b{font-size:16px}.brand small{font-size:9px}.mark{width:30px;height:30px}
  .hero-inner{min-height:170px}.hero-art{opacity:.55;width:135px;left:-20px}.hero-copy{max-width:85%}
+ .business-mark{width:46px;height:46px;border-radius:15px}.business-mark svg{width:24px;height:24px}.business-title{gap:10px}
  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.visual{height:93px}.visual svg{width:60px;height:60px}
  .card{border-radius:15px}.card-body{padding:10px;gap:6px}.card h3{font-size:16px}.price{font-size:15px}
  .controls .primary{font-size:13px;padding:9px}.qty-input{width:100%}.search{flex:1 1 100%}
 }
 /* Brand roles: cards, controls and borders, selection, page background. */
-:root{--brand-primary:#0EA5E9;--brand-secondary:#176E65;--brand-accent:#D6AB67;
- --surface:var(--brand-primary);
- --line:var(--brand-secondary);--ink:#000;--muted:#333;--teal:var(--brand-secondary);
+:root{--brand-primary:#0EA5E9;--brand-secondary:#176E65;--brand-accent:#D6AB67;--brand-background:#F1F5F9;
+ --surface:color-mix(in srgb,var(--brand-primary) 8%,var(--brand-background));
+ --line:color-mix(in srgb,var(--brand-secondary) 35%,var(--brand-background));--ink:#17202a;--muted:#475569;--teal:var(--brand-secondary);
  --gold:var(--brand-accent);--on-secondary:#fff;--on-accent:#000;--on-primary:#000}
 .top,.hero{background:var(--brand-primary)!important;color:var(--on-primary)}
 .hero-copy p,.brand small,.location,.eyebrow,.mark{color:var(--on-primary)}
@@ -91,11 +98,11 @@ footer{border-top:1px solid var(--line);padding-block:18px;color:var(--muted);fo
 .tabs button.active,.tabs button:hover,.primary:hover:not(:disabled),.mobile-cart:hover{
  background:var(--brand-accent);color:var(--on-accent);border-color:var(--brand-accent)}
 .card:hover,.card:focus-within{border-color:var(--brand-accent)}
-.price,.tag,.count,#message{color:var(--ink)}
-.tag,.count,.close-cart{background:color-mix(in srgb,var(--brand-accent) 25%,white)}
+.price,.tag,.count,#message{color:var(--brand-secondary)}
+.tag,.count,.close-cart{background:color-mix(in srgb,var(--brand-accent) 25%,var(--brand-background))}
 select,.qty-input,.search{background:white;color:#000}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline-color:var(--brand-accent)}
-body{color:var(--page-ink,#000)}
+body{background:var(--brand-background);color:var(--page-ink,#000)}
 .card,.cart-panel,.search,.tabs button:not(.active){color:var(--ink)}
 </style>
 </head>
@@ -105,13 +112,13 @@ body{color:var(--page-ink,#000)}
  <span class="location" id="location">المنيو الإلكتروني</span>
 </div></div>
 <div class="hero"><div class="shell hero-inner">
- <div class="hero-copy"><span class="eyebrow">قائمة الضيافة</span><h1 id="business">المنيو الإلكتروني</h1><p id="table">جاري تحميل القائمة…</p></div>
+ <div class="hero-copy"><span class="eyebrow">قائمة الضيافة</span><div class="business-title"><span class="business-mark" id="activity-logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 4l9 6.5M5.5 9.5V20h13V9.5M9 20v-6h6v6"/></svg></span><h1 id="business">المنيو الإلكتروني</h1></div><p id="table">جاري تحميل القائمة…</p></div>
  <svg class="hero-art" viewBox="0 0 340 250" fill="none" aria-hidden="true">
-  <circle cx="157" cy="125" r="104" stroke="#d6ab67" stroke-width="1.2" opacity=".5"/>
-  <circle cx="157" cy="125" r="86" stroke="#d6ab67" stroke-width="1.5"/>
-  <circle cx="157" cy="125" r="65" stroke="#d6ab67" stroke-width="1" opacity=".7"/>
-  <path d="M120 109h64v20c0 23-14 37-32 37s-32-14-32-37z M184 115h9c20 0 20 27 0 27h-12 M114 173h77 M138 100c-12-13 12-15 0-29 M156 100c-12-13 12-15 0-29 M173 100c-12-13 12-15 0-29" stroke="#f2d5a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M46 70v43m-9-43v28q9 15 18 0V70m-9 43v70 M267 65q-15 35-9 59h9v61m0-120v59" stroke="#d6ab67" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="157" cy="125" r="104" stroke="var(--brand-accent,#d6ab67)" stroke-width="1.2" opacity=".5"/>
+  <circle cx="157" cy="125" r="86" stroke="var(--brand-accent,#d6ab67)" stroke-width="1.5"/>
+  <circle cx="157" cy="125" r="65" stroke="var(--brand-accent,#d6ab67)" stroke-width="1" opacity=".7"/>
+  <path d="M120 109h64v20c0 23-14 37-32 37s-32-14-32-37z M184 115h9c20 0 20 27 0 27h-12 M114 173h77 M138 100c-12-13 12-15 0-29 M156 100c-12-13 12-15 0-29 M173 100c-12-13 12-15 0-29" stroke="var(--brand-background,#f1f5f9)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 70v43m-9-43v28q9 15 18 0V70m-9 43v70 M267 65q-15 35-9 59h9v61m0-120v59" stroke="var(--brand-accent,#d6ab67)" stroke-width="2.5" stroke-linecap="round"/>
  </svg>
 </div></div>
 <main class="shell workspace">
@@ -239,9 +246,10 @@ el('send').onclick=async()=>{
        .toString(16).padStart(2,'0')).join('');
    }
    const background=blend('#ffffff',b.background,b.background_opacity??100);
-   const primary=blend(background,b.primary,b.primary_opacity??14);
-   const secondary=blend(primary,b.secondary,b.secondary_opacity??100);
-   const accent=blend(primary,b.accent,b.accent_opacity??100);
+   const primary=b.primary;
+   const surface=blend(background,primary,b.primary_opacity??14);
+   const secondary=blend(surface,b.secondary,b.secondary_opacity??100);
+   const accent=blend(surface,b.accent,b.accent_opacity??100);
    root.setProperty('--brand-secondary',secondary);root.setProperty('--brand-accent',accent);
     function ink(hex){
       const rgb=hex.slice(1).match(/../g).map(x=>parseInt(x,16)/255)
@@ -252,10 +260,14 @@ el('send').onclick=async()=>{
     root.setProperty('--on-accent',ink(accent));root.setProperty('--page-ink',ink(background));
     root.setProperty('--teal',secondary);root.setProperty('--gold',accent);
    root.setProperty('--paper',background);
-   root.setProperty('--brand-primary',primary);
-   if(b.logo){const mark=document.querySelector('.mark');const img=document.createElement('img');
+   root.setProperty('--brand-primary',primary);root.setProperty('--brand-background',background);
+   root.setProperty('--surface',surface);
+   root.setProperty('--line',secondary);
+   root.setProperty('--ink',ink(background));
+   root.setProperty('--muted',blend(background,ink(background),68));
+   if(b.logo){const mark=document.querySelector('#activity-logo');const img=document.createElement('img');
      img.src='data:image/'+(b.logo.startsWith('/9j/')?'jpeg':'png')+';base64,'+b.logo;
-     img.alt='';img.style.cssText='width:100%;height:100%;object-fit:contain';mark.replaceChildren(img);}
+     img.alt=data.business_name;img.style.cssText='width:100%;height:100%;object-fit:contain';mark.replaceChildren(img);}
  }
  el('business').textContent=data.business_name;el('location').textContent=data.table_name||'المنيو العام';
  el('table').textContent=data.table_id?'أهلاً بك، اطلب من طاولتك مباشرة.':'للطلب امسح رمز الطاولة أو الجهاز.';

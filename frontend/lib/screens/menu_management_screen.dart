@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 import '../core/app_theme.dart';
 import '../services/api_service.dart';
 import '../services/permissions_service.dart';
+import '../services/system_settings_service.dart';
+import '../widgets/branding_editor.dart';
+import '../widgets/moon_pos_brand.dart';
 
 class MenuManagementScreen extends StatefulWidget {
   const MenuManagementScreen({super.key});
@@ -184,37 +187,69 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
         ])),
       ]), hue: color);
 
-  Widget _header() => Container(
+  Widget _header() {
+    final headerInk = AppColors.onButton;
+    return Container(
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(24),
-      gradient: const LinearGradient(
+      gradient: LinearGradient(
         begin: Alignment.topRight, end: Alignment.bottomLeft,
-        colors: [Color(0xff152e35), Color(0xff286158)],
+        colors: [AppColors.secondary, AppColors.primarySolid],
       ),
+      boxShadow: [BoxShadow(color: AppColors.secondary.withOpacity(.2), blurRadius: 22, offset: const Offset(0, 8))],
     ),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Row(children: [
-        Container(
-          padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(color: Colors.white.withOpacity(.12), borderRadius: BorderRadius.circular(15)),
-          child: const Icon(Icons.menu_book_rounded, color: Color(0xfff0ce91), size: 28),
+    child: Stack(children: [
+      PositionedDirectional(
+        end: -32,
+        top: -55,
+        child: Container(
+          width: 170,
+          height: 170,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.accent.withOpacity(.24), width: 2),
+          ),
         ),
-        const SizedBox(width: 12),
-        const Expanded(child: Text('إدارة المنيو الإلكتروني',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 23))),
+      ),
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Expanded(child: Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            MoonPosBrand(size: 34, foregroundColor: headerInk),
+            Container(width: 1, height: 34, color: Colors.white38),
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(.15),
+                borderRadius: BorderRadius.circular(13),
+                border: Border.all(color: AppColors.accent.withOpacity(.65)),
+              ),
+              alignment: Alignment.center,
+              child: const BusinessLogo(size: 28),
+            ),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(SystemSettingsService.businessName,
+                style: TextStyle(color: headerInk, fontWeight: FontWeight.bold, fontSize: 18)),
+              Text('إدارة المنيو الإلكتروني',
+                style: TextStyle(color: headerInk.withOpacity(.72), fontSize: 13)),
+            ]),
+          ],
+        )),
         IconButton(tooltip: 'تحديث البيانات', onPressed: busy ? null : _refresh,
-          icon: const Icon(Icons.refresh, color: Colors.white)),
+          icon: Icon(Icons.refresh, color: headerInk)),
       ]),
       const SizedBox(height: 10),
-      const Text('Moon POS · Moon Platform',
-          textDirection: TextDirection.ltr,
-          style: TextStyle(color: Color(0xffe5c68f), fontWeight: FontWeight.w600)),
-      const SizedBox(height: 5),
-      const Text('تابع طلبات الزبائن وأدر الأصناف وروابط الطاولات من مكان واحد.',
-          style: TextStyle(color: Color(0xffd6e5de), height: 1.5)),
+      Text('تابع طلبات الزبائن وأدر الأصناف وروابط الطاولات من مكان واحد.',
+          style: TextStyle(color: headerInk.withOpacity(.72), height: 1.5)),
+    ]),
     ]),
   );
+  }
 
   Widget _orderCard(dynamic order) {
     final items = order['items'] as List;
