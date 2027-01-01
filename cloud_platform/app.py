@@ -17,6 +17,7 @@ from cloud_platform.database import create_database_engine
 USERNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{1,78}[a-z0-9])?\Z")
 STORE_SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?\Z")
 EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+\Z")
+PHONE_RE = re.compile(r"\+?[0-9]{6,20}\Z")
 RESERVED_USERNAMES = {"admin", "api", "dashboard", "downloads", "login", "logout", "menu", "signup"}
 
 PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -110,41 +111,64 @@ def create_app(test_config=None):
                 WHERE m.user_id = :user_id ORDER BY a.id LIMIT 1"""), {"user_id": user_id}).mappings().first()
         return dict(row) if row else None
 
-    def valid_account_fields(username, display_name, email, password):
+    def valid_account_fields(username, display_name, contact_name, email, phone, password):
         username = username.strip().lower()
         display_name = display_name.strip()
+        contact_name = contact_name.strip()
         email = email.strip().lower()
+        phone = re.sub(r"[\s()-]", "", phone.strip())
         if len(username) < 3 or not USERNAME_RE.fullmatch(username) or username in RESERVED_USERNAMES:
             raise ValueError("اسم الحساب بالرابط يجب أن يكون إنجليزياً من 3 إلى 80 حرفاً، وغير محجوز.")
         if not display_name or len(display_name) > 160:
             raise ValueError("أدخل اسم الحساب بطول لا يتجاوز 160 حرفاً.")
-        if not EMAIL_RE.fullmatch(email) or len(email) > 254:
+        if not contact_name or len(contact_name) > 160:
+            raise ValueError("أدخل اسم الزبون بطول لا يتجاوز 160 حرفاً.")
+        if email and (not EMAIL_RE.fullmatch(email) or len(email) > 254):
             raise ValueError("البريد الإلكتروني غير صالح.")
+        if phone and not PHONE_RE.fullmatch(phone):
+            raise ValueError("رقم الهاتف غير صالح. استخدم أرقاماً مع رمز الدولة اختيارياً.")
+        if not email and not phone:
+            raise ValueError("أدخل البريد الإلكتروني أو رقم الهاتف على الأقل.")
         if not isinstance(password, str) or len(password) < 12 or len(password) > 256:
             raise ValueError("كلمة المرور يجب أن تكون بين 12 و256 حرفاً.")
-        return username, display_name, email, password
+        return username, display_name, contact_name, email or None, phone or None, password
 
-    def create_account(connection, username, display_name, email, password):
-        username, display_name, email, password = valid_account_fields(username, display_name, email, password)
-        existing_user = connection.execute(text(
-            "SELECT id FROM cloud_users WHERE email_key = :email"
-        ), {"email": email}).first()
+    def create_account(connection, username, display_name, contact_name, email, phone,
+                       address, notes, requested_plan, password):
+        username, display_name, contact_name, email, phone, password = valid_account_fields(
+            username, display_name, contact_name, email, phone, password)
+        existing_user = connection.execute(text("""SELECT id FROM cloud_users
+            WHERE username_key=:username OR (:email IS NOT NULL AND email_key=:email)
+            OR (:phone IS NOT NULL AND phone_key=:phone)"""),
+            {"username": username, "email": email, "phone": phone}).first()
         if existing_user:
-            raise ValueError("هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم بريداً آخر.")
+            raise ValueError("اسم المستخدم أو البريد أو الهاتف مسجل مسبقاً.")
         result = connection.execute(text("""INSERT INTO cloud_accounts
-            (username, username_key, display_name, status) VALUES (:username, :username_key, :display_name, 'active')"""),
-            {"username": username, "username_key": username, "display_name": display_name})
+            (username, username_key, display_name, contact_name, email, phone, address, notes, requested_plan, status)
+            VALUES (:username, :username_key, :display_name, :contact_name, :email, :phone,
+                    :address, :notes, :requested_plan, 'active')"""),
+            {"username": username, "username_key": username, "display_name": display_name,
+             "contact_name": contact_name, "email": email, "phone": phone,
+             "address": address.strip()[:500], "notes": notes.strip()[:1000],
+             "requested_plan": requested_plan})
         account_id = result.lastrowid
         user_result = connection.execute(text("""INSERT INTO cloud_users
-            (email, email_key, display_name, password_hash, status)
-            VALUES (:email, :email_key, :display_name, :password_hash, 'active')"""),
-            {"email": email, "email_key": email, "display_name": display_name,
+            (username, username_key, email, email_key, phone, phone_key, display_name, password_hash, status)
+            VALUES (:username, :username_key, :email, :email, :phone, :phone, :display_name, :password_hash, 'active')"""),
+            {"username": username, "username_key": username, "email": email, "phone": phone,
+             "display_name": contact_name,
              "password_hash": generate_password_hash(password)})
         user_id = user_result.lastrowid
         connection.execute(text("""INSERT INTO cloud_account_memberships
             (account_id, user_id, role) VALUES (:account_id, :user_id, 'owner')"""),
             {"account_id": account_id, "user_id": user_id})
         return account_id, user_id
+
+    def requested_plan(value):
+        value = value.strip().lower()
+        if value not in {"unassigned", "trial", "basic", "pro"}:
+            raise ValueError("اختيار الباقة غير صالح.")
+        return value
 
     @app.get("/health/live")
     def live():
@@ -173,17 +197,25 @@ def create_app(test_config=None):
             return page("إنشاء حساب", """<section class="card"><h1>إنشاء حساب زبون</h1>
             <p class="muted">بعد إنشاء الحساب، أضف متاجرك واطلب تفعيل كل متجر.</p>
             <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-            <div class="field"><label>اسم الحساب في الرابط</label><input name="username" required maxlength="80" placeholder="مثال: moon-cafe"></div>
-            <div class="field"><label>اسم صاحب الحساب أو النشاط</label><input name="display_name" required maxlength="160"></div>
-            <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" required maxlength="254" autocomplete="email"></div>
+            <div class="field"><label>اسم المستخدم في الرابط</label><input name="username" required minlength="3" maxlength="80" placeholder="مثال: lithjasim"></div>
+            <div class="field"><label>اسم الحساب أو النشاط</label><input name="display_name" required maxlength="160"></div>
+            <div class="field"><label>اسم الزبون الكامل</label><input name="contact_name" required maxlength="160"></div>
+            <div class="field"><label>البريد الإلكتروني (اختياري إذا أُدخل الهاتف)</label><input type="email" name="email" maxlength="254" autocomplete="email"></div>
+            <div class="field"><label>رقم الهاتف (اختياري إذا أُدخل البريد)</label><input type="tel" name="phone" maxlength="32" autocomplete="tel"></div>
+            <div class="field"><label>العنوان</label><input name="address" maxlength="500"></div>
+            <div class="field"><label>ملاحظات</label><textarea name="notes" maxlength="1000"></textarea></div>
+            <div class="field"><label>الباقة المطلوبة</label><select name="requested_plan"><option value="unassigned">غير محددة</option><option value="trial">تجريبية</option><option value="basic">أساسية</option><option value="pro">احترافية</option></select></div>
             <div class="field"><label>كلمة المرور (12 حرفاً على الأقل)</label><input type="password" name="password" required minlength="12" autocomplete="new-password"></div>
             <button>إنشاء الحساب</button></form></section>""")
         try:
-            username, display_name, email, password = valid_account_fields(
+            username, display_name, contact_name, email, phone, password = valid_account_fields(
                 request.form.get("username", ""), request.form.get("display_name", ""),
-                request.form.get("email", ""), request.form.get("password", ""))
+                request.form.get("contact_name", ""), request.form.get("email", ""),
+                request.form.get("phone", ""), request.form.get("password", ""))
             with engine.begin() as connection:
-                account_id, user_id = create_account(connection, username, display_name, email, password)
+                account_id, user_id = create_account(connection, username, display_name, contact_name,
+                    email, phone, request.form.get("address", ""), request.form.get("notes", ""),
+                    requested_plan(request.form.get("requested_plan", "unassigned")), password)
         except ValueError as error:
             return page("إنشاء حساب", """<section class="card"><h1>تعذر إنشاء الحساب</h1><p>{{ error }}</p><a href="{{ url_for('signup') }}">رجوع</a></section>""", error=str(error)), 400
         except IntegrityError:
@@ -199,14 +231,16 @@ def create_app(test_config=None):
         if request.method == "GET":
             return page("تسجيل الدخول", """<section class="card"><h1>تسجيل الدخول</h1>
             <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-            <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" required autocomplete="email"></div>
+            <div class="field"><label>اسم المستخدم أو البريد أو الهاتف</label><input name="login" required autocomplete="username"></div>
             <div class="field"><label>كلمة المرور</label><input type="password" name="password" required autocomplete="current-password"></div>
             <button>دخول</button></form></section>""")
-        email = request.form.get("email", "").strip().lower()
+        login_key = request.form.get("login", "").strip().lower()
+        login_key = re.sub(r"[\s()-]", "", login_key) if "@" not in login_key else login_key
         password = request.form.get("password", "")
         with engine.connect() as connection:
             row = connection.execute(text("""SELECT id, password_hash FROM cloud_users
-                WHERE email_key = :email AND status = 'active'"""), {"email": email}).mappings().first()
+                WHERE (username_key=:login OR email_key=:login OR phone_key=:login) AND status = 'active'"""),
+                {"login": login_key}).mappings().first()
         if not row or not check_password_hash(row["password_hash"], password):
             return page("تسجيل الدخول", """<section class="card"><h1>تعذر تسجيل الدخول</h1>
             <p>تحقق من البريد وكلمة المرور.</p><a href="{{ url_for('login') }}">المحاولة مرة ثانية</a></section>""", "بيانات الدخول غير صحيحة."), 401
@@ -286,9 +320,12 @@ def create_app(test_config=None):
                     return "المتجر غير موجود.", 404
                 if store.status == "active":
                     return redirect(url_for("dashboard"))
+                plan = connection.execute(text(
+                    "SELECT requested_plan FROM cloud_accounts WHERE id=:account_id"
+                ), {"account_id": account["id"]}).scalar_one()
                 connection.execute(text("""INSERT INTO cloud_activation_requests
                     (store_id, status, requested_plan, note) VALUES (:store_id, 'requested', :plan, :note)"""),
-                    {"store_id": store_id, "plan": "standard", "note": ""})
+                    {"store_id": store_id, "plan": plan, "note": ""})
                 connection.execute(text("UPDATE cloud_stores SET status='requested' WHERE id=:id"), {"id": store_id})
         except IntegrityError:
             return redirect(url_for("dashboard"))
@@ -318,14 +355,16 @@ def create_app(test_config=None):
         password = request.form.get("password", "")
         if not hmac.compare_digest(bootstrap_token, supplied):
             return "مفتاح التهيئة غير صحيح.", 403
-        if not EMAIL_RE.fullmatch(email) or len(name) < 1 or len(name) > 120 or len(password) < 12 or len(password) > 256:
+        if not EMAIL_RE.fullmatch(email) or len(name) < 1 or len(name) > 160 or len(password) < 12 or len(password) > 256:
             return "تحقق من البريد والاسم وكلمة المرور.", 400
         try:
             with engine.begin() as connection:
+                admin_username = "moon-admin-" + secrets.token_hex(8)
                 user_result = connection.execute(text("""INSERT INTO cloud_users
-                    (email,email_key,display_name,password_hash,status)
-                    VALUES (:email,:email_key,:name,:password_hash,'active')"""),
-                    {"email": email, "email_key": email, "name": name,
+                    (username,username_key,email,email_key,display_name,password_hash,status)
+                    VALUES (:username,:username_key,:email,:email,:name,:password_hash,'active')"""),
+                    {"username": admin_username, "username_key": admin_username,
+                     "email": email, "name": name,
                      "password_hash": generate_password_hash(password)})
                 user_id = user_result.lastrowid
                 connection.execute(text("INSERT INTO cloud_platform_admins (user_id) VALUES (:user_id)"),
@@ -346,21 +385,27 @@ def create_app(test_config=None):
             return "هذه الصفحة لأدمن المنصة فقط.", 403
         with engine.connect() as connection:
             accounts = [dict(row) for row in connection.execute(text("""SELECT a.id,a.username,a.display_name,
+                a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan,
                 COUNT(s.id) AS store_count FROM cloud_accounts a LEFT JOIN cloud_stores s ON s.account_id=a.id
-                GROUP BY a.id,a.username,a.display_name ORDER BY a.id DESC"""))]
+                GROUP BY a.id,a.username,a.display_name,a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan
+                ORDER BY a.id DESC"""))]
             requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
                 r.created_at,s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
                 JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
                 WHERE r.status IN ('requested','under_review') ORDER BY r.id"""))]
         return page("إدارة المنصة", """<section class="card"><h1>إدارة Moon POS</h1>
-        <p class="muted">الحسابات والمتاجر وطلبات التفعيل.</p><h2>إنشاء حساب ومتجر لزبون</h2>
+        <p class="muted">إنشاء حسابات الزبائن بصورة مستقلة عن متاجرهم. تُضاف المتاجر لاحقاً من صفحة الحساب.</p><h2>إنشاء حساب زبون</h2>
         <form method="post" action="{{ url_for('admin_create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
         <div class="grid"><div class="field"><label>اسم الحساب بالرابط</label><input name="username" required></div>
         <div class="field"><label>اسم الحساب</label><input name="display_name" required></div>
-        <div class="field"><label>بريد المالك</label><input type="email" name="email" required></div>
-        <div class="field"><label>كلمة مرور أولية للمالك</label><input type="password" name="password" minlength="12" required></div>
-        <div class="field"><label>اسم المتجر</label><input name="store_name" required></div>
-        <div class="field"><label>معرّف المتجر</label><input name="store_slug" required></div></div><button>إنشاء الحساب والمتجر</button></form></section>
+        <div class="field"><label>اسم الزبون الكامل</label><input name="contact_name" required maxlength="160"></div>
+        <div class="field"><label>البريد الإلكتروني (اختياري)</label><input type="email" name="email" maxlength="254"></div>
+        <div class="field"><label>رقم الهاتف (اختياري)</label><input type="tel" name="phone" maxlength="32"></div>
+        <div class="field"><label>العنوان</label><input name="address" maxlength="500"></div>
+        <div class="field"><label>ملاحظات</label><textarea name="notes" maxlength="1000"></textarea></div>
+        <div class="field"><label>الباقة المطلوبة</label><select name="requested_plan"><option value="unassigned">غير محددة</option><option value="trial">تجريبية</option><option value="basic">أساسية</option><option value="pro">احترافية</option></select></div>
+        <div class="field"><label>كلمة مرور أولية للمالك</label><input type="password" name="password" minlength="12" required></div></div>
+        <p class="muted">أدخل البريد أو الهاتف على الأقل. اختيار الباقة لا يفعّل اشتراكاً بحد ذاته؛ التحقق برمز OTP سيضاف بمرحلة لاحقة.</p><button>إنشاء حساب الزبون</button></form></section>
         <section class="card"><h2>طلبات التفعيل</h2>{% if requests_rows %}{% for item in requests_rows %}
         <div class="row"><strong>{{ item.store_name }}</strong> — {{ item.username }}/{{ item.slug }}
         <span class="pill">{{ item.status }}</span><div class="actions"><form method="post" action="{{ url_for('review_activation', request_id=item.id, decision='approve') }}">
@@ -368,8 +413,11 @@ def create_app(test_config=None):
         <form method="post" action="{{ url_for('review_activation', request_id=item.id, decision='reject') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">رفض الطلب</button></form></div></div>{% endfor %}
         {% else %}<p class="muted">ماكو طلبات تفعيل معلقة.</p>{% endif %}</section>
-        <section class="card"><h2>الحسابات والمتاجر</h2>{% for account in accounts %}<div class="row"><strong>{{ account.display_name }}</strong>
-        <span class="pill">/{{ account.username }}</span> — {{ account.store_count }} متجر</div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
+        <section class="card"><h2>الحسابات والزبائن والمتاجر</h2>{% for account in accounts %}<div class="row"><strong>{{ account.display_name }}</strong>
+        <span class="pill">/{{ account.username }}</span> — {{ account.store_count }} متجر
+        <p class="muted">الزبون: {{ account.contact_name }} · البريد: {{ account.email or 'غير مسجل' }} · الهاتف: {{ account.phone or 'غير مسجل' }}</p>
+        <p class="muted">العنوان: {{ account.address or 'غير مسجل' }} · الباقة المطلوبة: {{ account.requested_plan }}</p>
+        {% if account.notes %}<p class="muted">ملاحظات: {{ account.notes }}</p>{% endif %}</div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
                     accounts=accounts, requests_rows=requests_rows)
 
     @app.post("/admin/accounts")
@@ -379,17 +427,12 @@ def create_app(test_config=None):
             return "هذه العملية لأدمن المنصة فقط.", 403
         try:
             with engine.begin() as connection:
-                account_id, _ = create_account(connection, request.form.get("username", ""),
-                    request.form.get("display_name", ""), request.form.get("email", ""),
+                create_account(connection, request.form.get("username", ""),
+                    request.form.get("display_name", ""), request.form.get("contact_name", ""),
+                    request.form.get("email", ""), request.form.get("phone", ""),
+                    request.form.get("address", ""), request.form.get("notes", ""),
+                    requested_plan(request.form.get("requested_plan", "unassigned")),
                     request.form.get("password", ""))
-                slug = request.form.get("store_slug", "").strip().lower()
-                store_name = request.form.get("store_name", "").strip()
-                if not STORE_SLUG_RE.fullmatch(slug) or not store_name or len(store_name) > 160:
-                    raise ValueError("معرّف المتجر أو اسمه غير صالح.")
-                connection.execute(text("""INSERT INTO cloud_stores
-                    (account_id,slug,slug_key,display_name,status)
-                    VALUES (:account_id,:slug,:slug_key,:name,'pending')"""),
-                    {"account_id": account_id, "slug": slug, "slug_key": slug, "name": store_name})
         except (IntegrityError, ValueError) as error:
             return page("إنشاء حساب", """<section class="card"><h1>تعذر إنشاء الحساب</h1><p>{{ reason }}</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>""",
                         reason=str(error)), 400

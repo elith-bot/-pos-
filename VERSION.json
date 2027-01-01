@@ -1,6 +1,6 @@
 {
-  "version": "1.55.0",
-  "step": 99,
-  "slug": "account-store-portal",
-  "description_ar": "إضافة بوابة الحسابات والمتاجر وطلبات التفعيل السحابية"
+  "version": "1.56.0",
+  "step": 100,
+  "slug": "separate-customer-accounts",
+  "description_ar": "فصل حسابات الزبائن عن المتاجر وإضافة ملف اتصال للزبون"
 }
