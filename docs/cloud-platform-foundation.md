@@ -1,57 +1,57 @@
-# Moon POS cloud platform foundation
+# أساس منصة Moon POS السحابية
 
-## Product shape
+## شكل المنصة
 
-Moon POS will serve multiple customer accounts. An account can own several stores, but each store has its own cashier context and URL. A cashier URL opens exactly one store; it never combines products, orders, staff, or reports from another store.
+تخدم Moon POS عدة حسابات للزبائن. يگدر الحساب الواحد يملك عدة متاجر، لكن كل متجر إله سياق ورابط كاشير خاص بيه. رابط الكاشير يفتح متجر واحد فقط، وما يجمع منتجات أو طلبات أو موظفين أو تقارير من متجر ثاني.
 
-Use routes shaped like `/<account-username>/<store-slug>/pos` and `/<account-username>/<store-slug>/menu`. Account usernames are globally unique. Store slugs are unique within an account, so two different accounts may use the same store slug. Reserve platform routes such as `/admin`, `/signup`, `/login`, `/dashboard`, and `/downloads`.
+تكون الروابط بهذا الشكل: `/<اسم-حساب-الزبون>/<معرّف-المتجر>/pos` للكاشير و`/<اسم-حساب-الزبون>/<معرّف-المتجر>/menu` للمنيو. اسم الحساب فريد على مستوى المنصة، ومعرّف المتجر فريد داخل حساب صاحبه؛ لذلك ممكن حسابين مختلفين يستخدمون معرّف المتجر نفسه. نحجز مسارات المنصة مثل `/admin` و`/signup` و`/login` و`/dashboard` و`/downloads`.
 
-Printed QR links should remain valid after a store display-name change. Keep the account username and store slug stable after publishing; if either must change, preserve an old-route alias and redirect it to the current store URL.
+لازم تبقى روابط QR المطبوعة صالحة إذا تغير اسم العرض للمتجر. نخلي اسم الحساب ومعرّف المتجر ثابتين بعد نشر الرابط. وإذا احتجنا نغير واحد منهم، نحتفظ بالرابط القديم كاسم بديل ونحوّله للرابط الحالي.
 
-## Applications and trust boundaries
+## التطبيقات وحدود الصلاحيات
 
-- **Moon Admin** is the private platform operator console. It manages customer accounts, stores, activation requests, subscription state, and releases.
-- **Customer portal** lets a customer register, manage their account and stores, and submit activation or plan requests. A new store stays unavailable to public ordering until its owner enables it and any required approval is complete.
-- **Store cashier and menu** resolve one store from the URL, then serve only that store's catalog, staff, sales, tables, settings, and orders.
-- Platform administrators and store employees are separate identities and permission sets. A store owner can administer only stores belonging to their account. Employee roles remain scoped to one store.
+- **Moon Admin** لوحة خاصة بإدارة المنصة. منها ندير حسابات الزبائن ومتاجرهم وطلبات التفعيل والاشتراكات والإصدارات.
+- **بوابة الزبون** تتيح للزبون إنشاء حساب وإدارته وإنشاء متاجره وإرسال طلبات التفعيل أو الباقات. يبقى المتجر الجديد غير متاح للطلبات العامة إلى أن يفعّله صاحبه وتكتمل أي موافقة مطلوبة.
+- **كاشير المتجر ومنيوه** يحددان المتجر من الرابط، وبعدها يعرضان كتالوج هذا المتجر وموظفيه ومبيعاته وطاولاته وإعداداته وطلباته فقط.
+- صلاحيات أدمن المنصة ومالك الحساب وموظفي المتجر منفصلة. مالك الحساب يدير متاجره فقط، وصلاحيات الموظفين تبقى ضمن متجر واحد.
 
-The cloud API must derive the account and store from an authenticated session and resolved route, then enforce that scope on every query and mutation. Client-supplied IDs alone are never authorization.
+لازم الـAPI السحابي يحدد الحساب والمتجر من جلسة المستخدم الموثّقة والرابط، ويتحقق من النطاق عند كل قراءة أو تعديل. ما نعتمد على المعرّفات التي يرسلها المتصفح وحدها لإثبات الصلاحية.
 
-## Data ownership
+## ملكية البيانات
 
-The cloud platform uses MySQL for accounts, stores, memberships, activation requests, subscription entitlements, and cloud-store business data. Add explicit foreign keys and unique constraints for account usernames, `(account_id, store_slug)`, memberships, and external request IDs.
+تستخدم المنصة السحابية MySQL لحسابات الزبائن ومتاجرهم وعضوياتهم وطلبات التفعيل وحالة الاشتراك وبيانات المتاجر السحابية. نضيف مفاتيح خارجية وقيود فريدة لأسماء الحسابات، ولزوج `(account_id, store_slug)`، ولعضويات المستخدمين، ولمعرّفات الطلبات الخارجية.
 
-The installed Windows cashier keeps its local SQLite database and continues to work offline. Do not point a local installation at the cloud MySQL database. The cloud cashier is one store per URL and one store per server-side context.
+تحتفظ نسخة Windows المثبّتة بقاعدة SQLite المحلية وتستمر بالعمل دون إنترنت. ما نربط نسخة محلية مباشرة بقاعدة MySQL السحابية. كاشير السحابة يعرض متجراً واحداً لكل رابط ولكل سياق على الخادم.
 
-Keep the existing single-store SQLite application working while the cloud data model is introduced. The current startup schema setup includes handwritten `ALTER TABLE` statements and SQLite-specific assumptions, so cloud schema evolution needs versioned migrations and MySQL-specific compatibility review; setting `DATABASE_TYPE=mysql` on the existing application is not a safe multi-tenant deployment plan.
+نحافظ على عمل تطبيق SQLite الحالي لمتجر واحد أثناء إضافة نموذج السحابة. تهيئة قاعدة البيانات الحالية تحتوي أوامر `ALTER TABLE` مكتوبة يدوياً وافتراضات خاصة بـSQLite؛ لذلك نحتاج ترحيلات قاعدة بيانات مرقّمة ومراجعة توافقها مع MySQL. مجرد ضبط `DATABASE_TYPE=mysql` في التطبيق الحالي ما يكفي لنشر آمن متعدد المتاجر.
 
-## Offline and branch synchronization
+## المزامنة عند انقطاع الإنترنت وربط الفروع
 
-Treat a cloud store as the root of its terminal tree. Each local cashier/branch has a stable terminal ID and an explicit parent terminal. A customer may connect multiple terminals to that store, but a terminal cannot sync across stores.
+نعتبر متجر السحابة جذر شجرة أجهزة الكاشير. لكل كاشير أو فرع محلي معرّف جهاز ثابت وأب محدد. يگدر الزبون يربط عدة أجهزة بالمتجر نفسه، لكن الجهاز ما يزامن بيانات متجر ثاني.
 
-Use an authenticated, durable change outbox for local-to-cloud writes. Every event needs a stable idempotency key, store ID, terminal ID, creation time, and schema version. Cloud acknowledgements allow safe retries after outages. Sales and payments are append-only facts; catalog and settings changes use version checks and an explicit conflict result. Define deletion/tombstone and retry behavior before enabling two-way sync. The existing snapshot replication can help bootstrap data, but it is not by itself the long-term conflict-safe sync protocol.
+نستخدم صندوق تغييرات محلي دائم لإرسال التعديلات إلى السحابة. كل تغيير يحتاج معرّف تكرار ثابتاً، ومعرّف المتجر والجهاز، ووقت الإنشاء، ورقم إصدار مخطط البيانات. ترسل السحابة إقراراً باستلام التغيير حتى تكون إعادة المحاولة بعد انقطاع الاتصال آمنة. المبيعات والمدفوعات حقائق لا تُستبدل؛ أما تغييرات الكتالوج والإعدادات فتستخدم أرقام إصدارات وتعيد نتيجة تعارض واضحة عند الحاجة. نحدد سلوك الحذف وإعادة المحاولة قبل تفعيل المزامنة بالاتجاهين. ممكن نستفيد من مزامنة اللقطات الحالية لتهيئة البيانات، لكنها وحدها ما تكفي كبروتوكول مزامنة دائم يحسم التعارضات بأمان.
 
-## Activation and subscriptions
+## التفعيل والاشتراكات
 
-Keep activation states explicit: requested, under review, approved, rejected, suspended, and expired. Entitlements determine which services a store can use. Offline Windows activations should continue to use signed, time-bounded credentials so a temporary network outage does not disable a licensed local cashier. Do not store signing keys in Git or in a public client.
+تكون حالات التفعيل واضحة: مقدّم، قيد المراجعة، مقبول، مرفوض، معلّق، ومنتهي. تحدد صلاحيات الاشتراك الخدمات المتاحة للمتجر. تستمر تفعيلات Windows المحلية باستخدام بيانات اعتماد موقّعة ومحددة المدة، حتى ما يتوقف الكاشير المحلي بسبب انقطاع مؤقت للإنترنت. ما نخزن مفاتيح التوقيع في Git أو داخل تطبيق عام للزبائن.
 
-## Railway deployment shape
+## النشر على Railway
 
-Start with a deployable application service and a private Railway MySQL service. Configure secrets and database connection values through Railway variables. Add a health endpoint and production WSGI command; the current repository Dockerfile installs Flutter and ends in `/bin/bash`, so it cannot serve production traffic as-is. Keep separate environments for development and production, and do not copy local customer databases into the cloud service.
+نبدأ بخدمة تطبيق قابلة للنشر وقاعدة MySQL خاصة على Railway. نخزن الأسرار وبيانات الاتصال بقاعدة البيانات ضمن متغيرات Railway. نضيف مساراً لفحص صحة التطبيق وأمر تشغيل WSGI للإنتاج؛ لأن Dockerfile الحالي يثبت Flutter وينتهي بتشغيل `/bin/bash`، وما يشغّل خدمة تستقبل الطلبات.
 
-Use Railway's temporary domain for initial smoke checks. Attach `moonpos.com` after DNS ownership and the production environment are verified. Database creation and deployment should happen only after the cloud service can start, its migrations are reviewed, and resource usage is visible.
+نستخدم نطاق Railway المؤقت للفحوص الأولية. نربط `moonpos.com` بعد التأكد من ملكية DNS وسلامة بيئة الإنتاج. ما ننشئ قاعدة بيانات أو ننشر خدمة قبل ما يصير التطبيق قابلاً للتشغيل، ونراجع ترحيلات MySQL، ونشوف استهلاك الموارد. ما ننسخ قواعد بيانات الزبائن المحلية إلى الخدمة السحابية.
 
-## Delivery sequence
+## مراحل التنفيذ
 
-1. Establish the cloud application entrypoint, environment configuration, health check, and versioned MySQL migrations without changing local SQLite behavior.
-2. Add platform accounts, login, account ownership, stores, and strict store-scoped API access.
-3. Add Moon Admin and the customer portal flows for creating accounts/stores and reviewing activation requests.
-4. Add subscription entitlements and connect store activation to existing offline license issuance.
-5. Serve one cashier and one public menu per store URL; preserve stable QR routes.
-6. Implement and validate durable offline/branch sync, then connect local terminals to their cloud store.
+1. تجهيز نقطة تشغيل للتطبيق السحابي وإعدادات البيئة وفحص الصحة وترحيلات MySQL المرقّمة، مع الحفاظ على سلوك SQLite المحلي.
+2. إضافة حسابات المنصة وتسجيل الدخول وملكية الحساب والمتاجر، وفرض نطاق المتجر على كل طلب API.
+3. إضافة Moon Admin وبوابة الزبون لإنشاء الحسابات والمتاجر ومراجعة طلبات التفعيل.
+4. إضافة صلاحيات الاشتراك وربط تفعيل المتجر بإصدار تراخيص العمل المحلي دون إنترنت.
+5. تقديم كاشير ومنيو عام لكل رابط متجر، والحفاظ على روابط QR الثابتة.
+6. تنفيذ المزامنة الدائمة بين السحابة والفروع والتحقق منها، ثم ربط أجهزة الكاشير المحلية بمتاجرها السحابية.
 
-## Decisions to confirm before production
+## قرارات قبل الإنتاج
 
-- Use Railway's generated domain for the first deployment; use `moonpos.com` when its DNS is available.
-- The first subscription release records plans and manual approval/renewal. Add payment processing only after selecting a provider and confirming the required workflow.
-- Keep account usernames and public store slugs stable once customers have shared their links; route aliases cover an approved rename.
+- نستخدم نطاق Railway المؤقت لأول نشر، ونستخدم `moonpos.com` بعد توفر إعداد DNS الصحيح.
+- أول إصدار للاشتراكات يسجل الباقات والموافقة والتجديد اليدوي. نضيف الدفع الإلكتروني بعد اختيار مزوّد وتحديد طريقة العمل المطلوبة.
+- نخلي أسماء حسابات الزبائن ومعرّفات المتاجر العامة ثابتة بعد مشاركة الروابط، ونستخدم أسماء بديلة للرابط إذا تمت الموافقة على تغييرها.
