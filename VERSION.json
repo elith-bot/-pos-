@@ -1,6 +1,6 @@
 {
-  "version": "1.47.3",
-  "step": 87,
-  "slug": "color-picker",
-  "description_ar": "منتقي الألوان والضغط على بطاقات المنتجات"
+  "version": "1.48.0",
+  "step": 88,
+  "slug": "menu-visibility",
+  "description_ar": "إدارة ظهور المنيو من تفاصيل المنتج"
 }

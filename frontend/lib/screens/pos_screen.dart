@@ -1,5 +1,6 @@
 import '../services/system_settings_service.dart';
 import '../widgets/product_recipe_editor.dart';
+import '../widgets/menu_visibility_tile.dart';
 
 import 'dart:convert';
 import 'dart:math';
@@ -2378,6 +2379,7 @@ class PosScreenState extends State<PosScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  MenuVisibilityTile(productId: product.id),
                   TextField(
                     controller: nameCtrl,
                     textInputAction: TextInputAction.next,

@@ -19,23 +19,21 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   final hidden = <int>{};
   bool enabled = true, games = false, busy = false;
   String? error;
-  String section = 'orders', search = '';
+  String section = 'orders';
   Timer? timer;
   bool get manage => appPermissions.has('menu.manage');
   bool get review => appPermissions.has('menu.orders');
   bool get dirty {
     final c = config;
     if (c == null) return false;
-    final saved = Set<int>.from(c['hidden_products'] as List);
     return enabled != c['enabled'] || games != c['games'] ||
-        origin.text.trim() != (c['public_origin'] ?? '') ||
-        saved.length != hidden.length || !saved.containsAll(hidden);
+        origin.text.trim() != (c['public_origin'] ?? '');
   }
 
   @override
   void initState() {
     super.initState();
-    if (!review) section = 'catalog';
+    if (!review) section = 'links';
     _load();
     if (review) timer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!busy) _refreshOrders();
@@ -83,8 +81,9 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   Future<void> _save() async {
     setState(() { busy = true; error = null; });
     try {
+      final latest = await ApiService.businessRequest('/api/menu/manage');
       await ApiService.businessRequest('/api/menu/manage', method: 'PUT', body: {
-        'enabled': enabled, 'games': games, 'hidden_products': hidden.toList(),
+        'enabled': enabled, 'games': games, 'hidden_products': latest['hidden_products'],
         'public_origin': origin.text.trim(),
       });
       await _load();
@@ -250,34 +249,6 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     ]), hue: AppColors.cardHues[(order['id'] as int) % AppColors.cardHues.length]);
   }
 
-  Widget _catalog() {
-    final products = (config?['products'] as List? ?? [])
-        .where((p) => (p['name'] as String).toLowerCase().contains(search)).toList();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.search), hintText: 'ابحث عن صنف',
-          border: OutlineInputBorder(),
-        ),
-        onChanged: (v) => setState(() => search = v.trim().toLowerCase()),
-      ),
-      const SizedBox(height: 12),
-      _surface(Column(children: [
-        if (products.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد أصناف مطابقة.')),
-        for (final p in products)
-          SwitchListTile(
-            title: Text(p['name'] as String),
-            subtitle: Text(hidden.contains(p['id']) ? 'مخفي من المنيو' : 'ظاهر للزبائن'),
-            value: !hidden.contains(p['id']),
-            onChanged: busy ? null : (v) => setState(() {
-              final id = p['id'] as int;
-              if (v) { hidden.remove(id); } else { hidden.add(id); }
-            }),
-          ),
-      ]), padding: const EdgeInsets.all(8)),
-    ]);
-  }
-
   Widget _links() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
     _surface(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('الرابط العام', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -319,7 +290,6 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     final sections = <(String, String, IconData)>[
       if (review) ('orders', 'الطلبات', Icons.receipt_long_outlined),
       if (manage) ...[
-        ('catalog', 'الأصناف', Icons.restaurant_menu),
         ('links', 'الروابط وQR', Icons.qr_code_2),
         ('settings', 'الإعدادات', Icons.tune),
       ],
@@ -349,7 +319,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
             for (final s in sections)
               Padding(padding: const EdgeInsets.only(left: 8), child: ChoiceChip(
                 avatar: Icon(s.$3, size: 18), label: Text(s.$2), selected: section == s.$1,
-                onSelected: (_) => setState(() { section = s.$1; search = ''; }),
+                onSelected: (_) => setState(() => section = s.$1),
               )),
           ])),
           const SizedBox(height: 12),
@@ -363,7 +333,6 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
             for (final order in orders) Padding(padding: const EdgeInsets.only(bottom: 12), child: _orderCard(order)),
           ],
           if (manage && config != null) ...[
-            if (section == 'catalog') _catalog(),
             if (section == 'links') _links(),
             if (section == 'settings') _settings(),
           ],
