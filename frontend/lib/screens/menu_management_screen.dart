@@ -146,7 +146,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
 
   void _qr(Map<String, dynamic> link) {
     showDialog<void>(context: context, builder: (ctx) => AlertDialog(
-      title: Text(link['name'] as String),
+      title: Text('${link['name']} · QR ${link['table_number']}'),
       scrollable: true,
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         Image.memory(base64Decode(link['qr'] as String), width: 230, height: 230,
@@ -155,6 +155,29 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
         SelectableText(link['url'] as String, textDirection: TextDirection.ltr),
       ]),
       actions: [
+        FilledButton.tonalIcon(
+          onPressed: () async {
+            try {
+              final number = link['table_number'];
+              final saved = await ApiService.savePngExport(
+                base64Decode(link['qr'] as String),
+                'pos-qr-table-$number.png',
+              );
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text('تم حفظ QR الطاولة $number كصورة في ${saved['folder']}'),
+              ));
+            } catch (error) {
+              if (ctx.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('تعذر حفظ صورة QR: $error')),
+                );
+              }
+            }
+          },
+          icon: const Icon(Icons.download_outlined),
+          label: const Text('تصدير كصورة'),
+        ),
         TextButton.icon(onPressed: () => _copy(link['url'] as String),
             icon: const Icon(Icons.copy), label: const Text('نسخ الرابط')),
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),

@@ -295,6 +295,8 @@ class PosScreenState extends State<PosScreen> {
 
   bool _isLoading = true;
   String _searchQuery = '';
+  String _selectedProductCategory = 'الكل';
+  List<String> _productCategories = const ['الكل'];
   double? _minPrice;
   double? _maxPrice;
   int? _minStock;
@@ -1465,15 +1467,28 @@ class PosScreenState extends State<PosScreen> {
   Future<void> _loadProducts() async {
     final request = ++_productLoad;
     setState(() => _isLoading = true);
-    final prods = await ApiService.getProducts(
-      search: _searchQuery,
-      minPrice: _minPrice,
-      maxPrice: _maxPrice,
-      minStock: _minStock,
-    );
+    final results = await Future.wait([
+      ApiService.getProducts(
+        search: _searchQuery,
+        minPrice: _minPrice,
+        maxPrice: _maxPrice,
+        minStock: _minStock,
+      ),
+      ApiService.getCatalogCategories(),
+    ]);
+    final prods = results[0] as List<ProductModel>;
+    final catalog = results[1] as List<Map<String, dynamic>>;
+    final categories = <String>{
+      ...catalog.map((row) => '${row['name'] ?? ''}'.trim()).where((name) => name.isNotEmpty),
+      ...prods.map((product) => product.category.trim()).where((name) => name.isNotEmpty),
+    }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (mounted && request == _productLoad) {
       setState(() {
         _products = prods;
+        _productCategories = ['الكل', ...categories];
+        if (!_productCategories.contains(_selectedProductCategory)) {
+          _selectedProductCategory = 'الكل';
+        }
         _isLoading = false;
       });
     }
@@ -4203,13 +4218,38 @@ class PosScreenState extends State<PosScreen> {
           ],
         ),
       ),
+      SizedBox(
+        height: 48,
+        child: ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          scrollDirection: Axis.horizontal,
+          itemCount: _productCategories.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final category = _productCategories[index];
+            final selected = category == _selectedProductCategory;
+            return ChoiceChip(
+              label: Text(category),
+              selected: selected,
+              onSelected: (_) => setState(() => _selectedProductCategory = category),
+              selectedColor: AppColors.accent,
+              backgroundColor: AppColors.surface,
+              labelStyle: TextStyle(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+              side: BorderSide(color: AppColors.border),
+            );
+          },
+        ),
+      ),
       Expanded(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : _products.isEmpty
+            : _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory).isEmpty
             ? _emptyState(
                 Icons.inventory_2_outlined,
-                'لا توجد منتجات مطابقة حالياً',
+                _selectedProductCategory == 'الكل' ? 'لا توجد منتجات مطابقة حالياً' : 'لا توجد منتجات في فئة $_selectedProductCategory',
               )
             : LayoutBuilder(
                 builder: (context, constraints) {
@@ -4222,13 +4262,13 @@ class PosScreenState extends State<PosScreen> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                     child: ProductMasonry(
                       columns: columns,
-                      spans: _products
+                      spans: _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory)
                           .map(
                             (p) =>
                                 _buildProductImage(p.imageUrl) == null ? 1 : 2,
                           )
                           .toList(),
-                      children: _products.map(_buildProductCard).toList(),
+                      children: _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory).map(_buildProductCard).toList(),
                     ),
                   );
                 },

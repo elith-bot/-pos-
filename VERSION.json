@@ -1,6 +1,6 @@
 {
-  "version": "1.51.0",
-  "step": 91,
-  "slug": "moon-pos-branding",
-  "description_ar": "هوية موحدة لـ Moon POS والنشاط"
+  "version": "1.52.0",
+  "step": 92,
+  "slug": "save-menu-sales-categories-qr",
+  "description_ar": "حفظ الأدوار وطلبات المنيو وفئات المبيعات وتصدير QR للطاولات"
 }

@@ -2,7 +2,7 @@
 (() => {
   const files = new Map();
   const folder = 'تنزيلات المتصفح';
-  const validName = name => /^pos-[a-z0-9-]+\.(pdf|xlsx|csv|json)$/.test(name);
+  const validName = name => /^pos-[a-z0-9-]+\.(pdf|xlsx|csv|json|png)$/.test(name);
   function checkScope(scope) {
     if (!/^[a-zA-Z0-9_-]+$/.test(scope)) throw new Error('Invalid export scope');
   }

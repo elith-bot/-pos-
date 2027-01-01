@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'download_stub.dart'
     if (dart.library.html) 'download_web.dart'
@@ -813,6 +814,15 @@ class ApiService {
       'pos-$kind-${DateTime.now().microsecondsSinceEpoch}.$format',
       response.headers['content-type'] ?? 'application/octet-stream',
     );
+  }
+
+  static Future<Map<String, dynamic>> savePngExport(
+    Uint8List bytes,
+    String filename,
+  ) async {
+    final scope = exportScope;
+    await downloads.prepareFolder(scope);
+    return downloads.saveFile(scope, bytes, filename, 'image/png');
   }
 
   static String get exportScope {

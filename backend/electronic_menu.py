@@ -6,7 +6,7 @@ from datetime import datetime
 from time import time
 from uuid import uuid4
 from flask import g, jsonify, request
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from reportlab.graphics.barcode import qrencoder
 from sqlalchemy.exc import IntegrityError, OperationalError
 from models import db, Product, ActiveOrder, ActiveOrderItem, Table
@@ -47,8 +47,8 @@ def menu_settings():
         id=1, enabled=True, games=False, hidden_products='[]', public_origin='')
 
 
-def qr_png(url):
-    code = qrencoder.QRCode(None, qrencoder.QRErrorCorrectLevel.M)
+def qr_png(url, center_label=None):
+    code = qrencoder.QRCode(None, qrencoder.QRErrorCorrectLevel.H)
     code.addData(url)
     code.make()
     size = len(code.modules)
@@ -58,6 +58,24 @@ def qr_png(url):
         for x, dark in enumerate(row):
             if dark:
                 draw.rectangle(((x + 4)*5, (y + 4)*5, (x + 5)*5-1, (y + 5)*5-1), fill='black')
+    if center_label is not None:
+        label = str(center_label)
+        font = ImageFont.load_default()
+        for font_path in ('C:/Windows/Fonts/arial.ttf', 'DejaVuSans.ttf'):
+            try:
+                font = ImageFont.truetype(font_path, 32)
+                break
+            except OSError:
+                continue
+        bounds = draw.textbbox((0, 0), label, font=font)
+        text_width, text_height = bounds[2] - bounds[0], bounds[3] - bounds[1]
+        cx, cy = image.width // 2, image.height // 2
+        pad = 10
+        draw.rounded_rectangle((cx-text_width//2-pad, cy-text_height//2-pad,
+                                cx+(text_width+1)//2+pad, cy+(text_height+1)//2+pad),
+                               radius=8, fill='white', outline='black', width=2)
+        draw.text((cx-text_width//2-bounds[0], cy-text_height//2-bounds[1]),
+                  label, font=font, fill='black')
     output = io.BytesIO()
     image.save(output, format='PNG')
     return base64.b64encode(output.getvalue()).decode()
@@ -96,8 +114,9 @@ def install_menu(app):
                 games.append(dict(id=station.id, name=station.name, hourly_rate=station.hourly_rate,
                                   available=not bool(GameSession.query.filter_by(active_station_id=station.id).first())))
         activity = get_settings()
+        tables = [t.to_dict() for t in Table.query.order_by(Table.table_number).all()]
         return jsonify(business_name=activity['business_name'], branding=activity['branding'], table_name=table.name if table else None,
-                       table_id=table.id if table else None, products=products, games=games)
+                       table_id=table.id if table else None, tables=tables, products=products, games=games)
 
     @app.post('/menu/order')
     def electronic_menu_order():
@@ -180,8 +199,9 @@ def install_menu(app):
         links = []
         for table in Table.query.order_by(Table.table_number):
             url = f'{origin}/menu?table={table.id}'
-            links.append(dict(id=table.id, name=table.name or f'طاولة {table.table_number}',
-                              url=url, qr=qr_png(url)))
+            links.append(dict(id=table.id, table_number=table.table_number,
+                              name=table.name or f'طاولة {table.table_number}',
+                              url=url, qr=qr_png(url, table.table_number)))
         return jsonify(enabled=row.enabled, games=row.games, public_origin=row.public_origin,
                        hidden_products=json.loads(row.hidden_products), links=links,
                        url=f'{origin}/menu', products=[dict(id=p.id, name=p.name)

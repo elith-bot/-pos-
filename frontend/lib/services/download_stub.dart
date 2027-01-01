@@ -3,7 +3,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:flutter/foundation.dart';
 
-final _validName = RegExp(r'^pos-[a-z0-9-]+\.(pdf|xlsx|csv|json)$');
+final _validName = RegExp(r'^pos-[a-z0-9-]+\.(pdf|xlsx|csv|json|png)$');
 @visibleForTesting
 String? exportBaseDirectoryOverride;
 

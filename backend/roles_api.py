@@ -43,7 +43,12 @@ def install_roles(app):
                 role = CustomRole(id=role_id if builtin else 'role_'+uuid.uuid4().hex[:12], name=name)
                 db.session.add(role)
             role.name, role.permissions_json, role.default_page = name, json.dumps(sorted(permissions)), default_page
-            for user in User.query.filter_by(role=role.id).all(): revoke(user.id)
+            # Keep the editor's session alive so the UI can reload the saved
+            # role. Permissions are evaluated from the role record per request;
+            # other sessions still need to sign in again after a role change.
+            for user in User.query.filter_by(role=role.id).all():
+                if user.id != g.current_user.id:
+                    revoke(user.id)
             db.session.commit()
             return jsonify(status='success', role=dict(id=role.id,name=name,permissions=sorted(permissions),default_page=default_page)), 201 if role_id is None else 200
         except (ValueError, TypeError) as error:

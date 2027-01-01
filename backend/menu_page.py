@@ -67,6 +67,7 @@ select,.qty-input{background:white;color:var(--ink);border:1px solid var(--line)
 .line{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
 .line b,.line small{display:block}.line small{color:var(--muted)}.remove{border:0;background:#f1e8e0;color:#734c3a;border-radius:9px;padding:6px 10px}
 .total{display:flex;justify-content:space-between;gap:8px;font-weight:bold;margin:18px 0;font-size:17px}
+.table-target{display:block;margin:14px 0 4px}.table-target span{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}.table-target select{width:100%}
 #send{width:100%}#message{font-size:14px;color:var(--teal);margin-top:10px;overflow-wrap:anywhere}
 .empty{padding:24px 4px;text-align:center;color:var(--muted);font-size:14px}
 .mobile-cart,.close-cart,.veil{display:none}
@@ -131,7 +132,7 @@ body{background:var(--brand-background);color:var(--page-ink,#000)}
  </div>
  <aside class="cart-panel" id="cart" aria-label="سلة الطلب">
   <div class="cart-head"><h2>سلة الطلب</h2><span class="count" id="count">0 صنف</span><button class="close-cart" id="close">إغلاق</button></div>
-  <div id="lines"></div><div class="total"><span>الإجمالي</span><span id="total">0 د.ع</span></div>
+  <div id="lines"></div><label class="table-target" id="table-target-wrap" hidden><span>اختر الطاولة لإرسال الطلب</span><select id="table-target"><option value="">اختر الطاولة</option></select></label><div class="total"><span>الإجمالي</span><span id="total">0 د.ع</span></div>
   <button class="primary" id="send">إرسال الطلب للموظف</button><p id="message" role="status"></p>
  </aside>
 </main>
@@ -164,8 +165,9 @@ function renderCart(){
  const total=cart.reduce((s,x)=>s+x.total,0);
  el('total').textContent=money(total);el('count').textContent=cart.length+' صنف';
  el('open').textContent='عرض السلة · '+money(total);
- el('send').disabled=sending||!cart.length||!data?.table_id;
+ el('send').disabled=sending||!cart.length||!targetTableId();
 }
+function targetTableId(){return data?.table_id||Number(el('table-target').value)||null}
 function render(){
  const categories=['الكل',...new Set(data.products.map(p=>p.category||'عام'))];
  if(data.games.length)categories.push('الألعاب');
@@ -219,6 +221,7 @@ function render(){
 }
 function cartOpen(open){el('cart').classList.toggle('open',open);el('veil').classList.toggle('open',open)}
 el('open').onclick=()=>cartOpen(true);el('close').onclick=el('veil').onclick=()=>cartOpen(false);
+el('table-target').onchange=()=>{el('message').textContent='';renderCart()};
 el('search').oninput=()=>{if(data)render()};
 el('send').onclick=async()=>{
  if(sending||!cart.length)return;
@@ -226,7 +229,7 @@ el('send').onclick=async()=>{
  if(!key){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);key=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}
  try{
   const response=await fetch('/menu/order',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({request_key:key,table_id:data.table_id,
+   body:JSON.stringify({request_key:key,table_id:targetTableId(),
     items:cart.filter(x=>!x.game).map(x=>({product_id:x.product_id,variant_id:x.variant_id,quantity:x.quantity})),
     games:cart.filter(x=>x.game).map(x=>({station_id:x.game,minutes:x.quantity}))})});
   const result=await response.json();if(!response.ok)throw Error(result.message||'تعذر الإرسال');
@@ -237,6 +240,10 @@ el('send').onclick=async()=>{
 (async()=>{try{
  const response=await fetch('/menu/data'+location.search);data=await response.json();
  if(!response.ok)throw Error(data.message);
+ if(!data.table_id){
+   el('table-target-wrap').hidden=false;
+   (data.tables||[]).forEach(t=>{const option=node('option',t.name||('طاولة '+t.table_number));option.value=t.id;el('table-target').append(option)});
+ }
  if(data.branding){
    const b=data.branding, root=document.documentElement.style;
    function blend(base,hex,opacity){
@@ -270,7 +277,7 @@ el('send').onclick=async()=>{
      img.alt=data.business_name;img.style.cssText='width:100%;height:100%;object-fit:contain';mark.replaceChildren(img);}
  }
  el('business').textContent=data.business_name;el('location').textContent=data.table_name||'المنيو العام';
- el('table').textContent=data.table_id?'أهلاً بك، اطلب من طاولتك مباشرة.':'للطلب امسح رمز الطاولة أو الجهاز.';
+ el('table').textContent=data.table_id?'أهلاً بك، اطلب من طاولتك مباشرة.':'اختر طاولتك من السلة لإرسال الطلب.';
  render();renderCart();
 }catch(e){el('message').textContent=e.message||'المنيو غير متاح.';el('send').disabled=true}})();
 </script>
