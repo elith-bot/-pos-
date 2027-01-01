@@ -1,6 +1,6 @@
 {
-  "version": "1.54.3",
-  "step": 98,
-  "slug": "startup-migrations",
-  "description_ar": "إتاحة تطبيق ترحيلات MySQL قبل تشغيل خدمة السحابة"
+  "version": "1.55.0",
+  "step": 99,
+  "slug": "account-store-portal",
+  "description_ar": "إضافة بوابة الحسابات والمتاجر وطلبات التفعيل السحابية"
 }

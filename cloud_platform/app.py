@@ -1,21 +1,150 @@
-"""تطبيق HTTP منفصل للمنصة السحابية؛ لا يهيّئ قاعدة SQLite المحلية."""
+"""واجهة الحسابات والمتاجر الأولية لمنصة Moon POS السحابية."""
 
-from flask import Flask, jsonify
+import hmac
+import os
+import re
+import secrets
+from datetime import timedelta
+
+from flask import Flask, jsonify, redirect, render_template_string, request, session, url_for
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from cloud_platform.database import create_database_engine
+
+
+USERNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{1,78}[a-z0-9])?\Z")
+STORE_SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?\Z")
+EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+\Z")
+RESERVED_USERNAMES = {"admin", "api", "dashboard", "downloads", "login", "logout", "menu", "signup"}
+
+PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} | Moon POS</title>
+<style>
+:root{font-family:Tahoma,Arial,sans-serif;color:#132b2b;background:#f1f5f9}*{box-sizing:border-box}
+body{margin:0}.top{background:linear-gradient(120deg,#a5e8ef,#dff4f3);padding:20px max(24px,calc((100vw - 1120px)/2));display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #93c8c8}
+.brand{font-weight:800;font-size:23px;color:#176e65}.nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}a{color:#176e65;text-decoration:none;font-weight:700}.wrap{max-width:1120px;margin:38px auto;padding:0 20px}.card{background:white;border:1px solid #bdd7d7;border-radius:18px;padding:28px;box-shadow:0 12px 35px #1232;margin-bottom:20px}h1{margin:0 0 10px;font-size:30px}h2{font-size:21px}.muted{color:#526b6b;line-height:1.8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}.row{padding:14px 0;border-bottom:1px solid #dce8e8}.field{margin:14px 0}label{display:block;font-weight:700;margin-bottom:7px}input,textarea,select{font:inherit;width:100%;padding:12px 14px;border:1px solid #aac4c4;border-radius:10px;background:#fff}textarea{min-height:90px}button,.button{font:inherit;border:0;border-radius:10px;background:#176e65;color:#fff;padding:12px 18px;cursor:pointer;font-weight:700;display:inline-block}.secondary{background:#eaf5f4;color:#176e65;border:1px solid #a7d1ce}.alert{background:#fff4df;border:1px solid #e2c382;padding:13px 16px;border-radius:10px;margin:14px 0}.pill{display:inline-block;border-radius:999px;background:#eef5f5;padding:5px 12px;font-size:13px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.inline{display:inline}.inline button{padding:8px 12px}.small{font-size:13px}.foot{margin-top:28px;color:#688080;font-size:13px}
+@media(max-width:650px){.top{align-items:flex-start;flex-direction:column}.wrap{margin-top:20px}.card{padding:20px}h1{font-size:25px}}
+</style></head><body><header class="top"><a class="brand" href="/">◐ Moon POS</a><nav class="nav">
+{% if user_id %}<a href="{{ url_for('dashboard') }}">حسابي ومتاجري</a>
+<form method="post" action="{{ url_for('logout') }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">تسجيل الخروج</button></form>
+{% else %}<a href="{{ url_for('login') }}">دخول</a><a href="{{ url_for('signup') }}">إنشاء حساب</a>{% endif %}
+{% if is_admin %}<a href="{{ url_for('admin_home') }}">إدارة المنصة</a>{% endif %}</nav></header>
+<main class="wrap">{% if message %}<div class="alert" role="status">{{ message }}</div>{% endif %}{{ body|safe }}
+<div class="foot">Moon POS — إدارة الحسابات والمتاجر السحابية</div></main></body></html>"""
 
 
 def create_app(test_config=None):
     app = Flask(__name__)
     app.config.update(test_config or {})
 
+    session_secret = app.config.get("CLOUD_SESSION_SECRET") or os.environ.get("CLOUD_SESSION_SECRET")
+    if not session_secret:
+        if os.environ.get("RAILWAY_ENVIRONMENT_NAME"):
+            raise RuntimeError("يلزم ضبط CLOUD_SESSION_SECRET في متغيرات Railway.")
+        session_secret = secrets.token_urlsafe(48)
+    app.secret_key = session_secret
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SECURE=bool(os.environ.get("RAILWAY_ENVIRONMENT_NAME")),
+        SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        MAX_CONTENT_LENGTH=64 * 1024,
+    )
+
     engine = app.config.get("CLOUD_ENGINE")
     if engine is None:
         database_url = app.config.get("CLOUD_DATABASE_URL")
         engine = create_database_engine(database_url) if database_url else create_database_engine()
     app.extensions["cloud_database_engine"] = engine
+
+    def current_user():
+        user_id = session.get("user_id")
+        if not user_id:
+            return None
+        with engine.connect() as connection:
+            row = connection.execute(text(
+                "SELECT id, email, display_name FROM cloud_users WHERE id = :id AND status = 'active'"
+            ), {"id": user_id}).mappings().first()
+        return dict(row) if row else None
+
+    def is_platform_admin(user_id=None):
+        user_id = user_id or session.get("user_id")
+        if not user_id:
+            return False
+        with engine.connect() as connection:
+            return connection.execute(text(
+                "SELECT 1 FROM cloud_platform_admins WHERE user_id = :id"
+            ), {"id": user_id}).first() is not None
+
+    def csrf_value():
+        token = session.get("_csrf")
+        if not token:
+            token = secrets.token_urlsafe(32)
+            session["_csrf"] = token
+        return token
+
+    @app.before_request
+    def protect_forms():
+        if request.method != "POST":
+            return None
+        expected = session.get("_csrf", "")
+        supplied = request.form.get("csrf_token", "")
+        if not expected or not hmac.compare_digest(expected, supplied):
+            return "انتهت صلاحية النموذج. حدّث الصفحة وحاول مرة ثانية.", 400
+        return None
+
+    def page(title, template, message="", **values):
+        user = current_user()
+        body = render_template_string(template, csrf=csrf_value(), **values)
+        return render_template_string(PAGE, title=title, body=body, message=message,
+                                      user_id=user["id"] if user else None,
+                                      is_admin=is_platform_admin(user["id"]) if user else False,
+                                      csrf=csrf_value())
+
+    def account_for(user_id):
+        with engine.connect() as connection:
+            row = connection.execute(text("""SELECT a.id, a.username, a.display_name, m.role
+                FROM cloud_accounts a JOIN cloud_account_memberships m ON m.account_id = a.id
+                WHERE m.user_id = :user_id ORDER BY a.id LIMIT 1"""), {"user_id": user_id}).mappings().first()
+        return dict(row) if row else None
+
+    def valid_account_fields(username, display_name, email, password):
+        username = username.strip().lower()
+        display_name = display_name.strip()
+        email = email.strip().lower()
+        if len(username) < 3 or not USERNAME_RE.fullmatch(username) or username in RESERVED_USERNAMES:
+            raise ValueError("اسم الحساب بالرابط يجب أن يكون إنجليزياً من 3 إلى 80 حرفاً، وغير محجوز.")
+        if not display_name or len(display_name) > 160:
+            raise ValueError("أدخل اسم الحساب بطول لا يتجاوز 160 حرفاً.")
+        if not EMAIL_RE.fullmatch(email) or len(email) > 254:
+            raise ValueError("البريد الإلكتروني غير صالح.")
+        if not isinstance(password, str) or len(password) < 12 or len(password) > 256:
+            raise ValueError("كلمة المرور يجب أن تكون بين 12 و256 حرفاً.")
+        return username, display_name, email, password
+
+    def create_account(connection, username, display_name, email, password):
+        username, display_name, email, password = valid_account_fields(username, display_name, email, password)
+        existing_user = connection.execute(text(
+            "SELECT id FROM cloud_users WHERE email_key = :email"
+        ), {"email": email}).first()
+        if existing_user:
+            raise ValueError("هذا البريد مسجل مسبقاً. سجّل الدخول أو استخدم بريداً آخر.")
+        result = connection.execute(text("""INSERT INTO cloud_accounts
+            (username, username_key, display_name, status) VALUES (:username, :username_key, :display_name, 'active')"""),
+            {"username": username, "username_key": username, "display_name": display_name})
+        account_id = result.lastrowid
+        user_result = connection.execute(text("""INSERT INTO cloud_users
+            (email, email_key, display_name, password_hash, status)
+            VALUES (:email, :email_key, :display_name, :password_hash, 'active')"""),
+            {"email": email, "email_key": email, "display_name": display_name,
+             "password_hash": generate_password_hash(password)})
+        user_id = user_result.lastrowid
+        connection.execute(text("""INSERT INTO cloud_account_memberships
+            (account_id, user_id, role) VALUES (:account_id, :user_id, 'owner')"""),
+            {"account_id": account_id, "user_id": user_id})
+        return account_id, user_id
 
     @app.get("/health/live")
     def live():
@@ -30,6 +159,277 @@ def create_app(test_config=None):
             app.logger.exception("Cloud database readiness check failed")
             return jsonify(status="not_ready", service="moon-pos-cloud"), 503
         return jsonify(status="ready", service="moon-pos-cloud")
+
+    @app.get("/")
+    def home():
+        return page("المنصة", """<section class="card"><h1>منصة Moon POS</h1>
+        <p class="muted">حساب واحد لإدارة متاجرك. كل متجر له رابط كاشير ومنيو مستقل.</p>
+        <div class="actions"><a class="button" href="{{ url_for('signup') }}">إنشاء حساب</a>
+        <a class="button secondary" href="{{ url_for('login') }}">تسجيل الدخول</a></div></section>""")
+
+    @app.route("/signup", methods=["GET", "POST"])
+    def signup():
+        if request.method == "GET":
+            return page("إنشاء حساب", """<section class="card"><h1>إنشاء حساب زبون</h1>
+            <p class="muted">بعد إنشاء الحساب، أضف متاجرك واطلب تفعيل كل متجر.</p>
+            <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <div class="field"><label>اسم الحساب في الرابط</label><input name="username" required maxlength="80" placeholder="مثال: moon-cafe"></div>
+            <div class="field"><label>اسم صاحب الحساب أو النشاط</label><input name="display_name" required maxlength="160"></div>
+            <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" required maxlength="254" autocomplete="email"></div>
+            <div class="field"><label>كلمة المرور (12 حرفاً على الأقل)</label><input type="password" name="password" required minlength="12" autocomplete="new-password"></div>
+            <button>إنشاء الحساب</button></form></section>""")
+        try:
+            username, display_name, email, password = valid_account_fields(
+                request.form.get("username", ""), request.form.get("display_name", ""),
+                request.form.get("email", ""), request.form.get("password", ""))
+            with engine.begin() as connection:
+                account_id, user_id = create_account(connection, username, display_name, email, password)
+        except ValueError as error:
+            return page("إنشاء حساب", """<section class="card"><h1>تعذر إنشاء الحساب</h1><p>{{ error }}</p><a href="{{ url_for('signup') }}">رجوع</a></section>""", error=str(error)), 400
+        except IntegrityError:
+            return page("إنشاء حساب", """<section class="card"><h1>الاسم مستخدم</h1><p>اسم الحساب أو البريد الإلكتروني مسجل مسبقاً. جرّب قيمة ثانية أو سجّل الدخول.</p><a class="button" href="{{ url_for('login') }}">تسجيل الدخول</a></section>""", "تعذر إكمال التسجيل."), 409
+        session.clear()
+        session["user_id"] = user_id
+        session["account_id"] = account_id
+        session.permanent = True
+        return redirect(url_for("dashboard"))
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "GET":
+            return page("تسجيل الدخول", """<section class="card"><h1>تسجيل الدخول</h1>
+            <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" required autocomplete="email"></div>
+            <div class="field"><label>كلمة المرور</label><input type="password" name="password" required autocomplete="current-password"></div>
+            <button>دخول</button></form></section>""")
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        with engine.connect() as connection:
+            row = connection.execute(text("""SELECT id, password_hash FROM cloud_users
+                WHERE email_key = :email AND status = 'active'"""), {"email": email}).mappings().first()
+        if not row or not check_password_hash(row["password_hash"], password):
+            return page("تسجيل الدخول", """<section class="card"><h1>تعذر تسجيل الدخول</h1>
+            <p>تحقق من البريد وكلمة المرور.</p><a href="{{ url_for('login') }}">المحاولة مرة ثانية</a></section>""", "بيانات الدخول غير صحيحة."), 401
+        session.clear()
+        session["user_id"] = row["id"]
+        session.permanent = True
+        return redirect(url_for("admin_home" if is_platform_admin(row["id"]) else "dashboard"))
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        return redirect(url_for("home"))
+
+    @app.get("/dashboard")
+    def dashboard():
+        user = current_user()
+        if not user:
+            return redirect(url_for("login"))
+        account = account_for(user["id"])
+        if not account:
+            return page("حسابي", """<section class="card"><h1>لا يوجد حساب مرتبط</h1></section>"""), 403
+        with engine.connect() as connection:
+            stores = [dict(row) for row in connection.execute(text("""SELECT id, slug, display_name, status
+                FROM cloud_stores WHERE account_id = :account_id ORDER BY id DESC"""),
+                {"account_id": account["id"]}).mappings()]
+            requests_by_store = {row.store_id: row.status for row in connection.execute(text("""SELECT r.store_id, r.status
+                FROM cloud_activation_requests r JOIN cloud_stores s ON s.id = r.store_id
+                WHERE s.account_id = :account_id AND r.status IN ('requested','under_review')"""),
+                {"account_id": account["id"]})}
+        return page("حسابي ومتاجري", """<section class="card"><h1>حساب {{ account.display_name }}</h1>
+        <p class="muted">رابط الحساب: <code>/{{ account.username }}/اسم-المتجر</code></p>
+        <h2>إضافة متجر</h2><form method="post" action="{{ url_for('create_store') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><div class="grid">
+        <div class="field"><label>اسم المتجر</label><input name="display_name" required maxlength="160"></div>
+        <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
+        <button>إضافة المتجر</button></form></section><section class="card"><h2>متاجري</h2>
+        {% if stores %}{% for store in stores %}<div class="row"><strong>{{ store.display_name }}</strong>
+        <span class="pill">{{ store.status }}</span><p class="muted">/{{ account.username }}/{{ store.slug }}/pos</p>
+        {% if store.id not in requests_by_store %}<form method="post" action="{{ url_for('request_activation', store_id=store.id) }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">طلب تفعيل المتجر</button></form>
+        {% else %}<span class="muted">طلب التفعيل {{ requests_by_store[store.id] }}</span>{% endif %}</div>{% endfor %}
+        {% else %}<p class="muted">ما أضفت متاجر بعد.</p>{% endif %}</section>""",
+                    account=account, stores=stores, requests_by_store=requests_by_store)
+
+    @app.post("/stores")
+    def create_store():
+        user = current_user()
+        account = account_for(user["id"]) if user else None
+        if not account:
+            return redirect(url_for("login"))
+        slug = request.form.get("slug", "").strip().lower()
+        display_name = request.form.get("display_name", "").strip()
+        if not STORE_SLUG_RE.fullmatch(slug) or not display_name or len(display_name) > 160:
+            return page("إضافة متجر", """<section class="card"><h1>بيانات المتجر غير صالحة</h1><p>استخدم معرّفاً إنجليزياً من دون مسافات واسم عرض واضحاً.</p><a href="{{ url_for('dashboard') }}">رجوع للحساب</a></section>"""), 400
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("""INSERT INTO cloud_stores
+                    (account_id, slug, slug_key, display_name, status)
+                    VALUES (:account_id, :slug, :slug_key, :display_name, 'pending')"""),
+                    {"account_id": account["id"], "slug": slug, "slug_key": slug,
+                     "display_name": display_name})
+        except IntegrityError:
+            return page("إضافة متجر", """<section class="card"><h1>معرّف المتجر مستخدم</h1><p>اختر معرّفاً آخر لهذا الحساب.</p><a href="{{ url_for('dashboard') }}">رجوع للحساب</a></section>"""), 409
+        return redirect(url_for("dashboard"))
+
+    @app.post("/stores/<int:store_id>/activation-request")
+    def request_activation(store_id):
+        user = current_user()
+        account = account_for(user["id"]) if user else None
+        if not account:
+            return redirect(url_for("login"))
+        try:
+            with engine.begin() as connection:
+                store = connection.execute(text("SELECT id, status FROM cloud_stores WHERE id=:id AND account_id=:account_id"),
+                                           {"id": store_id, "account_id": account["id"]}).first()
+                if not store:
+                    return "المتجر غير موجود.", 404
+                if store.status == "active":
+                    return redirect(url_for("dashboard"))
+                connection.execute(text("""INSERT INTO cloud_activation_requests
+                    (store_id, status, requested_plan, note) VALUES (:store_id, 'requested', :plan, :note)"""),
+                    {"store_id": store_id, "plan": "standard", "note": ""})
+                connection.execute(text("UPDATE cloud_stores SET status='requested' WHERE id=:id"), {"id": store_id})
+        except IntegrityError:
+            return redirect(url_for("dashboard"))
+        return redirect(url_for("dashboard"))
+
+    @app.route("/admin/claim", methods=["GET", "POST"])
+    def claim_admin():
+        with engine.connect() as connection:
+            admin_exists = connection.execute(text("SELECT 1 FROM cloud_platform_admins LIMIT 1")).first() is not None
+        if admin_exists:
+            return page("إعداد الأدمن", """<section class="card"><h1>تم إعداد أدمن المنصة</h1><a href="{{ url_for('login') }}">تسجيل الدخول</a></section>"""), 410
+        bootstrap_token = os.environ.get("CLOUD_ADMIN_BOOTSTRAP_TOKEN", "")
+        if not bootstrap_token:
+            return page("إعداد الأدمن", """<section class="card"><h1>إعداد أدمن المنصة غير مفعّل</h1><p>أضف مفتاح تهيئة أدمن مؤقتاً في متغيرات Railway.</p></section>"""), 503
+        if request.method == "GET":
+            return page("إعداد أدمن المنصة", """<section class="card"><h1>تسجيل أدمن Moon POS</h1>
+            <p class="muted">هذه الخطوة متاحة لمرة واحدة فقط.</p><form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf }}">
+            <div class="field"><label>مفتاح التهيئة</label><input type="password" name="bootstrap_token" required></div>
+            <div class="field"><label>البريد الإلكتروني</label><input type="email" name="email" required></div>
+            <div class="field"><label>اسم الأدمن</label><input name="display_name" required maxlength="120"></div>
+            <div class="field"><label>كلمة المرور</label><input type="password" name="password" required minlength="12"></div>
+            <button>إنشاء حساب الأدمن</button></form></section>""")
+        supplied = request.form.get("bootstrap_token", "")
+        email = request.form.get("email", "").strip().lower()
+        name = request.form.get("display_name", "").strip()
+        password = request.form.get("password", "")
+        if not hmac.compare_digest(bootstrap_token, supplied):
+            return "مفتاح التهيئة غير صحيح.", 403
+        if not EMAIL_RE.fullmatch(email) or len(name) < 1 or len(name) > 120 or len(password) < 12 or len(password) > 256:
+            return "تحقق من البريد والاسم وكلمة المرور.", 400
+        try:
+            with engine.begin() as connection:
+                user_result = connection.execute(text("""INSERT INTO cloud_users
+                    (email,email_key,display_name,password_hash,status)
+                    VALUES (:email,:email_key,:name,:password_hash,'active')"""),
+                    {"email": email, "email_key": email, "name": name,
+                     "password_hash": generate_password_hash(password)})
+                user_id = user_result.lastrowid
+                connection.execute(text("INSERT INTO cloud_platform_admins (user_id) VALUES (:user_id)"),
+                                   {"user_id": user_id})
+        except IntegrityError:
+            return "البريد مستخدم مسبقاً. سجّل الدخول بهذا الحساب أو استخدم بريداً آخر.", 409
+        session.clear()
+        session["user_id"] = user_id
+        session.permanent = True
+        return redirect(url_for("admin_home"))
+
+    @app.get("/admin")
+    def admin_home():
+        user = current_user()
+        if not user:
+            return redirect(url_for("login"))
+        if not is_platform_admin(user["id"]):
+            return "هذه الصفحة لأدمن المنصة فقط.", 403
+        with engine.connect() as connection:
+            accounts = [dict(row) for row in connection.execute(text("""SELECT a.id,a.username,a.display_name,
+                COUNT(s.id) AS store_count FROM cloud_accounts a LEFT JOIN cloud_stores s ON s.account_id=a.id
+                GROUP BY a.id,a.username,a.display_name ORDER BY a.id DESC"""))]
+            requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
+                r.created_at,s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
+                JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
+                WHERE r.status IN ('requested','under_review') ORDER BY r.id"""))]
+        return page("إدارة المنصة", """<section class="card"><h1>إدارة Moon POS</h1>
+        <p class="muted">الحسابات والمتاجر وطلبات التفعيل.</p><h2>إنشاء حساب ومتجر لزبون</h2>
+        <form method="post" action="{{ url_for('admin_create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="grid"><div class="field"><label>اسم الحساب بالرابط</label><input name="username" required></div>
+        <div class="field"><label>اسم الحساب</label><input name="display_name" required></div>
+        <div class="field"><label>بريد المالك</label><input type="email" name="email" required></div>
+        <div class="field"><label>كلمة مرور أولية للمالك</label><input type="password" name="password" minlength="12" required></div>
+        <div class="field"><label>اسم المتجر</label><input name="store_name" required></div>
+        <div class="field"><label>معرّف المتجر</label><input name="store_slug" required></div></div><button>إنشاء الحساب والمتجر</button></form></section>
+        <section class="card"><h2>طلبات التفعيل</h2>{% if requests_rows %}{% for item in requests_rows %}
+        <div class="row"><strong>{{ item.store_name }}</strong> — {{ item.username }}/{{ item.slug }}
+        <span class="pill">{{ item.status }}</span><div class="actions"><form method="post" action="{{ url_for('review_activation', request_id=item.id, decision='approve') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><button>موافقة وتفعيل</button></form>
+        <form method="post" action="{{ url_for('review_activation', request_id=item.id, decision='reject') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">رفض الطلب</button></form></div></div>{% endfor %}
+        {% else %}<p class="muted">ماكو طلبات تفعيل معلقة.</p>{% endif %}</section>
+        <section class="card"><h2>الحسابات والمتاجر</h2>{% for account in accounts %}<div class="row"><strong>{{ account.display_name }}</strong>
+        <span class="pill">/{{ account.username }}</span> — {{ account.store_count }} متجر</div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
+                    accounts=accounts, requests_rows=requests_rows)
+
+    @app.post("/admin/accounts")
+    def admin_create_account():
+        user = current_user()
+        if not user or not is_platform_admin(user["id"]):
+            return "هذه العملية لأدمن المنصة فقط.", 403
+        try:
+            with engine.begin() as connection:
+                account_id, _ = create_account(connection, request.form.get("username", ""),
+                    request.form.get("display_name", ""), request.form.get("email", ""),
+                    request.form.get("password", ""))
+                slug = request.form.get("store_slug", "").strip().lower()
+                store_name = request.form.get("store_name", "").strip()
+                if not STORE_SLUG_RE.fullmatch(slug) or not store_name or len(store_name) > 160:
+                    raise ValueError("معرّف المتجر أو اسمه غير صالح.")
+                connection.execute(text("""INSERT INTO cloud_stores
+                    (account_id,slug,slug_key,display_name,status)
+                    VALUES (:account_id,:slug,:slug_key,:name,'pending')"""),
+                    {"account_id": account_id, "slug": slug, "slug_key": slug, "name": store_name})
+        except (IntegrityError, ValueError) as error:
+            return page("إنشاء حساب", """<section class="card"><h1>تعذر إنشاء الحساب</h1><p>{{ reason }}</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>""",
+                        reason=str(error)), 400
+        return redirect(url_for("admin_home"))
+
+    @app.post("/admin/activation/<int:request_id>/<decision>")
+    def review_activation(request_id, decision):
+        user = current_user()
+        if not user or not is_platform_admin(user["id"]):
+            return "هذه العملية لأدمن المنصة فقط.", 403
+        if decision not in {"approve", "reject"}:
+            return "قرار غير صالح.", 400
+        next_status = "approved" if decision == "approve" else "rejected"
+        store_status = "active" if decision == "approve" else "rejected"
+        with engine.begin() as connection:
+            row = connection.execute(text("""SELECT store_id FROM cloud_activation_requests
+                WHERE id=:id AND status IN ('requested','under_review')"""), {"id": request_id}).first()
+            if not row:
+                return "طلب التفعيل غير موجود أو تمت مراجعته.", 404
+            connection.execute(text("""UPDATE cloud_activation_requests SET status=:status,
+                reviewed_by=:reviewed_by, reviewed_at=CURRENT_TIMESTAMP(6) WHERE id=:id"""),
+                {"status": next_status, "reviewed_by": user["id"], "id": request_id})
+            connection.execute(text("UPDATE cloud_stores SET status=:status WHERE id=:store_id"),
+                               {"status": store_status, "store_id": row.store_id})
+        return redirect(url_for("admin_home"))
+
+    @app.get("/<account_username>/<store_slug>/pos")
+    def store_pos(account_username, store_slug):
+        with engine.connect() as connection:
+            store = connection.execute(text("""SELECT a.username,s.slug,s.display_name,s.status FROM cloud_accounts a
+                JOIN cloud_stores s ON s.account_id=a.id WHERE a.username_key=:username AND s.slug_key=:slug"""),
+                {"username": account_username.lower(), "slug": store_slug.lower()}).mappings().first()
+        if not store:
+            return "المتجر غير موجود.", 404
+        if store["status"] != "active":
+            return page(store["display_name"], """<section class="card"><h1>{{ name }}</h1>
+            <p class="muted">هذا المتجر ينتظر موافقة التفعيل من Moon POS.</p></section>""", name=store["display_name"]), 403
+        return page(store["display_name"], """<section class="card"><h1>{{ name }}</h1>
+            <p class="muted">تم تفعيل رابط المتجر. واجهة الكاشير السحابي قيد التجهيز.</p></section>""",
+                    name=store["display_name"])
 
     return app
 
