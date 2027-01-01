@@ -388,11 +388,11 @@ def create_app(test_config=None):
                 a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan,
                 COUNT(s.id) AS store_count FROM cloud_accounts a LEFT JOIN cloud_stores s ON s.account_id=a.id
                 GROUP BY a.id,a.username,a.display_name,a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan
-                ORDER BY a.id DESC"""))]
+                ORDER BY a.id DESC""").mappings())]
             requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
                 r.created_at,s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
                 JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
-                WHERE r.status IN ('requested','under_review') ORDER BY r.id"""))]
+                WHERE r.status IN ('requested','under_review') ORDER BY r.id""").mappings())]
         return page("إدارة المنصة", """<section class="card"><h1>إدارة Moon POS</h1>
         <p class="muted">إنشاء حسابات الزبائن بصورة مستقلة عن متاجرهم. تُضاف المتاجر لاحقاً من صفحة الحساب.</p><h2>إنشاء حساب زبون</h2>
         <form method="post" action="{{ url_for('admin_create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">

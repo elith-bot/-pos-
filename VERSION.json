@@ -1,6 +1,6 @@
 {
-  "version": "1.56.0",
-  "step": 100,
-  "slug": "separate-customer-accounts",
-  "description_ar": "فصل حسابات الزبائن عن المتاجر وإضافة ملف اتصال للزبون"
+  "version": "1.56.1",
+  "step": 101,
+  "slug": "admin-page-query-fix",
+  "description_ar": "إصلاح عرض حسابات الزبائن في لوحة أدمن المنصة"
 }
