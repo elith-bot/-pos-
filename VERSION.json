@@ -1,6 +1,6 @@
 {
-  "version": "1.56.1",
-  "step": 101,
-  "slug": "admin-page-query-fix",
-  "description_ar": "إصلاح عرض حسابات الزبائن في لوحة أدمن المنصة"
+  "version": "1.56.2",
+  "step": 102,
+  "slug": "mobile-menu-cart-fix",
+  "description_ar": "تحسين فئات المنيو وسلة الطلب على الهاتف"
 }

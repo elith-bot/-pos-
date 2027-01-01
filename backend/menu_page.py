@@ -75,7 +75,18 @@ footer{border-top:1px solid var(--line);padding-block:18px;color:var(--muted);fo
 @media(max-width:850px){
  .workspace{grid-template-columns:1fr;padding-bottom:88px}
  .cart-panel{display:none;position:fixed;z-index:5;top:auto;bottom:0;right:0;left:0;border-radius:22px 22px 0 0;max-height:80dvh;overflow:auto}
- .cart-panel.open,.veil.open{display:block}.veil.open{position:fixed;inset:0;background:#10282c80;z-index:4}
+ .cart-panel.open{display:flex;flex-direction:column;overflow:hidden;max-height:min(82dvh,720px);padding:16px 16px max(16px,env(safe-area-inset-bottom))}
+ .veil.open{display:block;position:fixed;inset:0;background:#10282c80;z-index:4}
+ body.cart-open{overflow:hidden}
+ .cart-head{flex:none;padding-bottom:10px;border-bottom:1px solid var(--line)}
+ #lines{min-height:32px;overflow-y:auto;overscroll-behavior:contain;padding-inline:2px}
+ .table-target,.total,#send,#message{flex:none}
+ .table-target{padding:10px 0 0}.table-target select{min-height:44px}
+ .total{margin:12px 0}
+ #send{min-height:48px}
+ #message{padding-bottom:4px}
+ .mobile-cart.cart-open{display:none}
+ .line{align-items:flex-start}.line>div{min-width:0;overflow-wrap:anywhere}
  .close-cart{display:block;border:0;background:#e1eee6;border-radius:9px;padding:6px 12px;color:var(--teal)}
  .mobile-cart{display:block;position:fixed;bottom:12px;left:16px;right:16px;z-index:3;border:0;border-radius:15px;padding:13px;background:var(--teal);color:white;font-weight:bold;box-shadow:0 8px 25px #173d3b50}
 }
@@ -86,6 +97,10 @@ footer{border-top:1px solid var(--line);padding-block:18px;color:var(--muted);fo
  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.visual{height:93px}.visual svg{width:60px;height:60px}
  .card{border-radius:15px}.card-body{padding:10px;gap:6px}.card h3{font-size:16px}.price{font-size:15px}
  .controls .primary{font-size:13px;padding:9px}.qty-input{width:100%}.search{flex:1 1 100%}
+ .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;overflow:visible;padding:2px 0 14px}
+ .tabs button{min-width:0;white-space:normal;min-height:40px;padding:7px 6px;font-size:12px;line-height:1.3}
+ .cart-panel.open{right:0;left:0;width:100%;max-height:min(84dvh,760px);border-radius:20px 20px 0 0;padding:14px 14px max(14px,env(safe-area-inset-bottom))}
+ .cart-head h2{font-size:20px}.line{gap:6px;padding:10px 0}.line small{font-size:12px}
 }
 /* Brand roles: cards, controls and borders, selection, page background. */
 :root{--brand-primary:#0EA5E9;--brand-secondary:#176E65;--brand-accent:#D6AB67;--brand-background:#F1F5F9;
@@ -131,13 +146,13 @@ body{background:var(--brand-background);color:var(--page-ink,#000)}
   <div class="grid" id="products"></div><p class="empty" id="no-results" hidden>ماكو أصناف مطابقة للبحث.</p>
  </div>
  <aside class="cart-panel" id="cart" aria-label="سلة الطلب">
-  <div class="cart-head"><h2>سلة الطلب</h2><span class="count" id="count">0 صنف</span><button class="close-cart" id="close">إغلاق</button></div>
-  <div id="lines"></div><label class="table-target" id="table-target-wrap" hidden><span>اختر الطاولة لإرسال الطلب</span><select id="table-target"><option value="">اختر الطاولة</option></select></label><div class="total"><span>الإجمالي</span><span id="total">0 د.ع</span></div>
+ <div class="cart-head"><h2 id="cart-title">سلة الطلب</h2><span class="count" id="count">0 صنف</span><button class="close-cart" id="close" type="button">إغلاق</button></div>
+  <div id="lines"></div><label class="table-target" id="table-target-wrap" hidden><span id="table-help">اختر الطاولة لإرسال الطلب</span><select id="table-target"><option value="">اختر الطاولة</option></select></label><div class="total"><span>الإجمالي</span><span id="total">0 د.ع</span></div>
   <button class="primary" id="send">إرسال الطلب للموظف</button><p id="message" role="status"></p>
  </aside>
 </main>
 <footer class="shell">Moon POS · Moon Platform</footer>
-<div class="veil" id="veil"></div><button class="mobile-cart" id="open">عرض السلة</button>
+<div class="veil" id="veil"></div><button class="mobile-cart" id="open" type="button" aria-controls="cart" aria-expanded="false">عرض السلة</button>
 <script>
 const el=id=>document.getElementById(id);
 let data, category='الكل', cart=[], key=null, sending=false;
@@ -164,8 +179,14 @@ function renderCart(){
  });
  const total=cart.reduce((s,x)=>s+x.total,0);
  el('total').textContent=money(total);el('count').textContent=cart.length+' صنف';
- el('open').textContent='عرض السلة · '+money(total);
- el('send').disabled=sending||!cart.length||!targetTableId();
+ el('open').textContent='عرض السلة · '+cart.length+' · '+money(total);
+ const tableSelect=el('table-target'), tableCount=Math.max(0,tableSelect.options.length-1), target=targetTableId();
+ if(!data?.table_id){
+  el('table-target-wrap').hidden=false;
+  el('table-help').textContent=tableCount?(target?'الطلب للطاولة المحددة':'اختر الطاولة لإرسال الطلب'):'أضف طاولات من الكاشير حتى تستقبل طلبات المنيو.';
+ }else{el('table-target-wrap').hidden=true}
+ el('send').disabled=sending||!cart.length||!target;
+ el('send').textContent=sending?'جارٍ إرسال الطلب…':!cart.length?'أضف أصنافاً إلى السلة':!target?(tableCount?'اختر طاولة لإرسال الطلب':'لا توجد طاولات متاحة'):'إرسال الطلب للموظف';
 }
 function targetTableId(){return data?.table_id||Number(el('table-target').value)||null}
 function render(){
@@ -219,8 +240,14 @@ function render(){
  }
  el('no-results').hidden=count!==0;
 }
-function cartOpen(open){el('cart').classList.toggle('open',open);el('veil').classList.toggle('open',open)}
-el('open').onclick=()=>cartOpen(true);el('close').onclick=el('veil').onclick=()=>cartOpen(false);
+function cartOpen(open){
+ el('cart').classList.toggle('open',open);el('veil').classList.toggle('open',open);
+ el('open').classList.toggle('cart-open',open);el('open').setAttribute('aria-expanded',String(open));
+ document.body.classList.toggle('cart-open',open);
+ if(open)el('close').focus();else el('open').focus();
+}
+el('open').onclick=()=>cartOpen(true);el('close').onclick=()=>cartOpen(false);el('veil').onclick=()=>cartOpen(false);
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&el('cart').classList.contains('open'))cartOpen(false)});
 el('table-target').onchange=()=>{el('message').textContent='';renderCart()};
 el('search').oninput=()=>{if(data)render()};
 el('send').onclick=async()=>{
