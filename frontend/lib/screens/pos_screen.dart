@@ -988,10 +988,10 @@ class PosScreenState extends State<PosScreen> {
 
   String _tableFilter = 'all';
 
-  Widget _panel(Widget child) => Container(
+  Widget _panel(Widget child, {bool isCard = false}) => Container(
     clipBehavior: Clip.antiAlias,
     decoration: BoxDecoration(
-      color: AppColors.surface,
+      color: isCard ? AppColors.surface : AppColors.panelSurface,
       border: Border.all(color: AppColors.border),
       borderRadius: BorderRadius.circular(18),
     ),
@@ -1428,6 +1428,7 @@ class PosScreenState extends State<PosScreen> {
                               ),
                             ),
                           ),
+                          isCard: true,
                         );
                       },
                     );
@@ -3724,6 +3725,7 @@ class PosScreenState extends State<PosScreen> {
         ? 'طلب المطبخ $ticket'
         : lines?.map((line) => line['product_name']).take(3).join('، ') ?? '';
     return Card(
+      color: AppColors.panelSurface,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Column(
@@ -4389,7 +4391,7 @@ class PosScreenState extends State<PosScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: AppColors.panelSurface,
               border: Border(top: BorderSide(color: AppColors.border)),
             ),
             child: Column(

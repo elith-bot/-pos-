@@ -1,6 +1,6 @@
 {
-  "version": "1.47.0",
-  "step": 84,
-  "slug": "color-opacity",
-  "description_ar": "التحكم بشفافية كل لون من ألوان الهوية"
+  "version": "1.47.1",
+  "step": 85,
+  "slug": "panel-colors",
+  "description_ar": "تمييز حاويات الكاشير باللون الثانوي"
 }

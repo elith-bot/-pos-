@@ -31,6 +31,10 @@ class AppColors {
     opacity('primary'),
   )!;
 
+  // Large layout panels use the secondary hue independently of product cards.
+  static Color get panelSurface => Color.lerp(background,
+    _brand('secondary', const Color(0xFF176E65)), opacity('secondary') * .16)!;
+
   static Color get surfaceVariant => isDark
       ? const Color(0xFF162032)
       : const Color(0xFFF8FAFC); // خلفية فرعية خفيفة
