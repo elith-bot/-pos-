@@ -262,6 +262,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('tapping the product title adds to the cart once', (tester) async {
+    addTearDown(() {
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetPhysicalSize();
+    });
+    await http.runWithClient(() async {
+      await open(tester, 1800);
+      await tester.tap(find.text('شوكولاتة جالاكسي سادة').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('cart-1')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, client);
+  });
+
   testWidgets('games are under tables and can start against a table', (tester) async {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);

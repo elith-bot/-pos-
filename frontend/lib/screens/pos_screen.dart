@@ -3828,7 +3828,22 @@ class PosScreenState extends State<PosScreen> {
       );
       if (double.tryParse(controller.text) != quantity)
         controller.text = _formatQty(quantity);
-      return BrandHover(builder: (hovered) => Container(
+      final hasOptions = product.hasVariants && product.variants.isNotEmpty;
+      final canAdd = !_busy && (hasOptions || quantity < product.stockQuantity);
+      void addProduct() {
+        if (!canAdd) return;
+        if (hasOptions) {
+          _showVariantPickerDialog(product);
+        } else {
+          _updateProductQuantity(product, (quantity + step).clamp(0, product.stockQuantity));
+        }
+      }
+      return BrandHover(builder: (hovered) => MouseRegion(
+        cursor: canAdd ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: canAdd ? addProduct : null,
+          child: Container(
         key: ValueKey('product-${product.id}'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
@@ -4024,7 +4039,7 @@ class PosScreenState extends State<PosScreen> {
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: () => _showVariantPickerDialog(product),
+                    onPressed: canAdd ? addProduct : null,
                     icon: const Icon(Icons.grid_view_rounded),
                     label: Text('فتح المجموعة (${product.variants.length})'),
                   ),
@@ -4082,12 +4097,7 @@ class PosScreenState extends State<PosScreen> {
                   width: double.infinity,
                   child: FilledButton.icon(
                     key: ValueKey('add-product-${product.id}'),
-                    onPressed: quantity >= product.stockQuantity
-                        ? null
-                        : () => _updateProductQuantity(
-                            product,
-                            (quantity + step).clamp(0, product.stockQuantity),
-                          ),
+                    onPressed: canAdd ? addProduct : null,
                     icon: const Icon(Icons.add_shopping_cart, size: 18),
                     label: Text(
                       product.stockQuantity <= 0
@@ -4100,6 +4110,8 @@ class PosScreenState extends State<PosScreen> {
                 ),
               ],
             ],
+          ),
+        ),
           ),
         ),
       ));

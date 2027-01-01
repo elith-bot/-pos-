@@ -1,6 +1,6 @@
 {
-  "version": "1.47.2",
-  "step": 86,
-  "slug": "tab-colors",
-  "description_ar": "تنظيم التبويبات وتمييز البطاقات بالألوان"
+  "version": "1.47.3",
+  "step": 87,
+  "slug": "color-picker",
+  "description_ar": "منتقي الألوان والضغط على بطاقات المنتجات"
 }

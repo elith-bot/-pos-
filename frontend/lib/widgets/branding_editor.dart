@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import '../services/system_settings_service.dart';
+import 'brand_color_picker.dart';
 
 const defaultBranding = <String, dynamic>{
   'primary': '#0EA5E9', 'secondary': '#176E65', 'accent': '#D6AB67',
@@ -19,8 +20,6 @@ Color brandColor(dynamic hex, Color fallback) {
   if (hex is! String || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(hex)) return fallback;
   return Color(0xff000000 | int.parse(hex.substring(1), radix: 16));
 }
-
-String _hex(Color color) => '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 
 class BusinessLogo extends StatelessWidget {
   const BusinessLogo({super.key, this.size = 48});
@@ -73,41 +72,14 @@ class _BrandingEditorState extends State<BrandingEditor> {
   }
 
   Future<void> pickColor(String key) async {
-    var selected = brandColor(current[key], Colors.blue);
-    var opacity = (current['${key}_opacity'] as num).toDouble().clamp(0.0, 100.0);
-    final controller = TextEditingController(text: _hex(selected));
-    final result = await showDialog<({String hex, int opacity})>(context: context, builder: (context) =>
-      StatefulBuilder(builder: (context, setDialog) => AlertDialog(
-        title: Text(brandLabels[key]!),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(height: 46, color: Colors.white,
-            child: ColoredBox(color: selected.withValues(alpha: opacity / 100))),
-          TextField(controller: controller, textDirection: TextDirection.ltr,
-            decoration: const InputDecoration(labelText: 'HEX'),
-            onChanged: (v) => setDialog(() => selected = brandColor(v, selected))),
-          for (var channel = 0; channel < 3; channel++)
-            Slider(value: [selected.r, selected.g, selected.b][channel],
-              onChanged: (v) => setDialog(() {
-                selected = selected.withValues(
-                  red: channel == 0 ? v : null, green: channel == 1 ? v : null,
-                  blue: channel == 2 ? v : null);
-                controller.text = _hex(selected);
-              })),
-          Text('الشفافية ${(100 - opacity).round()}٪'),
-          Slider(value: 100 - opacity, min: 0, max: 100, divisions: 100,
-            onChanged: (v) => setDialog(() => opacity = 100 - v)),
-          const Text('0٪ معتم · 100٪ شفاف', style: TextStyle(fontSize: 12)),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
-          FilledButton(onPressed: () {
-            if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(controller.text)) {
-              Navigator.pop(context, (hex: controller.text.toUpperCase(), opacity: opacity.round()));
-            }
-          }, child: const Text('اختيار')),
-        ],
-      )));
-    controller.dispose();
+    final result = await showDialog<({String hex, int opacity})>(
+      context: context,
+      builder: (_) => BrandColorPicker(
+        title: brandLabels[key]!,
+        initialColor: brandColor(current[key], Colors.blue),
+        initialOpacity: (current['${key}_opacity'] as num).toDouble().clamp(0.0, 100.0),
+      ),
+    );
     if (result != null && mounted) update({...current, key: result.hex, '${key}_opacity': result.opacity});
   }
 
