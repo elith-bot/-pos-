@@ -1,6 +1,6 @@
 {
-  "version": "1.53.1",
-  "step": 94,
-  "slug": "arabic-cloud-platform-docs",
-  "description_ar": "كتابة توثيق أساس منصة Moon POS السحابية باللغة العربية"
+  "version": "1.54.0",
+  "step": 95,
+  "slug": "cloud-service-bootstrap",
+  "description_ar": "إضافة خدمة سحابية مستقلة وإعداد MySQL وفحص الصحة والترحيل الأول"
 }

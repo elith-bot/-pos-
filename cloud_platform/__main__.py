@@ -1,0 +1,29 @@
+"""أوامر تشغيل وترحيل خدمة Moon POS السحابية."""
+
+import argparse
+import os
+
+from waitress import serve
+
+from cloud_platform.app import create_app
+from cloud_platform.database import create_database_engine, migrate_database
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="moon-pos-cloud")
+    parser.add_argument("command", nargs="?", choices=("serve", "migrate"), default="serve")
+    arguments = parser.parse_args()
+    engine = create_database_engine()
+
+    if arguments.command == "migrate":
+        migrate_database(engine)
+        print("اكتملت ترحيلات قاعدة Moon POS السحابية.")
+        return
+
+    app = create_app({"CLOUD_ENGINE": engine})
+    serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), threads=8)
+
+
+if __name__ == "__main__":
+    main()
+
