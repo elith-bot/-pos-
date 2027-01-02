@@ -1,6 +1,6 @@
 {
-  "version": "1.62.0",
-  "step": 112,
-  "slug": "platform-catalog-table-fixes",
-  "description_ar": "إصلاح جلسات المنصة وإدارة الفئات والطاولات"
+  "version": "1.62.1",
+  "step": 113,
+  "slug": "admin-create-dialog-context",
+  "description_ar": "إصلاح فتح نوافذ إنشاء حساب ومتجر الإدارة"
 }

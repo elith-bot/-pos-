@@ -884,6 +884,7 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
   int? selectedAccountId;
   bool loading = true;
   String? error;
+  BuildContext? _pageContext;
 
   @override
   void initState() {
@@ -964,7 +965,7 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
 
   Future<void> createStore(Map<String, dynamic> account) async {
     final data = await showDialog<Map<String, dynamic>>(
-      context: context,
+      context: _pageContext ?? context,
       barrierDismissible: false,
       builder: (_) => CustomerForm(
         storeMode: true,
@@ -1000,7 +1001,7 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
     String plan = 'unassigned';
     try {
       final result = await showDialog<bool>(
-        context: context,
+        context: _pageContext ?? context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, update) => AlertDialog(
             title: const Text('إنشاء حساب زبون'),
@@ -1129,7 +1130,7 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
       }
     } catch (exception) {
       if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
+        ScaffoldMessenger.of(_pageContext ?? context).showSnackBar(
           SnackBar(
             content: Text(
               exception.toString().replaceFirst('FormatException: ', ''),
@@ -1281,7 +1282,10 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
       textDirection: TextDirection.rtl,
       child: child ?? const SizedBox.shrink(),
     ),
-    home: Scaffold(
+    home: Builder(
+      builder: (pageContext) {
+        _pageContext = pageContext;
+        return Scaffold(
       appBar: AppBar(
         title: const Text('إدارة Moon POS'),
         actions: [
@@ -1435,6 +1439,8 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
                 ),
               ),
             ),
+        );
+      },
     ),
   );
 }
