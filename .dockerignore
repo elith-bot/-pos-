@@ -1,0 +1,19 @@
+.git
+.gitignore
+**/.env
+**/app_database.db*
+**/cashier.db*
+**/sales_system.db*
+cloud_platform/local-development.sqlite3*
+cloud_platform/local-session.secret
+cloud_platform/store-data/
+dist/
+release-build/
+local-backups/
+packaging/POS Exports/
+frontend/build/
+frontend/.dart_tool/
+frontend/.flutter-plugins*
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]

@@ -38,6 +38,7 @@ backend/logs/
 /backend/inventory-demo.sqlite3*
 /cloud_platform/local-development.sqlite3*
 /cloud_platform/local-session.secret
+/cloud_platform/store-data/
 /backend/instance/*-cashier-link/
 **/cashier-link.json
 **/cashier-link.tmp

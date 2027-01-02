@@ -3,10 +3,13 @@ import 'local_store_native.dart' if (dart.library.html) 'local_store_web.dart';
 import '../models/user_model.dart';
 
 class SessionService {
-  static const String _sessionKey = 'app_cashier_user_session';
+  static String get _tenantScope => Uri.tryParse(hostedStoreServer ?? '')?.path ?? '';
+  static String get _sessionKey => 'app_cashier_user_session$_tenantScope';
+  static String get _tokenKey => 'app_cashier_token$_tenantScope';
 
-  static String? get token => store['app_cashier_token'];
+  static String? get token => store[_tokenKey];
   static String get serverUrl {
+    if (hostedStoreServer case final url?) return url;
     if (const bool.fromEnvironment('POS_PACKAGED')) return localServer;
     if (const bool.fromEnvironment('POS_CLIENT_EXPORT')) {
       final configured = const String.fromEnvironment('POS_SERVER_URL');
@@ -29,7 +32,7 @@ class SessionService {
         'created_at': user.createdAt,
       });
       store[_sessionKey] = jsonStr;
-      if (token != null) store['app_cashier_token'] = token;
+      if (token != null) store[_tokenKey] = token;
     } catch (e) {
       print('Save session error: $e');
     }
@@ -51,7 +54,7 @@ class SessionService {
   static Future<void> clearSession() async {
     try {
       store.remove(_sessionKey);
-      store.remove('app_cashier_token');
+      store.remove(_tokenKey);
     } catch (e) {
       print('Clear session error: $e');
     }

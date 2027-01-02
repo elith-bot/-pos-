@@ -692,8 +692,37 @@ def create_app(test_config=None):
             return page(store["display_name"], """<section class="card"><h1>{{ name }}</h1>
             <p class="muted">هذا المتجر ينتظر موافقة التفعيل من Moon POS.</p></section>""", name=store["display_name"]), 403
         return page(store["display_name"], """<section class="card"><h1>{{ name }}</h1>
-            <p class="muted">تم تفعيل رابط المتجر. واجهة الكاشير السحابي قيد التجهيز.</p></section>""",
-                    name=store["display_name"])
+            <p class="muted">تعذر تجهيز بيانات نقطة البيع. تأكد من وجود مالك مرتبط بحساب المتجر ثم أعد فتح الرابط.</p></section>""",
+                    name=store["display_name"]), 503
+
+    @app.get("/_cloud-pos/<int:store_id>")
+    def cloud_pos_web(store_id):
+        with engine.connect() as connection:
+            store = connection.execute(text("SELECT display_name,status FROM cloud_stores WHERE id=:id"),
+                                       {"id": store_id}).mappings().first()
+        if not store or store["status"] != "active":
+            return "المتجر غير متاح.", 404
+        web_root = Path(app.config.get("CLOUD_POS_WEB_ROOT") or
+                        Path(__file__).resolve().parent.parent / "release-build" / "flutter-admin" / "store-pos-web")
+        index = web_root / "index.html"
+        if not index.is_file():
+            return "واجهة الكاشير السحابي غير مبنية بعد.", 503
+        response = app.response_class(index.read_text(encoding="utf-8"), mimetype="text/html")
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.get("/pos-assets/<path:filename>")
+    def cloud_pos_asset(filename):
+        web_root = Path(app.config.get("CLOUD_POS_WEB_ROOT") or
+                        Path(__file__).resolve().parent.parent / "release-build" / "flutter-admin" / "store-pos-web")
+        if not (web_root / "index.html").is_file():
+            return "واجهة الكاشير السحابي غير مبنية بعد.", 404
+        return send_from_directory(web_root, filename)
+
+    from cloud_platform.tenant_runtime import StoreTenantRuntime
+    pos_web_root = Path(app.config.get("CLOUD_POS_WEB_ROOT") or
+                        Path(__file__).resolve().parent.parent / "release-build" / "flutter-admin" / "store-pos-web")
+    app.wsgi_app = StoreTenantRuntime(app, engine, pos_web_root)
 
     return app
 

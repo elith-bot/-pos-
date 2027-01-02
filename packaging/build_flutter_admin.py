@@ -11,6 +11,7 @@ flutter = shutil.which('flutter.bat' if os.name == 'nt' else 'flutter')
 output = root / 'release-build' / 'flutter-admin'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--web-only', action='store_true')
+parser.add_argument('--store-web-only', action='store_true')
 args = parser.parse_args()
 if not flutter:
     parser.error('Add Flutter to PATH before building the admin console.')
@@ -33,16 +34,22 @@ with tempfile.TemporaryDirectory(prefix='pos-admin-flutter-') as directory:
     shutil.copytree(root / 'frontend', stage,
                     ignore=shutil.ignore_patterns('build', '.dart_tool', '.git', 'ephemeral', '.plugin_symlinks'))
     run_flutter('pub', 'get')
-    for platform, source, target in (
-        ('windows', 'build/windows/x64/runner/Release', 'admin-native'),
-        ('web', 'build/web', 'admin-web'),
-    ):
-        if platform == 'windows' and (args.web_only or os.name != 'nt'):
-            continue
-        run_flutter('build', platform, '--release', '--target', 'lib/admin_main.dart')
-        shutil.copytree(stage / source, output / target, dirs_exist_ok=True)
-        if platform == 'web':
-            # The cloud portal hosts the same Flutter admin source under /admin/ui/.
-            run_flutter('build', 'web', '--release', '--target', 'lib/admin_main.dart',
-                        '--base-href', '/admin/ui/', '--output', str(stage / 'cloud-admin-web'))
-            shutil.copytree(stage / 'cloud-admin-web', output / 'cloud-admin-web', dirs_exist_ok=True)
+    if not args.store_web_only:
+        for platform, source, target in (
+            ('windows', 'build/windows/x64/runner/Release', 'admin-native'),
+            ('web', 'build/web', 'admin-web'),
+        ):
+            if platform == 'windows' and (args.web_only or os.name != 'nt'):
+                continue
+            run_flutter('build', platform, '--release', '--target', 'lib/admin_main.dart')
+            shutil.copytree(stage / source, output / target, dirs_exist_ok=True)
+            if platform == 'web':
+                # The cloud portal hosts the same Flutter admin source under /admin/ui/.
+                run_flutter('build', 'web', '--release', '--target', 'lib/admin_main.dart',
+                            '--base-href', '/admin/ui/', '--output', str(stage / 'cloud-admin-web'))
+                shutil.copytree(stage / 'cloud-admin-web', output / 'cloud-admin-web', dirs_exist_ok=True)
+    # Store POS uses one static bundle; the server derives the API tenant
+    # from /<account>/<store>/pos and mounts the matching isolated backend.
+    run_flutter('build', 'web', '--release', '--target', 'lib/main.dart',
+                '--base-href', '/pos-assets/', '--output', str(stage / 'store-pos-web'))
+    shutil.copytree(stage / 'store-pos-web', output / 'store-pos-web', dirs_exist_ok=True)

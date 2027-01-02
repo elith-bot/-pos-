@@ -1,6 +1,6 @@
 {
-  "version": "1.60.0",
-  "step": 110,
-  "slug": "cloud-admin-accounts-stores",
-  "description_ar": "واجهة ويب سحابية لإدارة الحسابات والمتاجر"
+  "version": "1.61.0",
+  "step": 111,
+  "slug": "cloud-pos-store-isolation",
+  "description_ar": "تشغيل POS والمنيو السحابيين بعزل بيانات كل متجر"
 }

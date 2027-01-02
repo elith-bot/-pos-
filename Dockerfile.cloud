@@ -1,14 +1,40 @@
+FROM debian:bookworm-slim AS web-build
+
+ARG FLUTTER_REVISION=924134a44c189315be2148659913dda1671cbe99
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash ca-certificates git curl unzip xz-utils zip libglu1-mesa \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch stable https://github.com/flutter/flutter.git /opt/flutter \
+    && git -C /opt/flutter fetch --depth 1 origin ${FLUTTER_REVISION} \
+    && git -C /opt/flutter checkout ${FLUTTER_REVISION}
+ENV PATH="/opt/flutter/bin:/opt/flutter/bin/cache/dart-sdk/bin:${PATH}"
+RUN flutter config --enable-web
+WORKDIR /app/frontend
+COPY frontend /app/frontend
+RUN flutter pub get --enforce-lockfile \
+    && flutter build web --release --target lib/admin_main.dart \
+        --base-href /admin/ui/ --output /app/web/cloud-admin-web \
+    && flutter build web --release --target lib/main.dart \
+        --base-href /pos-assets/ --output /app/web/store-pos-web
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    CLOUD_AUTO_MIGRATE=1
 
 WORKDIR /app
 
 COPY cloud_platform/requirements.txt /app/cloud_platform/requirements.txt
-RUN pip install --no-cache-dir -r /app/cloud_platform/requirements.txt
+COPY backend/requirements.txt /app/backend/requirements.txt
+RUN pip install --no-cache-dir -r /app/cloud_platform/requirements.txt \
+    && pip install --no-cache-dir -r /app/backend/requirements.txt
 
 COPY cloud_platform /app/cloud_platform
+COPY backend /app/backend
+COPY --from=web-build /app/web/cloud-admin-web /app/release-build/flutter-admin/cloud-admin-web
+COPY --from=web-build /app/web/store-pos-web /app/release-build/flutter-admin/store-pos-web
 
+VOLUME ["/data"]
 EXPOSE 8080
 CMD ["python", "-m", "cloud_platform", "serve"]

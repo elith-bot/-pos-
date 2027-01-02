@@ -148,7 +148,9 @@ def create_app(test_config=None):
             if manager:
                 from customer_bootstrap import bootstrap_customer
                 bootstrap_customer(manager.deployment)
-            if User.query.count() == 0 and not app.config.get('LICENSE_REQUIRED') and not getattr(__import__('sys'), 'frozen', False):
+            if (User.query.count() == 0 and not app.config.get('LICENSE_REQUIRED')
+                    and not app.config.get('CLOUD_TENANT')
+                    and not getattr(__import__('sys'), 'frozen', False)):
                 dev = User(
                     username='admin',
                     password_hash=generate_password_hash('admin123'),

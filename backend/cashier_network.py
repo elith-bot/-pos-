@@ -387,6 +387,11 @@ def from_local_ui():
 
 
 def install_cashier_network(app):
+    # Cloud stores use browser sessions and an isolated store database. A
+    # per-store instance must never start a host listener on the shared cloud
+    # process or forward traffic through another store's local network link.
+    if app.config.get('CLOUD_TENANT'):
+        return
     link = CashierLink(app)
     app.extensions['cashier_link'] = link
 

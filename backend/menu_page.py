@@ -155,6 +155,7 @@ body{background:var(--brand-background);color:var(--page-ink,#000)}
 <footer class="shell">Moon POS · Moon Platform</footer>
 <div class="veil" id="veil"></div><button class="mobile-cart" id="open" type="button" aria-controls="cart" aria-expanded="false">عرض السلة</button>
 <script>
+const MENU_BASE='__MENU_BASE__';
 const el=id=>document.getElementById(id);
 let data, category='الكل', cart=[], key=null, sending=false;
 const money=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2})+' د.ع';
@@ -256,7 +257,7 @@ el('send').onclick=async()=>{
  sending=true;renderCart();
  if(!key){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);key=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}
  try{
-  const response=await fetch('/menu/order',{method:'POST',headers:{'Content-Type':'application/json'},
+  const response=await fetch(MENU_BASE+'/menu/order',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({request_key:key,table_id:targetTableId(),
     items:cart.filter(x=>!x.game).map(x=>({product_id:x.product_id,variant_id:x.variant_id,quantity:x.quantity})),
     games:cart.filter(x=>x.game).map(x=>({station_id:x.game,minutes:x.quantity}))})});
@@ -266,7 +267,7 @@ el('send').onclick=async()=>{
  finally{sending=false;renderCart()}
 };
 (async()=>{try{
- const response=await fetch('/menu/data'+location.search);data=await response.json();
+ const response=await fetch(MENU_BASE+'/menu/data'+location.search);data=await response.json();
  if(!response.ok)throw Error(data.message);
  if(!data.table_id){
    el('table-target-wrap').hidden=false;

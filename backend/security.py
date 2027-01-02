@@ -3,7 +3,7 @@ import hashlib
 import re
 import secrets
 from datetime import datetime, timedelta
-from flask import request, jsonify, g
+from flask import request, jsonify, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 from models import db, User, AuthSession
 from role_access import role_rank, permissions_for, has_permission, allowed_endpoint
@@ -86,6 +86,8 @@ def install_security(app):
             return failure('الحساب معطل. راجع الإدارة.', 401)
         g.current_user = user
         g.auth_session = session
+        if current_app.config.get('CLOUD_TENANT') and request.endpoint == 'switch_db':
+            return failure('تبديل قاعدة البيانات يُدار من المنصة ولا يتاح داخل متجر سحابي.')
         if not allowed_endpoint(request.endpoint, request.method):
             return failure('ليس لديك صلاحية لتنفيذ هذا الإجراء.')
         return None

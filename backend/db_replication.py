@@ -16,6 +16,8 @@ replication_bp = Blueprint('replication', __name__)
 @replication_bp.route('/api/sync/snapshot', methods=['GET'])
 def get_snapshot():
     """Primary server endpoint: returns complete state or delta changes since timestamp."""
+    if current_app.config.get('CLOUD_TENANT'):
+        return jsonify(status='error', message='المزامنة بين أجهزة الكاشير غير متاحة في نسخة المتجر السحابية.'), 403
     since = request.args.get('since')
     group_id = request.headers.get('X-POS-Group-ID')
 

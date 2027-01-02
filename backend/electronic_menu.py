@@ -107,7 +107,8 @@ def qr_png(url, center_label=None):
 def install_menu(app):
     @app.get('/menu')
     def electronic_menu_page():
-        return MENU_HTML, 200, {'Content-Type': 'text/html; charset=utf-8'}
+        html = MENU_HTML.replace('__MENU_BASE__', request.script_root.rstrip('/'))
+        return html, 200, {'Content-Type': 'text/html; charset=utf-8'}
 
     @app.get('/menu/data')
     def electronic_menu_data():
@@ -220,7 +221,7 @@ def install_menu(app):
             row.hidden_products, row.public_origin = json.dumps(hidden), origin
             db.session.merge(row)
             db.session.commit()
-        origin = row.public_origin or request.url_root.rstrip('/')
+        origin = row.public_origin or (request.host_url.rstrip('/') + request.script_root.rstrip('/'))
         links = []
         for table in Table.query.order_by(Table.table_number):
             url = f'{origin}/menu?table={table.id}'
