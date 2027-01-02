@@ -352,6 +352,7 @@ class PosScreenState extends State<PosScreen> {
   Future<String>? _checkoutTarget;
   Timer? _checkoutTimer;
   bool _sendingCheckout = false;
+  bool _offlineSalesAllowed = false;
   String? _tableRevision;
   String? _kitchenRequestId;
   String? _kitchenRequestSnapshot;
@@ -3775,7 +3776,19 @@ class PosScreenState extends State<PosScreen> {
         _notice('تعذرت قراءة طلبات البيع المحفوظة على هذا الجهاز.');
       });
     }
+    unawaited(_loadOfflineSalesPreference());
     unawaited(_warmCheckoutTarget(scope));
+  }
+
+  Future<void> _loadOfflineSalesPreference() async {
+    try {
+      final data = await ApiService.businessRequest('/api/cashier-link');
+      if (mounted) {
+        setState(() => _offlineSalesAllowed = data['offline_sales'] == true);
+      }
+    } catch (_) {
+      _offlineSalesAllowed = false;
+    }
   }
 
   Future<void> _warmCheckoutTarget(String scope) async {
@@ -3834,7 +3847,7 @@ class PosScreenState extends State<PosScreen> {
     setState(() => _busy = true);
     try {
       final previous = PendingCheckout.firstFor(scope);
-      if (previous != null) {
+      if (previous != null && !_offlineSalesAllowed) {
         setState(() => _pendingCheckout = previous);
         _scheduleCheckoutRetry();
         _notice('راجع عملية البيع المعلّقة قبل إكمال حساب جديد.');
@@ -3845,10 +3858,12 @@ class PosScreenState extends State<PosScreen> {
         try {
           target = await _identifyCheckoutTarget(scope);
         } catch (_) {
-          _notice(
-            'اتصل بالكاشير الرئيسي أولاً حتى يقدر الجهاز يحفظ الطلبات عند الانقطاع.',
-          );
-          return;
+          if (!_offlineSalesAllowed) {
+            _notice(
+              'اتصل بالكاشير الرئيسي أولاً حتى يقدر الجهاز يحفظ الطلبات عند الانقطاع.',
+            );
+            return;
+          }
         }
       }
       if (!mounted || ApiService.checkoutScope != scope) return;
@@ -3868,11 +3883,11 @@ class PosScreenState extends State<PosScreen> {
       }
       final pending = PendingCheckout.create(scope, {
         ...body,
-        'checkout_target': target,
+        if (target != null) 'checkout_target': target,
       });
       pending.save();
       setState(() {
-        _pendingCheckout = pending;
+        _pendingCheckout = PendingCheckout.firstFor(scope);
         _checkoutMessage = null;
         if (body['kitchen_ticket_id'] == null) {
           _sentToKitchen = {};
@@ -4050,6 +4065,24 @@ class PosScreenState extends State<PosScreen> {
       _pendingCheckout = retry;
       _scheduleCheckoutRetry();
     }
+    if (!pending.body.containsKey('checkout_target')) {
+      try {
+        final target = await _identifyCheckoutTarget(pending.scope);
+        final ready = PendingCheckout(pending.key, pending.scope, {
+          ...pending.body,
+          'checkout_target': target,
+        });
+        ready.save();
+        pending = ready;
+        _pendingCheckout = ready;
+      } catch (_) {
+        if (mounted) {
+          setState(() => _checkoutMessage =
+              'البيع محفوظ على هذا الجهاز؛ ينتظر رجوع اتصال الرئيسي للمزامنة.');
+        }
+        return;
+      }
+    }
     final checkout = pending;
     setState(() => _sendingCheckout = true);
     try {
@@ -4158,7 +4191,7 @@ class PosScreenState extends State<PosScreen> {
           children: [
             Text(
               pending.review == null
-                  ? 'بيع بانتظار التأكيد'
+                  ? 'بيع بانتظار التأكيد • ${PendingCheckout.countFor(pending.scope)} بالانتظار'
                   : 'بيع يحتاج مراجعة',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),

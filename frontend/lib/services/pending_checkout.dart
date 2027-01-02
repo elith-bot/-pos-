@@ -41,6 +41,19 @@ class PendingCheckout {
     return null;
   }
 
+  static int countFor(String scope) {
+    var count = 0;
+    for (final key in storage.checkoutKeys()) {
+      final raw = storage.readCheckout(key);
+      if (raw == null) continue;
+      try {
+        final record = jsonDecode(raw) as Map<String, dynamic>;
+        if (record['scope'] == scope) count++;
+      } catch (_) {}
+    }
+    return count;
+  }
+
   static String? cachedTarget(String scope) {
     final raw = storage.readCheckout('target');
     if (raw == null) return null;

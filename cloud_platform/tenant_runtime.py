@@ -89,6 +89,8 @@ class StoreTenantRuntime:
             "SECRET_KEY": stable_secret,
             "LICENSE_REQUIRED": False,
             "CLOUD_TENANT": True,
+            "CLOUD_STORE_ID": store["id"],
+            "CLOUD_POS_DATA_DIR": os.environ.get("CLOUD_POS_DATA_DIR", ""),
         })
         self.configure_store(pos_app, store)
         return pos_app

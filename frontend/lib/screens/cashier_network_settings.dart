@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -16,6 +18,7 @@ class CashierNetworkSettings extends StatefulWidget {
 class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
   static const endpoint = '/api/cashier-link';
   final _name = TextEditingController();
+  final _parentUrl = TextEditingController();
   Map<String, dynamic> _state = {};
   List<Map<String, dynamic>> _devices = [];
   String? _target;
@@ -23,16 +26,24 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
   bool _busy = false;
   bool _loaded = false;
   bool _scanned = false;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _perform(_load);
+    _refreshTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && !_busy && _loaded && appPermissions.has('network.host')) {
+        _refreshHostState();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _name.dispose();
+    _parentUrl.dispose();
     super.dispose();
   }
 
@@ -56,8 +67,16 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
     setState(() {
       _state = data;
       _name.text = (data['name'] as String?) ?? '';
+      _parentUrl.text = (data['upstream_url'] as String?) ?? _parentUrl.text;
       _loaded = true;
     });
+  }
+
+  Future<void> _refreshHostState() async {
+    try {
+      final data = await ApiService.businessRequest(endpoint);
+      if (mounted) setState(() => _state = {..._state, ...data});
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> _action(
@@ -76,12 +95,12 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('رمز ربط جهاز واحد'),
+        title: const Text('رمز طلب ربط'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('أدخل الرمز على الكاشير المطلوب ربطه خلال ثلاث دقائق.'),
+            const Text('أدخل الرابط والرمز على الجهاز الفرعي خلال ثلاث دقائق، ثم وافق على طلبه من هذه الصفحة.'),
             const SizedBox(height: 12),
             SelectableText(code, textDirection: TextDirection.ltr),
           ],
@@ -126,7 +145,8 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
 
   Future<void> _connect() async {
     final selected = _target;
-    if (selected == null) return;
+    final parentUrl = _parentUrl.text.trim();
+    if (selected == null && parentUrl.isEmpty) return;
     var code = '';
     final accepted = await showDialog<bool>(
       context: context,
@@ -135,7 +155,7 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('بعد الربط سجل الدخول بحساب الكاشير الرئيسي. الأجهزة التابعة لهذا الكاشير تحتاج ربطاً جديداً.'),
+            const Text('سيُرسل طلباً للموافقة على هذا الجهاز. بعد قبول الطلب، سجّل الدخول بحساب الكاشير الرئيسي.'),
             const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(labelText: 'رمز الربط'),
@@ -152,9 +172,41 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
       ),
     );
     if (accepted == true && mounted) {
-      await _action('connect', {'id': selected, 'code': code.trim()});
+      await _action(
+        parentUrl.isNotEmpty ? 'connect_url' : 'connect',
+        parentUrl.isNotEmpty
+            ? {'url': parentUrl, 'code': code.trim()}
+            : {'id': selected, 'code': code.trim()},
+      );
+      final deadline = DateTime.now().add(const Duration(minutes: 3));
+      var connected = false;
+      while (mounted && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        try {
+          final status = await _action('pair_status');
+          if (status['state'] == 'approved') {
+            connected = true;
+            break;
+          }
+        } catch (error) {
+          final message = '$error';
+          if (!message.contains('pending')) rethrow;
+        }
+      }
+      if (!connected) throw Exception('انتهت مهلة موافقة الرئيسي. أعد إرسال طلب الربط.');
       await _reopenLogin();
     }
+  }
+
+  Future<void> _decideRequest(String requestId, bool approve) async {
+    await _action(approve ? 'approve' : 'reject', {'request_id': requestId});
+    await _load();
+  }
+
+  Future<void> _revokeChild(String id) async {
+    await _action('revoke', {'id': id});
+    await _load();
   }
 
   Future<void> _disconnect() async {
@@ -221,6 +273,30 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
                 ),
               ],
             ),
+          if (hosting && (_state['pending_requests'] as List? ?? []).isNotEmpty) ...[
+            const Divider(),
+            Text('طلبات ربط بانتظار الموافقة', style: Theme.of(context).textTheme.titleSmall),
+            for (final request in (_state['pending_requests'] as List).cast<Map<String, dynamic>>())
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(request['name'] as String? ?? 'كاشير فرعي'),
+                subtitle: const Text('طلب هذا الجهاز الارتباط بهذا الرئيسي.'),
+                trailing: Wrap(spacing: 4, children: [
+                  IconButton(tooltip: 'موافقة', onPressed: _busy ? null : () => _perform(() => _decideRequest(request['request_id'] as String, true)), icon: const Icon(Icons.check_circle_outline)),
+                  IconButton(tooltip: 'رفض', onPressed: _busy ? null : () => _perform(() => _decideRequest(request['request_id'] as String, false)), icon: const Icon(Icons.cancel_outlined)),
+                ]),
+              ),
+          ],
+          if (hosting && (_state['children'] as List? ?? []).isNotEmpty) ...[
+            const Divider(),
+            Text('الأفرع المرتبطة', style: Theme.of(context).textTheme.titleSmall),
+            for (final child in (_state['children'] as List).cast<Map<String, dynamic>>())
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(child['name'] as String? ?? 'كاشير فرعي'),
+                trailing: IconButton(tooltip: 'فصل الفرع', onPressed: _busy ? null : () => _perform(() => _revokeChild(child['id'] as String)), icon: const Icon(Icons.link_off)),
+              ),
+          ],
           if (hosting && _state['listening'] == false)
             const Text('خدمة الربط متوقفة. اضغط حفظ اسم الكاشير لإعادة تشغيلها.'),
         ],
@@ -233,6 +309,26 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
                 : 'الجهاز المرتبط: $connected'),
             OutlinedButton(onPressed: _busy ? null : () => _perform(_disconnect), child: const Text('فصل الاتصال')),
           ],
+          TextField(
+            controller: _parentUrl,
+            enabled: !_busy,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'رابط الكاشير الرئيسي',
+              hintText: 'https://192.168.1.10:42159 أو https://moonpos.com/account/store',
+              helperText: 'محلياً استخدم IP الشبكة أو localhost إذا كانا على نفس الجهاز. سحابياً استخدم رابط الحساب والمتجر.',
+            ),
+            textDirection: TextDirection.ltr,
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: _busy || _parentUrl.text.trim().isEmpty
+                ? null
+                : () => _perform(_connect),
+            icon: const Icon(Icons.link),
+            label: const Text('إرسال طلب ربط'),
+          ),
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _perform(_discover),
             icon: const Icon(Icons.wifi_find),
@@ -253,10 +349,23 @@ class _CashierNetworkSettingsState extends State<CashierNetworkSettings> {
             ),
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: _busy || _target == null ? null : () => _perform(_connect),
-              child: const Text('الاتصال بالكاشير المحدد'),
+              onPressed: _busy || _target == null ? null : () {
+                _parentUrl.clear();
+                _perform(_connect);
+              },
+              child: const Text('إرسال طلب ربط بالكاشير المحدد'),
             ),
           ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('السماح بحفظ البيع عند انقطاع الاتصال'),
+            subtitle: const Text('المبيعات تبقى بانتظار تأكيد الرئيسي؛ تُرسل تلقائياً بعد رجوع الاتصال.'),
+            value: _state['offline_sales'] == true,
+            onChanged: _busy ? null : (enabled) => _perform(() async {
+              await _action('offline_sales', {'enabled': enabled});
+              await _load();
+            }),
+          ),
         ],
       ],
     );

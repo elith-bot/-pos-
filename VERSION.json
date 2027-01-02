@@ -1,6 +1,6 @@
 {
-  "version": "1.62.2",
-  "step": 114,
-  "slug": "menu-cart-merge",
-  "description_ar": "دمج الأصناف المتكررة في سلة المنيو"
+  "version": "1.63.0",
+  "step": 115,
+  "slug": "cashier-hierarchy-offline-sync",
+  "description_ar": "ربط هرمي للكاشيرات وموافقة ومبيعات معلقة عند الانقطاع"
 }

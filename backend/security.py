@@ -74,7 +74,10 @@ def session_principal(header):
 def install_security(app):
     @app.before_request
     def authenticate():
-        if request.method == 'OPTIONS' or request.endpoint in {'health_check', 'login', 'license_status', 'activate_license', 'activate_license_online', 'replication.get_snapshot', 'cashier_link_settings', 'cashier_link_recover'}:
+        if request.method == 'OPTIONS' or request.endpoint in {
+                'health_check', 'login', 'license_status', 'activate_license', 'activate_license_online',
+                'replication.get_snapshot', 'cashier_link_settings', 'cashier_link_recover',
+                'cloud_pair_request', 'cloud_pair_status', 'cloud_cashier_path'}:
             return None
         if not request.path.startswith('/api/') or request.endpoint is None:
             return None

@@ -2,12 +2,13 @@
 Synchronizes local shadow databases on actual database modifications and enforces
 a strict startup gate preventing split-brain transactions when the primary server is down.
 """
+import hashlib
 import json
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify, current_app
-from models import db, Product, ProductVariant, ProductCategory, VariantType, Table, Sale, Expense
+from models import db, CustomRole, User, Product, ProductVariant, ProductCategory, VariantType, Table, Sale, Expense
 from system_settings import SystemSettings
 
 replication_bp = Blueprint('replication', __name__)
@@ -17,13 +18,16 @@ replication_bp = Blueprint('replication', __name__)
 def get_snapshot():
     """Primary server endpoint: returns complete state or delta changes since timestamp."""
     if current_app.config.get('CLOUD_TENANT'):
-        return jsonify(status='error', message='المزامنة بين أجهزة الكاشير غير متاحة في نسخة المتجر السحابية.'), 403
+        link = current_app.extensions.get('cashier_link')
+        raw = request.headers.get('X-Cashier-Link', '')
+        if not link or not raw or hashlib.sha256(raw.encode()).hexdigest() not in link.state['clients']:
+            return jsonify(status='error', message='اعتماد مزامنة هذا الكاشير غير صالح.'), 403
     since = request.args.get('since')
     group_id = request.headers.get('X-POS-Group-ID')
 
     topology = current_app.config.get('TOPOLOGY') or {}
     expected_group = topology.get('group_id')
-    if expected_group and group_id != expected_group:
+    if expected_group and group_id != expected_group and not request.environ.get('pos.cashier_link'):
         return jsonify(status='error', code='unauthorized_group', message='مجموعة المحل غير متطابقة'), 403
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -34,8 +38,17 @@ def get_snapshot():
     # The terminal's shadow database receives dining tables only. Device
     # carts and their station mappings are accessed through the primary.
     tables = [t.to_dict() for t in Table.query.filter(Table.table_number >= 0)]
+    users = [dict(id=u.id, username=u.username, full_name=u.full_name, role=u.role, is_active=u.is_active)
+             for u in User.query.all()]
+    roles = [dict(id=r.id, name=r.name, permissions=json.loads(r.permissions_json or '[]'),
+                  default_page=r.default_page) for r in CustomRole.query.all()]
     settings_row = SystemSettings.query.first()
     settings_data = json.loads(settings_row.value) if settings_row else {}
+    link = current_app.extensions.get('cashier_link')
+    try:
+        store_id = link.path([])[-1] if link else None
+    except Exception:
+        store_id = link.state['id'] if link else None
 
     sales_q = Sale.query
     if since:
@@ -57,11 +70,14 @@ def get_snapshot():
 
     return jsonify({
         'status': 'success',
+        'store_id': store_id,
         'timestamp': now_iso,
         'products': products,
         'categories': categories,
         'variant_types': variant_types,
         'tables': tables,
+        'users': users,
+        'roles': roles,
         'sales': sales,
         'expenses': expenses,
         'settings': settings_data
@@ -72,6 +88,15 @@ def apply_snapshot_locally(app, data):
     """Applies incoming replication snapshot into the terminal's local SQLite database."""
     with app.app_context():
         try:
+            link = app.extensions.get('cashier_link')
+            source_id = data.get('store_id')
+            if link:
+                if (not isinstance(source_id, str) or len(source_id) != 32
+                        or any(char not in '0123456789abcdef' for char in source_id)):
+                    return False
+                current_source = link.state.get('sync_source_id')
+                if current_source and current_source != source_id:
+                    return False
             # Catalog data is shared too, so every cashier offers the same
             # category and measurement choices as the main server.
             for category_data in data.get('categories', []):
@@ -144,7 +169,39 @@ def apply_snapshot_locally(app, data):
                 tbl.name = t_data.get('name')
                 tbl.is_active = t_data.get('is_active', False)
 
+            # Mirror users and custom permissions so cached sessions remain
+            # usable for read-only work while an upstream is unavailable.
+            for role_data in data.get('roles', []):
+                role_id = role_data.get('id')
+                if not role_id:
+                    continue
+                role = db.session.get(CustomRole, role_id)
+                if not role:
+                    role = CustomRole(id=role_id, name=role_data.get('name') or role_id)
+                    db.session.add(role)
+                role.name = role_data.get('name') or role.name
+                role.permissions_json = json.dumps(role_data.get('permissions') or [])
+                role.default_page = role_data.get('default_page') or ''
+            for user_data in data.get('users', []):
+                username = user_data.get('username')
+                if not username:
+                    continue
+                user = User.query.filter_by(username=username).first()
+                if not user:
+                    continue
+                user.full_name = user_data.get('full_name') or user.full_name
+                user.role = user_data.get('role') or user.role
+                user.is_active = bool(user_data.get('is_active', True))
+
+            if isinstance(data.get('settings'), dict):
+                settings_row = SystemSettings.query.first()
+                if settings_row:
+                    settings_row.value = json.dumps(data['settings'], ensure_ascii=False)
+                    settings_row.revision = max(settings_row.revision or 1, int(data.get('settings_revision') or 1))
+
             db.session.commit()
+            if link and not link.state.get('sync_source_id'):
+                link.update(sync_source_id=source_id)
             return True
         except Exception:
             db.session.rollback()
