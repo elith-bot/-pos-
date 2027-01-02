@@ -1,6 +1,6 @@
 {
-  "version": "1.62.1",
-  "step": 113,
-  "slug": "admin-create-dialog-context",
-  "description_ar": "إصلاح فتح نوافذ إنشاء حساب ومتجر الإدارة"
+  "version": "1.62.2",
+  "step": 114,
+  "slug": "menu-cart-merge",
+  "description_ar": "دمج الأصناف المتكررة في سلة المنيو"
 }

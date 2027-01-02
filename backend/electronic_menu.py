@@ -170,19 +170,27 @@ def install_menu(app):
                 clean.append(dict(product_id=p.id, variant_id=item.get('variant_id'),
                                   quantity=item.get('quantity')))
             normalized = normalized_items({'items': clean}, saved_prices=True)
-            snapshots = []
+            grouped = {}
             for p, v, qty, price, _, effective in normalized:
+                line_key = (p.id, v.id if v else None)
+                line = grouped.setdefault(line_key, {'product': p, 'variant': v,
+                    'quantity': 0, 'total': 0})
+                line['quantity'] += qty
+                line['total'] = round(line['total'] + price * effective, 2)
+            snapshots = []
+            for line in grouped.values():
+                p, v, qty = line['product'], line['variant'], line['quantity']
                 stock = v.stock_quantity if v and not p.shared_stock else p.stock_quantity
                 if qty > stock:
                     raise ValueError('الكمية المطلوبة غير متوفرة.')
                 if p.has_variants and not v:
                     raise ValueError('اختر قياس المنتج.')
                 snapshots.append(dict(product_id=p.id, variant_id=v.id if v else None,
-                                      quantity=qty, unit_selling_price=price, discount=0,
+                                      quantity=qty, unit_selling_price=v.selling_price if v else p.selling_price, discount=0,
                                       name=f'{p.name} ({v.name})' if v else p.name,
                                       is_weight=bool(p.is_weight),
                                       weight_unit_grams=p.weight_unit_grams if p.is_weight else None,
-                                      total=round(price * effective, 2)))
+                                      total=line['total']))
             games = data.get('games', [])
             if not isinstance(games, list) or len(games) > 20 or (games and
                     not (settings.games and get_settings()['tabs']['games'])):

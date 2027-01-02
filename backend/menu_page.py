@@ -232,8 +232,11 @@ function render(){
    const add=button('إضافة للسلة',()=>{
     const v=selected(),q=Number(qty.value);
     if(!Number.isFinite(q)||q<=0||(!p.weight&&!Number.isInteger(q))||!(v?v.available:p.available))return;
-    cart.push({product_id:p.id,variant_id:v?.id||null,quantity:q,name:p.name+(v?' ('+v.name+')':''),
-      total:(v?v.price:p.price)*q/(p.weight?p.unit:1)});changed();
+    const variantId=v?.id||null, lineTotal=(v?v.price:p.price)*q/(p.weight?p.unit:1);
+    const existing=cart.find(item=>!item.game&&item.product_id===p.id&&item.variant_id===variantId);
+    if(existing){existing.quantity+=q;existing.total=Math.round((existing.total+lineTotal)*100)/100}
+    else cart.push({product_id:p.id,variant_id:variantId,quantity:q,name:p.name+(v?' ('+v.name+')':''),total:lineTotal});
+    changed();
    },'primary');
    function availability(){add.disabled=p.variants.length?!selected()?.available:!p.available;add.textContent=add.disabled?'غير متوفر':'إضافة للسلة'}
    variant.addEventListener('change',availability);availability();
