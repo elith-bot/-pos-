@@ -1,6 +1,6 @@
 {
-  "version": "1.66.2",
-  "step": 120,
-  "slug": "rebuild-activation-web-admin",
-  "description_ar": "إعادة بناء واجهات الويب بعد إصلاح طلب التفعيل"
+  "version": "1.66.3",
+  "step": 121,
+  "slug": "restart-local-platform-server",
+  "description_ar": "إعادة تشغيل خادم المنصة المحلي والتحقق من جاهزيته"
 }
