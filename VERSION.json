@@ -1,6 +1,6 @@
 {
-  "version": "1.65.0",
-  "step": 117,
-  "slug": "fix-large-store-logo-create",
-  "description_ar": "إصلاح حفظ المتجر عند رفع شعار كبير"
+  "version": "1.66.0",
+  "step": 118,
+  "slug": "show-copy-open-store-link",
+  "description_ar": "عرض رابط المتجر ديناميكياً مع النسخ والفتح"
 }

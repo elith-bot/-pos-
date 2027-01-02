@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'admin_environment.dart';
+import 'services/store_link_launcher.dart';
 import 'widgets/branding_editor.dart';
 
 void main() {
@@ -977,6 +978,17 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
   List<Map<String, dynamic>> storesFor(int accountId) =>
       stores.where((store) => store['account_id'] == accountId).toList();
 
+  String storeUrl(Map<String, dynamic> account, Map<String, dynamic> store) =>
+      '${Uri.base.origin}/${account['username']}/${store['slug']}/pos';
+
+  Future<void> copyStoreUrl(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('تم نسخ رابط المتجر')));
+  }
+
   Future<void> createStore(Map<String, dynamic> account) async {
     final data = await showDialog<Map<String, dynamic>>(
       context: _pageContext ?? context,
@@ -1267,6 +1279,37 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
               ),
               childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
               children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'رابط المتجر',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                SelectableText(
+                  storeUrl(account, store),
+                  textDirection: TextDirection.ltr,
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => copyStoreUrl(storeUrl(account, store)),
+                      icon: const Icon(Icons.copy),
+                      label: const Text('نسخ الرابط'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => openStoreLink(storeUrl(account, store)),
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('فتح بتبويب جديد'),
+                    ),
+                  ],
+                ),
+                if (store['status'] != 'active')
+                  const Text(
+                    'المتجر ينتظر التفعيل، وقد لا يفتح للزبائن قبل الموافقة.',
+                  ),
                 Text(
                   'نوع النشاط: ${store['settings']?['preset'] ?? 'غير محدد'}',
                 ),
@@ -1276,8 +1319,6 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
                 Text(
                   'التبويبات: ${(store['settings']?['tabs'] as Map? ?? {}).entries.where((entry) => entry.value == true).map((entry) => entry.key).join('، ')}',
                 ),
-                if (store['status'] == 'active')
-                  Text('الرابط: /${account['username']}/${store['slug']}/pos'),
               ],
             ),
           ),
