@@ -1,6 +1,6 @@
 {
-  "version": "1.59.3",
-  "step": 108,
-  "slug": "preserve-cloud-session",
-  "description_ar": "منع استبدال جلسة البوابة وإتاحة تسجيل الخروج من صفحة المنع"
+  "version": "1.59.4",
+  "step": 109,
+  "slug": "persist-local-session-key",
+  "description_ar": "حفظ مفتاح جلسة البوابة المحلية بين مرات التشغيل"
 }

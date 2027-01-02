@@ -47,7 +47,20 @@ def create_app(test_config=None):
     if not session_secret:
         if os.environ.get("RAILWAY_ENVIRONMENT_NAME"):
             raise RuntimeError("يلزم ضبط CLOUD_SESSION_SECRET في متغيرات Railway.")
-        session_secret = secrets.token_urlsafe(48)
+        secret_path = Path(__file__).resolve().with_name("local-session.secret")
+        try:
+            session_secret = secret_path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            generated_secret = secrets.token_urlsafe(48)
+            try:
+                with secret_path.open("x", encoding="utf-8") as secret_file:
+                    secret_file.write(generated_secret)
+                session_secret = generated_secret
+            except FileExistsError:
+                session_secret = secret_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                app.logger.warning("Could not persist the local session key; sessions may reset after restart.")
+                session_secret = generated_secret
     app.secret_key = session_secret
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,

@@ -37,6 +37,7 @@ backend/logs/
 # Local inventory demo database and SQLite sidecar files.
 /backend/inventory-demo.sqlite3*
 /cloud_platform/local-development.sqlite3*
+/cloud_platform/local-session.secret
 /backend/instance/*-cashier-link/
 **/cashier-link.json
 **/cashier-link.tmp
