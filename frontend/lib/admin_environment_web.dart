@@ -6,6 +6,7 @@ import 'package:web/web.dart' as web;
 
 String get adminUrl => Uri.base.origin;
 String get adminSession => '';
+void redirectAdminPlatform(String path) => web.window.location.href = '${Uri.base.origin}$path';
 
 Future<void> downloadInstaller(String id, String filename, String token) async {
   final path = '/admin-api/exports/${Uri.encodeComponent(id)}';

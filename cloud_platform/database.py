@@ -89,6 +89,7 @@ def initialize_local_schema(engine):
             account_id INTEGER NOT NULL REFERENCES cloud_accounts(id) ON DELETE RESTRICT,
             slug VARCHAR(80) NOT NULL, slug_key VARCHAR(80) NOT NULL,
             display_name VARCHAR(160) NOT NULL,
+            settings_json TEXT,
             status VARCHAR(24) NOT NULL DEFAULT 'pending',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -123,6 +124,9 @@ def initialize_local_schema(engine):
     with engine.begin() as connection:
         for statement in statements:
             connection.exec_driver_sql(statement)
+        columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(cloud_stores)")}
+        if "settings_json" not in columns:
+            connection.exec_driver_sql("ALTER TABLE cloud_stores ADD COLUMN settings_json TEXT")
 
 
 def _migration_files():

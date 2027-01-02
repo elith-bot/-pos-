@@ -1,6 +1,6 @@
 {
-  "version": "1.59.4",
-  "step": 109,
-  "slug": "persist-local-session-key",
-  "description_ar": "حفظ مفتاح جلسة البوابة المحلية بين مرات التشغيل"
+  "version": "1.60.0",
+  "step": 110,
+  "slug": "cloud-admin-accounts-stores",
+  "description_ar": "واجهة ويب سحابية لإدارة الحسابات والمتاجر"
 }

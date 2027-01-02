@@ -15,17 +15,34 @@ args = parser.parse_args()
 if not flutter:
     parser.error('Add Flutter to PATH before building the admin console.')
 
+# Flutter runs Git inside its batch launcher. On managed Windows workspaces the
+# SDK may be owned by Administrators, so pass a per-process safe.directory
+# entry instead of changing the user's global Git configuration.
+flutter_root = Path(flutter).resolve().parent.parent
+flutter_env = dict(os.environ)
+config_count = int(flutter_env.get('GIT_CONFIG_COUNT', '0'))
+flutter_env[f'GIT_CONFIG_KEY_{config_count}'] = 'safe.directory'
+flutter_env[f'GIT_CONFIG_VALUE_{config_count}'] = str(flutter_root).replace('\\', '/')
+flutter_env['GIT_CONFIG_COUNT'] = str(config_count + 1)
+
+def run_flutter(*arguments):
+    subprocess.run([flutter, '--no-version-check', *arguments], cwd=stage, check=True, env=flutter_env)
+
 with tempfile.TemporaryDirectory(prefix='pos-admin-flutter-') as directory:
     stage = Path(directory) / 'frontend'
     shutil.copytree(root / 'frontend', stage,
                     ignore=shutil.ignore_patterns('build', '.dart_tool', '.git', 'ephemeral', '.plugin_symlinks'))
-    subprocess.run([flutter, '--no-version-check', 'pub', 'get'], cwd=stage, check=True)
+    run_flutter('pub', 'get')
     for platform, source, target in (
         ('windows', 'build/windows/x64/runner/Release', 'admin-native'),
         ('web', 'build/web', 'admin-web'),
     ):
         if platform == 'windows' and (args.web_only or os.name != 'nt'):
             continue
-        subprocess.run([flutter, '--no-version-check', 'build', platform, '--release',
-                        '--target', 'lib/admin_main.dart'], cwd=stage, check=True)
+        run_flutter('build', platform, '--release', '--target', 'lib/admin_main.dart')
         shutil.copytree(stage / source, output / target, dirs_exist_ok=True)
+        if platform == 'web':
+            # The cloud portal hosts the same Flutter admin source under /admin/ui/.
+            run_flutter('build', 'web', '--release', '--target', 'lib/admin_main.dart',
+                        '--base-href', '/admin/ui/', '--output', str(stage / 'cloud-admin-web'))
+            shutil.copytree(stage / 'cloud-admin-web', output / 'cloud-admin-web', dirs_exist_ok=True)

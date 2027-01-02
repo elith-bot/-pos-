@@ -1,13 +1,14 @@
 """واجهة الحسابات والمتاجر الأولية لمنصة Moon POS السحابية."""
 
 import hmac
+import json
 import os
 import re
 import secrets
 from datetime import timedelta
 from pathlib import Path
 
-from flask import Flask, jsonify, redirect, render_template_string, request, session, url_for
+from flask import Flask, jsonify, redirect, render_template_string, request, send_from_directory, session, url_for
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -67,7 +68,7 @@ def create_app(test_config=None):
         SESSION_COOKIE_SECURE=bool(os.environ.get("RAILWAY_ENVIRONMENT_NAME")),
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
-        MAX_CONTENT_LENGTH=64 * 1024,
+        MAX_CONTENT_LENGTH=4 * 1024 * 1024,
     )
 
     engine = app.config.get("CLOUD_ENGINE")
@@ -116,7 +117,7 @@ def create_app(test_config=None):
         if request.method != "POST":
             return None
         expected = session.get("_csrf", "")
-        supplied = request.form.get("csrf_token", "")
+        supplied = (request.get_json(silent=True) or {}).get("csrf_token", "") if request.is_json else request.form.get("csrf_token", "")
         if not expected or not hmac.compare_digest(expected, supplied):
             return "انتهت صلاحية النموذج. حدّث الصفحة وحاول مرة ثانية.", 400
         return None
@@ -128,6 +129,133 @@ def create_app(test_config=None):
                                       user_id=user["id"] if user else None,
                                       is_admin=is_platform_admin(user["id"]) if user else False,
                                       csrf=csrf_value())
+
+    def require_platform_admin():
+        user = current_user()
+        if not user:
+            return None, (jsonify(message="سجّل الدخول أولاً."), 401)
+        if not is_platform_admin(user["id"]):
+            return None, (jsonify(message="هذه العملية لأدمن المنصة فقط."), 403)
+        return user, None
+
+    @app.get("/admin-api/platform")
+    def platform_admin_data():
+        _, error = require_platform_admin()
+        if error:
+            return error
+        with engine.connect() as connection:
+            accounts = [dict(row) for row in connection.execute(text("""SELECT id,username,display_name,
+                contact_name,email,phone,address,notes,requested_plan FROM cloud_accounts ORDER BY id DESC""")).mappings()]
+            stores = [dict(row) for row in connection.execute(text("""SELECT id,account_id,slug,display_name,
+                status,settings_json FROM cloud_stores ORDER BY account_id,id DESC""")).mappings()]
+            requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
+                s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
+                JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
+                WHERE r.status IN ('requested','under_review') ORDER BY r.id""")).mappings()]
+        for store in stores:
+            raw = store.pop("settings_json", None)
+            try:
+                store["settings"] = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                store["settings"] = {}
+        return jsonify(csrf_token=csrf_value(), accounts=accounts, stores=stores, requests=requests_rows,
+            activity={
+                "presets": [
+                    {"id":"general","label":"نشاط عام","tabs":{"sales":True,"tables":True,"expenses":True,"analytics":True,"employees":True,"inventory":False,"games":False}},
+                    {"id":"restaurant","label":"مطعم أو مقهى","tabs":{"sales":True,"tables":True,"expenses":True,"analytics":True,"employees":True,"inventory":True,"games":False}},
+                    {"id":"supermarket","label":"سوبر ماركت","tabs":{"sales":True,"tables":False,"expenses":True,"analytics":True,"employees":True,"inventory":False,"games":False}},
+                    {"id":"retail","label":"متجر تجزئة","tabs":{"sales":True,"tables":False,"expenses":True,"analytics":True,"employees":True,"inventory":False,"games":False}},
+                ],
+                "tabs":[{"id":"sales","label":"المبيعات"},{"id":"tables","label":"الطاولات"},
+                        {"id":"expenses","label":"المصاريف"},{"id":"analytics","label":"الإحصائيات"},
+                        {"id":"employees","label":"الموظفون"},{"id":"inventory","label":"المخزن والمطبخ"},
+                        {"id":"games","label":"الألعاب"}],
+                "role_groups":[
+                    {"label":"المنيو الإلكتروني","permissions":{"menu.manage":"إدارة ظهور المنيو وأصنافه وروابطه","menu.orders":"مراجعة طلبات المنيو وإضافتها للحساب"}},
+                    {"label":"ربط الكاشيرات","permissions":{"network.host":"إظهار وإدارة خيار الكاشير الرئيسي","network.connect":"إظهار وإدارة خيار الاتصال بكاشير رئيسي"}},
+                    {"label":"ألعاب بالساعة","permissions":{"games.view":"عرض قسم الألعاب","games.manage":"إضافة محطات اللعب وتعديلها وإلغاء جلساتها"}},
+                    {"label":"المخزن والمطبخ","permissions":{"inventory.view":"عرض المخزن والمواد","inventory.manage":"إضافة مواد أولية","inventory.supply":"توريد المواد وعرض التوريد","inventory.recipes":"تعديل وصفات وإعدادات تحضير المنتجات","kitchen.view":"عرض طلبات المطبخ","kitchen.send":"إرسال الطلبات للمطبخ","kitchen.prepare":"بدء التحضير وتجهيز الطلبات","kitchen.cancel":"إلغاء صنف من طلب مطبخ"}},
+                    {"label":"المنتجات والمخزون","permissions":{"products.view":"عرض المنتجات","products.create":"إضافة منتج","products.edit":"تعديل منتج","products.delete":"حذف منتج","products.restock":"توريد المخزون","stock.history":"عرض سجل التوريد","products.print_labels":"طباعة ستيكرات الباركود","catalog.manage":"إدارة الفئات وأنواع القياسات"}},
+                    {"label":"المبيعات والطاولات","permissions":{"sales.create":"إكمال البيع","sales.discount":"تطبيق الخصومات وتعديل المجاميع","sales.price":"تغيير سعر البيع","sales.view_all":"عرض طلبات جميع الموظفين","tables.view":"عرض الطاولات","tables.edit":"حفظ وتعديل طلب الطاولة","tables.create":"إضافة طاولات","tables.delete":"حذف طاولة"}},
+                    {"label":"التقارير والتصدير","permissions":{"reports.view":"عرض الإحصائيات","financial.costs":"عرض أسعار الشراء والتكاليف","financial.profit":"عرض الأرباح والخسائر","exports.reports":"تصدير الإحصائيات","exports.orders":"تصدير الطلبات","exports.cart":"تصدير السلة"}},
+                    {"label":"المصاريف","permissions":{"expenses.view":"عرض المصاريف","expenses.create":"إضافة مصروف","expenses.edit":"تعديل مصروف","expenses.delete":"حذف مصروف","fixed.view":"عرض الالتزامات الثابتة","fixed.edit":"إضافة وتعديل الالتزامات","fixed.pay":"دفع الالتزامات الثابتة"}},
+                    {"label":"الحسابات والموظفون","permissions":{"employees.view":"عرض حسابات الموظفين","employees.create":"إنشاء حساب موظف","employees.roles":"تغيير دور الموظف","employees.password":"إعادة تعيين كلمة المرور","employees.status":"تفعيل وتعطيل الحساب"}},
+                    {"label":"الموارد البشرية","permissions":{"hr.view":"عرض ملفات الموظفين والعقود","hr.edit":"إضافة وتعديل ملفات الموظفين والعقود","attendance.view":"عرض الحضور والإجازات","attendance.edit":"تسجيل وتعديل الحضور والإجازات","payroll.view":"عرض الرواتب","payroll.prepare":"إعداد الرواتب والمكافآت والخصومات","payroll.pay":"صرف الرواتب"}},
+                ],
+                "roles":[{"id":"cashier","name":"كاشير","permissions":["products.view","sales.create","sales.discount","sales.price","tables.view","tables.edit","exports.orders","exports.cart","kitchen.send","games.view","menu.orders"]},
+                         {"id":"admin","name":"مدير","permissions":["products.view","products.create","products.edit","products.delete","products.restock","stock.history","products.print_labels","catalog.manage","sales.create","sales.discount","sales.price","sales.view_all","tables.view","tables.edit","tables.create","tables.delete","reports.view","financial.costs","financial.profit","exports.reports","exports.orders","exports.cart","expenses.view","expenses.create","expenses.edit","expenses.delete","employees.view","employees.create","employees.roles","employees.password","employees.status","inventory.view","inventory.manage","inventory.supply","inventory.recipes","kitchen.view","kitchen.send","kitchen.prepare","kitchen.cancel","games.view","games.manage","menu.manage","menu.orders"]},
+                         {"id":"owner","name":"مالك","permissions":["products.view","products.create","products.edit","products.delete","products.restock","stock.history","products.print_labels","catalog.manage","sales.create","sales.discount","sales.price","sales.view_all","tables.view","tables.edit","tables.create","tables.delete","reports.view","financial.costs","financial.profit","exports.reports","exports.orders","exports.cart","expenses.view","expenses.create","expenses.edit","expenses.delete","fixed.view","fixed.edit","fixed.pay","employees.view","employees.create","employees.roles","employees.password","employees.status","hr.view","hr.edit","attendance.view","attendance.edit","payroll.view","payroll.prepare","payroll.pay","inventory.view","inventory.manage","inventory.supply","inventory.recipes","kitchen.view","kitchen.send","kitchen.prepare","kitchen.cancel","games.view","games.manage","menu.manage","menu.orders","network.host","network.connect","roles.manage","settings.manage"]}],
+            })
+
+    @app.post("/admin-api/platform/accounts")
+    def platform_create_account():
+        _, error = require_platform_admin()
+        if error:
+            return error
+        info = request.get_json(silent=True) or {}
+        try:
+            with engine.begin() as connection:
+                create_account(connection, info.get("username", ""), info.get("display_name", ""),
+                    info.get("contact_name", ""), info.get("email", ""), info.get("phone", ""),
+                    info.get("address", ""), info.get("notes", ""),
+                    requested_plan(info.get("requested_plan", "unassigned")), info.get("password", ""))
+        except (IntegrityError, ValueError) as exception:
+            return jsonify(message=str(exception)), 400
+        return jsonify(ok=True), 201
+
+    @app.post("/admin-api/platform/accounts/<int:account_id>/stores")
+    def platform_create_store(account_id):
+        _, error = require_platform_admin()
+        if error:
+            return error
+        info = request.get_json(silent=True) or {}
+        slug = str(info.get("store_slug", "")).strip().lower()
+        display_name = str(info.get("name", info.get("customer_name", ""))).strip()
+        settings = {key: info.get(key) for key in ("customer_name", "email", "phone", "address", "notes", "subscription",
+            "vendor_name", "preset", "session_hours", "tabs", "kitchen_enabled", "branding", "roles")}
+        if not STORE_SLUG_RE.fullmatch(slug) or not display_name or len(display_name) > 160:
+            return jsonify(message="أدخل اسم المتجر ومعرّف رابط إنجليزياً صالحاً."), 400
+        try:
+            with engine.begin() as connection:
+                if not connection.execute(text("SELECT 1 FROM cloud_accounts WHERE id=:id"), {"id": account_id}).first():
+                    return jsonify(message="الحساب غير موجود."), 404
+                connection.execute(text("""INSERT INTO cloud_stores
+                    (account_id,slug,slug_key,display_name,settings_json,status)
+                    VALUES (:account_id,:slug,:slug_key,:display_name,:settings_json,'pending')"""),
+                    {"account_id":account_id,"slug":slug,"slug_key":slug,"display_name":display_name,
+                     "settings_json":json.dumps(settings,ensure_ascii=False,separators=(",",":"))})
+        except IntegrityError:
+            return jsonify(message="معرّف المتجر مستخدم لهذا الحساب. اختر معرّفاً آخر."), 409
+        return jsonify(ok=True), 201
+
+    @app.post("/admin-api/platform/activation/<int:request_id>/<decision>")
+    def platform_review_activation(request_id, decision):
+        user, error = require_platform_admin()
+        if error:
+            return error
+        if decision not in {"approve", "reject"}:
+            return jsonify(message="قرار غير صالح."), 400
+        next_status = "approved" if decision == "approve" else "rejected"
+        store_status = "active" if decision == "approve" else "rejected"
+        with engine.begin() as connection:
+            row = connection.execute(text("""SELECT store_id FROM cloud_activation_requests
+                WHERE id=:id AND status IN ('requested','under_review')"""), {"id": request_id}).first()
+            if not row:
+                return jsonify(message="طلب التفعيل غير موجود أو تمت مراجعته."), 404
+            connection.execute(text("""UPDATE cloud_activation_requests SET status=:status,
+                reviewed_by=:reviewed_by, reviewed_at=CURRENT_TIMESTAMP WHERE id=:id"""),
+                {"status": next_status, "reviewed_by": user["id"], "id": request_id})
+            connection.execute(text("UPDATE cloud_stores SET status=:status WHERE id=:store_id"),
+                               {"status": store_status, "store_id": row.store_id})
+        return jsonify(ok=True)
+
+    @app.post("/admin-api/platform/logout")
+    def platform_admin_logout():
+        _, error = require_platform_admin()
+        if error:
+            return error
+        session.clear()
+        return jsonify(ok=True)
 
     def account_for(user_id):
         with engine.connect() as connection:
@@ -425,6 +553,10 @@ def create_app(test_config=None):
                 <div class="actions"><a class="button secondary" href="{{ url_for('dashboard') }}">حسابي ومتاجري</a>
                 <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
                 <button>تسجيل الخروج</button></form></div></section>"""), 403
+        web_root = Path(app.config.get("CLOUD_ADMIN_WEB_ROOT") or
+                        Path(__file__).resolve().parent.parent / "release-build" / "flutter-admin" / "cloud-admin-web")
+        if (web_root / "index.html").is_file():
+            return send_from_directory(web_root, "index.html")
         with engine.connect() as connection:
             accounts = [dict(row) for row in connection.execute(text("""SELECT a.id,a.username,a.display_name,
                 a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan,
@@ -473,6 +605,14 @@ def create_app(test_config=None):
         <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
         <button class="secondary">إضافة متجر للحساب</button></form></div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
                     accounts=accounts, stores_by_account=stores_by_account, requests_rows=requests_rows)
+
+    @app.get("/admin/ui/<path:filename>")
+    def admin_web_asset(filename):
+        web_root = Path(app.config.get("CLOUD_ADMIN_WEB_ROOT") or
+                        Path(__file__).resolve().parent.parent / "release-build" / "flutter-admin" / "cloud-admin-web")
+        if not (web_root / "index.html").is_file():
+            return "واجهة الأدمن غير مبنية بعد.", 404
+        return send_from_directory(web_root, filename)
 
     @app.post("/admin/accounts")
     def admin_create_account():

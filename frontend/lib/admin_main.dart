@@ -8,7 +8,13 @@ import 'package:http/http.dart' as http;
 import 'admin_environment.dart';
 import 'widgets/branding_editor.dart';
 
-void main() => runApp(const VendorAdmin());
+void main() {
+  if (Uri.base.path == '/admin' || Uri.base.path == '/admin/') {
+    runApp(const CloudPlatformAdmin());
+  } else {
+    runApp(const VendorAdmin());
+  }
+}
 
 const _platformNames = {
   'windows': 'Windows',
@@ -861,16 +867,228 @@ class _VendorAdminState extends State<VendorAdmin> {
   );
 }
 
+class CloudPlatformAdmin extends StatefulWidget {
+  const CloudPlatformAdmin({super.key});
+  @override
+  State<CloudPlatformAdmin> createState() => _CloudPlatformAdminState();
+}
+
+class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
+  final client = http.Client();
+  List<Map<String, dynamic>> accounts = [];
+  List<Map<String, dynamic>> stores = [];
+  List<Map<String, dynamic>> requests = [];
+  Map<String, dynamic> activity = {};
+  String csrf = '';
+  String section = 'accounts';
+  int? selectedAccountId;
+  bool loading = true;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    client.close();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> api(String path, {String method = 'GET', Map<String, dynamic>? body}) async {
+    final request = http.Request(method, Uri.parse('${Uri.base.origin}/admin-api/platform$path'));
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({...body, 'csrf_token': csrf});
+    }
+    final response = await client.send(request).then(http.Response.fromStream);
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    if (response.statusCode >= 400) {
+      if (response.statusCode == 401) {
+        webRedirect('/login');
+      }
+      throw FormatException(data['message']?.toString() ?? 'تعذّر إكمال العملية.');
+    }
+    return data;
+  }
+
+  void webRedirect(String path) {
+    // Flask keeps the platform session in its HttpOnly cookie.
+    // A navigation lets its normal login route handle an expired session.
+    redirectAdminPlatform(path);
+  }
+
+  Future<void> load() async {
+    if (mounted) setState(() { loading = true; error = null; });
+    try {
+      final data = await api('');
+      if (!mounted) return;
+      setState(() {
+        csrf = data['csrf_token'] as String? ?? '';
+        accounts = List<Map<String, dynamic>>.from(data['accounts'] as List? ?? []);
+        stores = List<Map<String, dynamic>>.from(data['stores'] as List? ?? []);
+        requests = List<Map<String, dynamic>>.from(data['requests'] as List? ?? []);
+        activity = Map<String, dynamic>.from(data['activity'] as Map? ?? {});
+        loading = false;
+      });
+    } catch (exception) {
+      if (mounted) setState(() { error = exception.toString().replaceFirst('FormatException: ', ''); loading = false; });
+    }
+  }
+
+  List<Map<String, dynamic>> storesFor(int accountId) =>
+      stores.where((store) => store['account_id'] == accountId).toList();
+
+  Future<void> createStore(Map<String, dynamic> account) async {
+    final data = await showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CustomerForm(
+        storeMode: true,
+        onlineAvailable: false,
+        activity: activity,
+        onSave: (form) async {
+          await api('/accounts/${account['id']}/stores', method: 'POST', body: form);
+        },
+      ),
+    );
+    if (data != null && mounted) await load();
+  }
+
+  Future<void> createAccount() async {
+    final form = GlobalKey<FormState>();
+    final fields = {for (final key in ['username','display_name','contact_name','email','phone','address','notes','password']) key: TextEditingController()};
+    String plan = 'unassigned';
+    try {
+      final result = await showDialog<bool>(context: context, builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const Text('إنشاء حساب زبون'), scrollable: true,
+          content: SizedBox(width: 560, child: Form(key: form, child: Column(children: [
+            for (final entry in const {'username':'اسم المستخدم','display_name':'اسم الحساب','contact_name':'اسم الزبون الكامل','email':'البريد الإلكتروني','phone':'رقم الهاتف','address':'العنوان','notes':'ملاحظات','password':'كلمة مرور أولية للمالك'}.entries)
+              TextFormField(controller: fields[entry.key], obscureText: entry.key == 'password', maxLines: entry.key == 'notes' ? 3 : 1,
+                keyboardType: entry.key == 'email' ? TextInputType.emailAddress : TextInputType.text,
+                decoration: InputDecoration(labelText: entry.value),
+                validator: (value) => const {'username','display_name','contact_name','password'}.contains(entry.key) && (value?.trim().isEmpty ?? true) ? 'مطلوب' : null),
+            DropdownButtonFormField<String>(initialValue: plan, decoration: const InputDecoration(labelText: 'الباقة المطلوبة'),
+              items: const [DropdownMenuItem(value:'unassigned',child:Text('غير محددة')),DropdownMenuItem(value:'trial',child:Text('تجريبية')),DropdownMenuItem(value:'basic',child:Text('أساسية')),DropdownMenuItem(value:'pro',child:Text('احترافية'))],
+              onChanged: (value) => update(() => plan = value ?? 'unassigned')),
+          ]))),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () { if (form.currentState!.validate()) Navigator.pop(dialogContext, true); }, child: const Text('إنشاء الحساب'))],
+        ),
+      ));
+      if (result != true) return;
+      await api('/accounts', method: 'POST', body: {for (final entry in fields.entries) entry.key: entry.value.text.trim(), 'requested_plan': plan});
+      if (mounted) { setState(() { section = 'accounts'; selectedAccountId = null; }); await load(); }
+    } catch (exception) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(exception.toString().replaceFirst('FormatException: ', ''))));
+    } finally { for (final value in fields.values) { value.dispose(); } }
+  }
+
+  Future<void> reviewActivation(Map<String, dynamic> item, String decision) async {
+    try {
+      await api('/activation/${item['id']}/$decision', method: 'POST', body: const {});
+      await load();
+    } catch (exception) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(exception.toString().replaceFirst('FormatException: ', ''))));
+    }
+  }
+
+  Future<void> signOut() async {
+    try {
+      await api('/logout', method: 'POST', body: const {});
+    } catch (_) {}
+    webRedirect('/login');
+  }
+
+  Widget accountCard(Map<String, dynamic> account) {
+    final id = account['id'] as int;
+    final count = storesFor(id).length;
+    return Card.outlined(child: ListTile(
+      leading: const CircleAvatar(child: Icon(Icons.storefront)),
+      title: Text(account['display_name'] as String? ?? ''),
+      subtitle: Text('@${account['username']} · ${account['contact_name']} · $count متجر'),
+      trailing: const Icon(Icons.chevron_left),
+      onTap: () => setState(() => selectedAccountId = id),
+    ));
+  }
+
+  Widget accountDetails(Map<String, dynamic> account) {
+    final id = account['id'] as int;
+    final items = storesFor(id);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextButton.icon(onPressed: () => setState(() => selectedAccountId = null), icon: const Icon(Icons.arrow_forward), label: const Text('كل الحسابات'),
+        style: TextButton.styleFrom(alignment: Alignment.centerRight)),
+      Card.outlined(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(account['display_name'] as String? ?? '', style: Theme.of(context).textTheme.headlineSmall),
+        Text('@${account['username']} · ${account['contact_name']}'),
+        Text('${account['email'] ?? 'بدون بريد'} · ${account['phone'] ?? 'بدون هاتف'}'),
+        if ((account['address'] ?? '').toString().isNotEmpty) Text(account['address'] as String),
+      ]))),
+      Row(children: [Expanded(child: Text('متاجر الحساب', style: Theme.of(context).textTheme.titleLarge)),
+        FilledButton.icon(onPressed: () => createStore(account), icon: const Icon(Icons.add_business), label: const Text('إنشاء متجر'))]),
+      if (items.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(18), child: Text('ماكو متاجر لهذا الحساب بعد.'))),
+      for (final store in items) Card.outlined(child: ExpansionTile(
+        title: Text(store['display_name'] as String? ?? ''),
+        subtitle: Text('/${account['username']}/${store['slug']} · ${store['status']}'),
+        childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+        children: [
+          Text('نوع النشاط: ${store['settings']?['preset'] ?? 'غير محدد'}'),
+          Text('المطبخ: ${store['settings']?['kitchen_enabled'] == true ? 'مفعّل' : 'متوقف'}'),
+          Text('التبويبات: ${(store['settings']?['tabs'] as Map? ?? {}).entries.where((entry) => entry.value == true).map((entry) => entry.key).join('، ')}'),
+          if (store['status'] == 'active') Text('الرابط: /${account['username']}/${store['slug']}/pos'),
+        ],
+      )),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176e65)), useMaterial3: true),
+    builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+    home: Scaffold(
+      appBar: AppBar(title: const Text('إدارة Moon POS'), actions: [IconButton(tooltip: 'تحديث', onPressed: load, icon: const Icon(Icons.refresh)), IconButton(tooltip: 'تسجيل الخروج', onPressed: signOut, icon: const Icon(Icons.logout))]),
+      body: loading ? const Center(child: CircularProgressIndicator()) : error != null
+        ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(error!), FilledButton(onPressed: load, child: const Text('إعادة المحاولة'))]))
+        : Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1120), child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (selectedAccountId != null && accounts.where((item) => item['id'] == selectedAccountId).isNotEmpty)
+            Expanded(child: SingleChildScrollView(child: accountDetails(accounts.firstWhere((item) => item['id'] == selectedAccountId))))
+          else ...[
+            Wrap(spacing: 8, children: [ChoiceChip(label: Text('الحسابات (${accounts.length})'), selected: section == 'accounts', onSelected: (_) => setState(() { section = 'accounts'; selectedAccountId = null; })),
+              ChoiceChip(label: Text('طلبات التفعيل (${requests.length})'), selected: section == 'requests', onSelected: (_) => setState(() { section = 'requests'; selectedAccountId = null; }))]),
+            if (section == 'accounts') ...[
+              const SizedBox(height: 12), Row(children: [Expanded(child: Text('الحسابات', style: Theme.of(context).textTheme.headlineSmall)), FilledButton.icon(onPressed: createAccount, icon: const Icon(Icons.person_add_alt), label: const Text('إنشاء حساب'))]),
+              Expanded(child: accounts.isEmpty ? const Center(child: Text('ماكو حسابات بعد.')) : ListView(children: accounts.map(accountCard).toList())),
+            ] else Expanded(child: requests.isEmpty ? const Center(child: Text('ماكو طلبات تفعيل معلقة.')) : ListView(children: requests.map((item) => Card.outlined(child: ListTile(
+              title: Text(item['store_name'] as String? ?? ''),
+              subtitle: Text('@${item['username']}/${item['slug']} · ${item['status']}'),
+              isThreeLine: true,
+              trailing: Wrap(spacing: 4, children: [
+                TextButton(onPressed: () => reviewActivation(item, 'reject'), child: const Text('رفض')),
+                FilledButton(onPressed: () => reviewActivation(item, 'approve'), child: const Text('تفعيل')),
+              ]),
+            ))).toList())),
+          ],
+        ])))),
+    ),
+  );
+}
+
 class CustomerForm extends StatefulWidget {
   const CustomerForm({
     super.key,
     this.item,
+    this.storeMode = false,
     required this.onlineAvailable,
     this.activity = const {},
     this.onKeyBackup,
     this.onSave,
   });
   final Map<String, dynamic>? item;
+  final bool storeMode;
   final bool onlineAvailable;
   final Map<String, dynamic> activity;
   final Future<void> Function(BuildContext)? onKeyBackup;
@@ -1163,7 +1381,9 @@ class _CustomerFormState extends State<CustomerForm> {
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون'),
+          Text(widget.storeMode
+              ? (widget.item == null ? 'متجر جديد' : 'تعديل بيانات المتجر')
+              : (widget.item == null ? 'زبون جديد' : 'تعديل بيانات الزبون')),
           if (saveError case final message?)
             Text(
               message,
@@ -1183,7 +1403,11 @@ class _CustomerFormState extends State<CustomerForm> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  section('معلومات الزبون', fieldWidth, [
+                  section(widget.storeMode ? 'معلومات المتجر' : 'معلومات الزبون', fieldWidth, [
+                    if (widget.storeMode)
+                      field('store_slug', 'اسم المستخدم في الرابط', required: true,
+                          validate: (value) => RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$').hasMatch(value.trim())
+                              ? null : 'استخدم أحرفاً إنجليزية صغيرة وأرقاماً وشرطة فقط.'),
                     field('customer_name', 'اسم الزبون', required: true),
                     field('phone', 'الهاتف'),
                     field('address', 'العنوان'),
@@ -1191,7 +1415,7 @@ class _CustomerFormState extends State<CustomerForm> {
                     field('email', 'البريد الإلكتروني'),
                     field('subscription', 'الاشتراك'),
                   ]),
-                  if (creating)
+                  if (creating && !widget.storeMode)
                     section(
                       'معلومات المالك والأدمن — الحساب الأول',
                       fieldWidth,
@@ -1302,7 +1526,7 @@ class _CustomerFormState extends State<CustomerForm> {
         ),
         FilledButton(
           onPressed: saving ? null : save,
-          child: Text(saving ? 'جارٍ الحفظ…' : 'حفظ'),
+          child: Text(saving ? 'جارٍ الحفظ…' : (widget.storeMode ? 'حفظ المتجر' : 'حفظ')),
         ),
       ],
     );
