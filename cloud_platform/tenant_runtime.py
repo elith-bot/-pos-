@@ -35,6 +35,7 @@ class StoreTenantRuntime:
         with self.platform_engine.connect() as connection:
             row = connection.execute(text("""SELECT s.id,s.slug,s.display_name,s.status,s.settings_json,
                     a.username,a.display_name AS account_name,u.username AS owner_username,
+                    u.phone AS owner_phone,
                     u.password_hash AS owner_password,u.display_name AS owner_name
                 FROM cloud_stores s JOIN cloud_accounts a ON a.id=s.account_id
                 JOIN cloud_account_memberships m ON m.account_id=a.id AND m.role='owner'
@@ -124,11 +125,24 @@ class StoreTenantRuntime:
 
         settings, roles = self.store_settings(store)
         with pos_app.app_context():
-            user = User.query.filter_by(username=store["owner_username"]).first()
+            owner_login = str(store.get("owner_phone") or "").strip() or store["owner_username"]
+            user = User.query.filter_by(role="owner").order_by(User.id).first()
             if user is None:
-                db.session.add(User(username=store["owner_username"],
+                user = User.query.filter_by(username=store["owner_username"]).first()
+            if user is None:
+                db.session.add(User(username=owner_login,
                     password_hash=store["owner_password"], full_name=store["owner_name"],
                     role="owner", is_active=True))
+            elif user.username != owner_login:
+                username_taken = User.query.filter(
+                    User.username == owner_login, User.id != user.id
+                ).first()
+                if username_taken is None:
+                    user.username = owner_login
+                else:
+                    self.platform_app.logger.warning(
+                        "Owner phone cannot replace the existing tenant login because it is already assigned."
+                    )
 
             for role in roles:
                 if not isinstance(role, dict):
@@ -139,7 +153,14 @@ class StoreTenantRuntime:
                         or not isinstance(role_name, str) or not role_name.strip()
                         or not isinstance(permissions, list)):
                     continue
-                normalized = sorted(normalize_permissions(permissions))
+                try:
+                    normalized = sorted(normalize_permissions(permissions))
+                except ValueError:
+                    self.platform_app.logger.warning(
+                        "Ignoring custom role %s with invalid permissions for store %s.",
+                        role_id, store["id"],
+                    )
+                    continue
                 saved_role = db.session.get(CustomRole, role_id) or CustomRole(id=role_id, name=role_name.strip())
                 saved_role.name = role_name.strip()
                 saved_role.permissions_json = json.dumps(normalized, ensure_ascii=False)

@@ -1,6 +1,6 @@
 {
-  "version": "1.66.3",
-  "step": 121,
-  "slug": "restart-local-platform-server",
-  "description_ar": "إعادة تشغيل خادم المنصة المحلي والتحقق من جاهزيته"
+  "version": "1.66.4",
+  "step": 122,
+  "slug": "fix-tenant-login-owner-phone",
+  "description_ar": "إصلاح تهيئة الكاشير واعتماد هاتف المالك لتسجيل الدخول"
 }
