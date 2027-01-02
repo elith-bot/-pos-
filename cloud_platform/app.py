@@ -26,12 +26,14 @@ PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <style>
 :root{font-family:Tahoma,Arial,sans-serif;color:#132b2b;background:#f1f5f9}*{box-sizing:border-box}
 body{margin:0}.top{background:linear-gradient(120deg,#a5e8ef,#dff4f3);padding:20px max(24px,calc((100vw - 1120px)/2));display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #93c8c8}
-.brand{font-weight:800;font-size:23px;color:#176e65}.nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}a{color:#176e65;text-decoration:none;font-weight:700}.wrap{max-width:1120px;margin:38px auto;padding:0 20px}.card{background:white;border:1px solid #bdd7d7;border-radius:18px;padding:28px;box-shadow:0 12px 35px #1232;margin-bottom:20px}h1{margin:0 0 10px;font-size:30px}h2{font-size:21px}.muted{color:#526b6b;line-height:1.8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}.row{padding:14px 0;border-bottom:1px solid #dce8e8}.field{margin:14px 0}label{display:block;font-weight:700;margin-bottom:7px}input,textarea,select{font:inherit;width:100%;padding:12px 14px;border:1px solid #aac4c4;border-radius:10px;background:#fff}textarea{min-height:90px}button,.button{font:inherit;border:0;border-radius:10px;background:#176e65;color:#fff;padding:12px 18px;cursor:pointer;font-weight:700;display:inline-block}.secondary{background:#eaf5f4;color:#176e65;border:1px solid #a7d1ce}.alert{background:#fff4df;border:1px solid #e2c382;padding:13px 16px;border-radius:10px;margin:14px 0}.pill{display:inline-block;border-radius:999px;background:#eef5f5;padding:5px 12px;font-size:13px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.inline{display:inline}.inline button{padding:8px 12px}.small{font-size:13px}.foot{margin-top:28px;color:#688080;font-size:13px}
+.brand{font-weight:800;font-size:23px;color:#176e65}.nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}a{color:#176e65;text-decoration:none;font-weight:700}.nav .auth-link{padding:10px 14px;border:1px solid #a7d1ce;border-radius:10px;background:#f7fcfc}.nav .auth-link.active{background:#176e65;color:#fff}.wrap{max-width:1120px;margin:38px auto;padding:0 20px}.card{background:white;border:1px solid #bdd7d7;border-radius:18px;padding:28px;box-shadow:0 12px 35px #1232;margin-bottom:20px}h1{margin:0 0 10px;font-size:30px}h2{font-size:21px}.muted{color:#526b6b;line-height:1.8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}.row{padding:14px 0;border-bottom:1px solid #dce8e8}.field{margin:14px 0}label{display:block;font-weight:700;margin-bottom:7px}input,textarea,select{font:inherit;width:100%;padding:12px 14px;border:1px solid #aac4c4;border-radius:10px;background:#fff}textarea{min-height:90px}button,.button{font:inherit;border:0;border-radius:10px;background:#176e65;color:#fff;padding:12px 18px;cursor:pointer;font-weight:700;display:inline-block}.secondary{background:#eaf5f4;color:#176e65;border:1px solid #a7d1ce}.alert{background:#fff4df;border:1px solid #e2c382;padding:13px 16px;border-radius:10px;margin:14px 0}.pill{display:inline-block;border-radius:999px;background:#eef5f5;padding:5px 12px;font-size:13px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.inline{display:inline}.inline button{padding:8px 12px}.small{font-size:13px}.foot{margin-top:28px;color:#688080;font-size:13px}
 @media(max-width:650px){.top{align-items:flex-start;flex-direction:column}.wrap{margin-top:20px}.card{padding:20px}h1{font-size:25px}}
 </style></head><body><header class="top"><a class="brand" href="/">◐ Moon POS</a><nav class="nav">
+<a class="auth-link{% if request.path == '/signup' %} active{% endif %}" href="{{ url_for('signup') }}"{% if request.path == '/signup' %} aria-current="page"{% endif %}>إنشاء حساب</a>
+<a class="auth-link{% if request.path == '/login' %} active{% endif %}" href="{{ url_for('login') }}"{% if request.path == '/login' %} aria-current="page"{% endif %}>تسجيل الدخول</a>
 {% if user_id %}<a href="{{ url_for('dashboard') }}">حسابي ومتاجري</a>
 <form method="post" action="{{ url_for('logout') }}" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">تسجيل الخروج</button></form>
-{% else %}<a href="{{ url_for('login') }}">دخول</a><a href="{{ url_for('signup') }}">إنشاء حساب</a>{% endif %}
+{% endif %}
 {% if is_admin %}<a href="{{ url_for('admin_home') }}">إدارة المنصة</a>{% endif %}</nav></header>
 <main class="wrap">{% if message %}<div class="alert" role="status">{{ message }}</div>{% endif %}{{ body|safe }}
 <div class="foot">Moon POS — إدارة الحسابات والمتاجر السحابية</div></main></body></html>"""
@@ -125,10 +127,10 @@ def create_app(test_config=None):
         username = username.strip().lower()
         display_name = display_name.strip()
         contact_name = contact_name.strip()
-        email = email.strip().lower()
-        phone = re.sub(r"[\s()-]", "", phone.strip())
+        email = (email or "").strip().lower()
+        phone = re.sub(r"[\s()-]", "", (phone or "").strip())
         if len(username) < 3 or not USERNAME_RE.fullmatch(username) or username in RESERVED_USERNAMES:
-            raise ValueError("اسم الحساب بالرابط يجب أن يكون إنجليزياً من 3 إلى 80 حرفاً، وغير محجوز.")
+            raise ValueError("اسم المستخدم يجب أن يكون إنجليزياً من 3 إلى 80 حرفاً، وغير محجوز.")
         if not display_name or len(display_name) > 160:
             raise ValueError("أدخل اسم الحساب بطول لا يتجاوز 160 حرفاً.")
         if not contact_name or len(contact_name) > 160:
@@ -207,7 +209,7 @@ def create_app(test_config=None):
             return page("إنشاء حساب", """<section class="card"><h1>إنشاء حساب زبون</h1>
             <p class="muted">بعد إنشاء الحساب، أضف متاجرك واطلب تفعيل كل متجر.</p>
             <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-            <div class="field"><label>اسم المستخدم في الرابط</label><input name="username" required minlength="3" maxlength="80" placeholder="مثال: lithjasim"></div>
+            <div class="field"><label>اسم المستخدم</label><input name="username" required minlength="3" maxlength="80" placeholder="مثال: lithjasim"></div>
             <div class="field"><label>اسم الحساب أو النشاط</label><input name="display_name" required maxlength="160"></div>
             <div class="field"><label>اسم الزبون الكامل</label><input name="contact_name" required maxlength="160"></div>
             <div class="field"><label>البريد الإلكتروني (اختياري إذا أُدخل الهاتف)</label><input type="email" name="email" maxlength="254" autocomplete="email"></div>
@@ -415,7 +417,7 @@ def create_app(test_config=None):
         return page("إدارة المنصة", """<section class="card"><h1>إدارة Moon POS</h1>
         <p class="muted">إنشاء حسابات الزبائن ومتاجرهم، ومراجعة طلبات التفعيل.</p><h2>إنشاء حساب زبون</h2>
         <form method="post" action="{{ url_for('admin_create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
-        <div class="grid"><div class="field"><label>اسم الحساب بالرابط</label><input name="username" required></div>
+        <div class="grid"><div class="field"><label>اسم المستخدم</label><input name="username" required></div>
         <div class="field"><label>اسم الحساب</label><input name="display_name" required></div>
         <div class="field"><label>اسم الزبون الكامل</label><input name="contact_name" required maxlength="160"></div>
         <div class="field"><label>البريد الإلكتروني (اختياري)</label><input type="email" name="email" maxlength="254"></div>
