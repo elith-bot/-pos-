@@ -127,7 +127,9 @@ def create_app(test_config=None):
         SESSION_COOKIE_SECURE=bool(os.environ.get("RAILWAY_ENVIRONMENT_NAME")),
         SESSION_COOKIE_SAMESITE="Lax",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
-        MAX_CONTENT_LENGTH=4 * 1024 * 1024,
+        # Store branding images are sent as base64 in JSON. Base64 adds roughly
+        # one third to the original file size, so leave room for large logos.
+        MAX_CONTENT_LENGTH=64 * 1024 * 1024,
     )
 
     engine = app.config.get("CLOUD_ENGINE")
@@ -144,6 +146,12 @@ def create_app(test_config=None):
             engine = create_database_engine(f"sqlite:///{local_database.as_posix()}")
     initialize_local_schema(engine)
     app.extensions["cloud_database_engine"] = engine
+
+    @app.errorhandler(413)
+    def request_too_large(_error):
+        if request.path.startswith("/admin-api/"):
+            return jsonify(message="حجم الطلب أكبر من الحد الذي يقبله الخادم. جرّب صورة أصغر."), 413
+        return "حجم الطلب أكبر من الحد الذي يقبله الخادم.", 413
 
     def current_user():
         user_id = session.get("user_id")

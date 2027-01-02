@@ -912,7 +912,21 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
       request.body = jsonEncode({...body, 'csrf_token': csrf});
     }
     final response = await client.send(request).then(http.Response.fromStream);
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    Map<String, dynamic> data;
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('استجابة الخادم غير صالحة.');
+      }
+      data = decoded;
+    } on FormatException {
+      if (response.statusCode >= 400) {
+        throw FormatException(
+          'تعذر حفظ المتجر (HTTP ${response.statusCode}). حدّث الصفحة وحاول مرة ثانية.',
+        );
+      }
+      rethrow;
+    }
     if (response.statusCode >= 400) {
       if (response.statusCode == 401) {
         webRedirect('/login');
