@@ -1,6 +1,6 @@
 {
-  "version": "1.58.0",
-  "step": 104,
-  "slug": "menu-order-notifications",
-  "description_ar": "إضافة إشعارات طلبات المنيو وتطبيق الواجهة الافتراضية المحفوظة"
+  "version": "1.59.0",
+  "step": 105,
+  "slug": "local-cloud-portals",
+  "description_ar": "تشغيل بوابات المنصة والزبائن محلياً وإدارة المتاجر"
 }

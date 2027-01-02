@@ -5,13 +5,14 @@ import os
 import re
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
 from flask import Flask, jsonify, redirect, render_template_string, request, session, url_for
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from cloud_platform.database import create_database_engine
+from cloud_platform.database import create_database_engine, initialize_local_schema
 
 
 USERNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{1,78}[a-z0-9])?\Z")
@@ -56,8 +57,17 @@ def create_app(test_config=None):
 
     engine = app.config.get("CLOUD_ENGINE")
     if engine is None:
-        database_url = app.config.get("CLOUD_DATABASE_URL")
-        engine = create_database_engine(database_url) if database_url else create_database_engine()
+        database_url = (app.config.get("CLOUD_DATABASE_URL")
+                        or os.environ.get("CLOUD_DATABASE_URL")
+                        or os.environ.get("MYSQL_URL"))
+        if database_url:
+            engine = create_database_engine(database_url)
+        elif os.environ.get("RAILWAY_ENVIRONMENT_NAME"):
+            engine = create_database_engine()
+        else:
+            local_database = Path(__file__).resolve().with_name("local-development.sqlite3")
+            engine = create_database_engine(f"sqlite:///{local_database.as_posix()}")
+    initialize_local_schema(engine)
     app.extensions["cloud_database_engine"] = engine
 
     def current_user():
@@ -270,6 +280,8 @@ def create_app(test_config=None):
                 FROM cloud_activation_requests r JOIN cloud_stores s ON s.id = r.store_id
                 WHERE s.account_id = :account_id AND r.status IN ('requested','under_review')"""),
                 {"account_id": account["id"]})}
+        status_labels = {"pending": "بانتظار التفعيل", "requested": "طلب التفعيل قيد المراجعة",
+                         "under_review": "قيد المراجعة", "active": "فعال", "rejected": "مرفوض"}
         return page("حسابي ومتاجري", """<section class="card"><h1>حساب {{ account.display_name }}</h1>
         <p class="muted">رابط الحساب: <code>/{{ account.username }}/اسم-المتجر</code></p>
         <h2>إضافة متجر</h2><form method="post" action="{{ url_for('create_store') }}">
@@ -278,12 +290,14 @@ def create_app(test_config=None):
         <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
         <button>إضافة المتجر</button></form></section><section class="card"><h2>متاجري</h2>
         {% if stores %}{% for store in stores %}<div class="row"><strong>{{ store.display_name }}</strong>
-        <span class="pill">{{ store.status }}</span><p class="muted">/{{ account.username }}/{{ store.slug }}/pos</p>
-        {% if store.id not in requests_by_store %}<form method="post" action="{{ url_for('request_activation', store_id=store.id) }}" class="inline">
+        <span class="pill">{{ status_labels.get(store.status, store.status) }}</span><p class="muted">/{{ account.username }}/{{ store.slug }}/pos</p>
+        {% if store.status == 'active' %}<a class="button secondary" href="{{ url_for('store_pos', account_username=account.username, store_slug=store.slug) }}">فتح المتجر</a>
+        {% elif store.id not in requests_by_store %}<form method="post" action="{{ url_for('request_activation', store_id=store.id) }}" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">طلب تفعيل المتجر</button></form>
         {% else %}<span class="muted">طلب التفعيل {{ requests_by_store[store.id] }}</span>{% endif %}</div>{% endfor %}
         {% else %}<p class="muted">ما أضفت متاجر بعد.</p>{% endif %}</section>""",
-                    account=account, stores=stores, requests_by_store=requests_by_store)
+                    account=account, stores=stores, requests_by_store=requests_by_store,
+                    status_labels=status_labels)
 
     @app.post("/stores")
     def create_store():
@@ -339,7 +353,8 @@ def create_app(test_config=None):
             return page("إعداد الأدمن", """<section class="card"><h1>تم إعداد أدمن المنصة</h1><a href="{{ url_for('login') }}">تسجيل الدخول</a></section>"""), 410
         bootstrap_token = os.environ.get("CLOUD_ADMIN_BOOTSTRAP_TOKEN", "")
         if not bootstrap_token:
-            return page("إعداد الأدمن", """<section class="card"><h1>إعداد أدمن المنصة غير مفعّل</h1><p>أضف مفتاح تهيئة أدمن مؤقتاً في متغيرات Railway.</p></section>"""), 503
+            return page("إعداد الأدمن", """<section class="card"><h1>إعداد أدمن المنصة غير مفعّل</h1>
+                <p>أضف CLOUD_ADMIN_BOOTSTRAP_TOKEN إلى إعدادات الخدمة المحلية أو السحابية.</p></section>"""), 503
         if request.method == "GET":
             return page("إعداد أدمن المنصة", """<section class="card"><h1>تسجيل أدمن Moon POS</h1>
             <p class="muted">هذه الخطوة متاحة لمرة واحدة فقط.</p><form method="post">
@@ -389,12 +404,16 @@ def create_app(test_config=None):
                 COUNT(s.id) AS store_count FROM cloud_accounts a LEFT JOIN cloud_stores s ON s.account_id=a.id
                 GROUP BY a.id,a.username,a.display_name,a.contact_name,a.email,a.phone,a.address,a.notes,a.requested_plan
                 ORDER BY a.id DESC""").mappings())]
+            stores_by_account = {}
+            for row in connection.execute(text("""SELECT id,account_id,slug,display_name,status
+                FROM cloud_stores ORDER BY account_id,id DESC""")).mappings():
+                stores_by_account.setdefault(row["account_id"], []).append(dict(row))
             requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
                 r.created_at,s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
                 JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
                 WHERE r.status IN ('requested','under_review') ORDER BY r.id""").mappings())]
         return page("إدارة المنصة", """<section class="card"><h1>إدارة Moon POS</h1>
-        <p class="muted">إنشاء حسابات الزبائن بصورة مستقلة عن متاجرهم. تُضاف المتاجر لاحقاً من صفحة الحساب.</p><h2>إنشاء حساب زبون</h2>
+        <p class="muted">إنشاء حسابات الزبائن ومتاجرهم، ومراجعة طلبات التفعيل.</p><h2>إنشاء حساب زبون</h2>
         <form method="post" action="{{ url_for('admin_create_account') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}">
         <div class="grid"><div class="field"><label>اسم الحساب بالرابط</label><input name="username" required></div>
         <div class="field"><label>اسم الحساب</label><input name="display_name" required></div>
@@ -417,8 +436,16 @@ def create_app(test_config=None):
         <span class="pill">/{{ account.username }}</span> — {{ account.store_count }} متجر
         <p class="muted">الزبون: {{ account.contact_name }} · البريد: {{ account.email or 'غير مسجل' }} · الهاتف: {{ account.phone or 'غير مسجل' }}</p>
         <p class="muted">العنوان: {{ account.address or 'غير مسجل' }} · الباقة المطلوبة: {{ account.requested_plan }}</p>
-        {% if account.notes %}<p class="muted">ملاحظات: {{ account.notes }}</p>{% endif %}</div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
-                    accounts=accounts, requests_rows=requests_rows)
+        {% if account.notes %}<p class="muted">ملاحظات: {{ account.notes }}</p>{% endif %}
+        <h3>المتاجر</h3>{% for store in stores_by_account.get(account.id, []) %}<p>
+        <strong>{{ store.display_name }}</strong> <span class="pill">{{ store.status }}</span>
+        <code>/{{ account.username }}/{{ store.slug }}/pos</code></p>{% else %}<p class="muted">ماكو متاجر.</p>{% endfor %}
+        <form method="post" action="{{ url_for('admin_create_store', account_id=account.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}"><div class="grid">
+        <div class="field"><label>اسم متجر جديد لهذا الحساب</label><input name="display_name" required maxlength="160"></div>
+        <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
+        <button class="secondary">إضافة متجر للحساب</button></form></div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
+                    accounts=accounts, stores_by_account=stores_by_account, requests_rows=requests_rows)
 
     @app.post("/admin/accounts")
     def admin_create_account():
@@ -438,6 +465,33 @@ def create_app(test_config=None):
                         reason=str(error)), 400
         return redirect(url_for("admin_home"))
 
+    @app.post("/admin/accounts/<int:account_id>/stores")
+    def admin_create_store(account_id):
+        user = current_user()
+        if not user or not is_platform_admin(user["id"]):
+            return "هذه العملية لأدمن المنصة فقط.", 403
+        slug = request.form.get("slug", "").strip().lower()
+        display_name = request.form.get("display_name", "").strip()
+        if not STORE_SLUG_RE.fullmatch(slug) or not display_name or len(display_name) > 160:
+            return page("إضافة متجر", """<section class="card"><h1>بيانات المتجر غير صالحة</h1>
+                <p>استخدم معرّفاً إنجليزياً من دون مسافات واسم عرض واضحاً.</p>
+                <a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>"""), 400
+        try:
+            with engine.begin() as connection:
+                account_exists = connection.execute(text("SELECT 1 FROM cloud_accounts WHERE id=:id"),
+                                                    {"id": account_id}).first()
+                if not account_exists:
+                    return "الحساب غير موجود.", 404
+                connection.execute(text("""INSERT INTO cloud_stores
+                    (account_id,slug,slug_key,display_name,status)
+                    VALUES (:account_id,:slug,:slug_key,:display_name,'pending')"""),
+                    {"account_id": account_id, "slug": slug, "slug_key": slug,
+                     "display_name": display_name})
+        except IntegrityError:
+            return page("إضافة متجر", """<section class="card"><h1>معرّف المتجر مستخدم</h1>
+                <p>اختر معرّفاً آخر لهذا الحساب.</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>"""), 409
+        return redirect(url_for("admin_home"))
+
     @app.post("/admin/activation/<int:request_id>/<decision>")
     def review_activation(request_id, decision):
         user = current_user()
@@ -453,7 +507,7 @@ def create_app(test_config=None):
             if not row:
                 return "طلب التفعيل غير موجود أو تمت مراجعته.", 404
             connection.execute(text("""UPDATE cloud_activation_requests SET status=:status,
-                reviewed_by=:reviewed_by, reviewed_at=CURRENT_TIMESTAMP(6) WHERE id=:id"""),
+                reviewed_by=:reviewed_by, reviewed_at=CURRENT_TIMESTAMP WHERE id=:id"""),
                 {"status": next_status, "reviewed_by": user["id"], "id": request_id})
             connection.execute(text("UPDATE cloud_stores SET status=:status WHERE id=:store_id"),
                                {"status": store_status, "store_id": row.store_id})

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from pathlib import Path
 
 from waitress import serve
 
@@ -13,7 +14,14 @@ def main():
     parser = argparse.ArgumentParser(prog="moon-pos-cloud")
     parser.add_argument("command", nargs="?", choices=("serve", "migrate"), default="serve")
     arguments = parser.parse_args()
-    engine = create_database_engine()
+    database_url = os.environ.get("CLOUD_DATABASE_URL") or os.environ.get("MYSQL_URL")
+    if database_url:
+        engine = create_database_engine(database_url)
+    elif os.environ.get("RAILWAY_ENVIRONMENT_NAME"):
+        engine = create_database_engine()
+    else:
+        local_database = Path(__file__).resolve().with_name("local-development.sqlite3")
+        engine = create_database_engine(f"sqlite:///{local_database.as_posix()}")
 
     if arguments.command == "migrate":
         migrate_database(engine)

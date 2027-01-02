@@ -70,6 +70,14 @@ flutter run -d chrome --web-port=51168 --no-web-resources-cdn
 # flutter run -d windows
 ```
 
+### 3️⃣ تشغيل بوابة حسابات ومتاجر Moon POS محلياً
+```powershell
+$env:PORT = '51181'
+$env:CLOUD_ADMIN_BOOTSTRAP_TOKEN = 'ضع-رمز-تهيئة-محلي-خاص-بك'
+python -m cloud_platform
+```
+افتح `http://127.0.0.1:51181/admin/claim` لإنشاء حساب أدمن المنصة لأول مرة، ثم استخدم `/admin` لإدارة الحسابات والمتاجر. بوابة الزبون موجودة على `/signup` و`/login`، ولوحة إدارة متاجره على `/dashboard`. عند التشغيل المحلي تستخدم الخدمة SQLite في `cloud_platform/local-development.sqlite3`؛ أما إذا ضُبط `CLOUD_DATABASE_URL` أو `MYSQL_URL` فتستخدم MySQL.
+
 ---
 
 ## 🗄️ ضبط قاعدة البيانات (MySQL / SQLite)
