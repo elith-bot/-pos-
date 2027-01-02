@@ -25,6 +25,24 @@ EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+\Z")
 PHONE_RE = re.compile(r"\+?[0-9]{6,20}\Z")
 RESERVED_USERNAMES = {"admin", "api", "dashboard", "downloads", "login", "logout", "menu", "signup"}
 
+
+def queue_store_activation(connection, store_id, account_id, note=""):
+    existing = connection.execute(text("""SELECT id FROM cloud_activation_requests
+        WHERE store_id=:store_id AND status IN ('requested','under_review') ORDER BY id DESC LIMIT 1"""),
+        {"store_id": store_id}).scalar_one_or_none()
+    if existing is not None:
+        connection.execute(text("UPDATE cloud_stores SET status='requested' WHERE id=:store_id"),
+                           {"store_id": store_id})
+        return existing
+    plan = connection.execute(text("SELECT requested_plan FROM cloud_accounts WHERE id=:account_id"),
+                              {"account_id": account_id}).scalar_one()
+    result = connection.execute(text("""INSERT INTO cloud_activation_requests
+        (store_id,status,requested_plan,note) VALUES (:store_id,'requested',:plan,:note)"""),
+        {"store_id": store_id, "plan": plan, "note": note})
+    connection.execute(text("UPDATE cloud_stores SET status='requested' WHERE id=:store_id"),
+                       {"store_id": store_id})
+    return result.lastrowid
+
 STORE_BRANDING_FIELDS = """
 <div class="field"><label>شعار النشاط</label><input type="file" accept="image/png,image/jpeg" data-brand-logo>
 <input type="hidden" name="branding_logo" data-brand-logo-value></div>
@@ -215,7 +233,7 @@ def create_app(test_config=None):
                 contact_name,email,phone,address,notes,requested_plan FROM cloud_accounts ORDER BY id DESC""")).mappings()]
             stores = [dict(row) for row in connection.execute(text("""SELECT id,account_id,slug,display_name,
                 status,settings_json FROM cloud_stores ORDER BY account_id,id DESC""")).mappings()]
-            requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.status,r.requested_plan,
+            requests_rows = [dict(row) for row in connection.execute(text("""SELECT r.id,r.store_id,r.status,r.requested_plan,
                 s.display_name AS store_name,s.slug,a.username FROM cloud_activation_requests r
                 JOIN cloud_stores s ON s.id=r.store_id JOIN cloud_accounts a ON a.id=s.account_id
                 WHERE r.status IN ('requested','under_review') ORDER BY r.id""")).mappings()]
@@ -291,6 +309,9 @@ def create_app(test_config=None):
                     VALUES (:account_id,:slug,:slug_key,:display_name,:settings_json,'pending')"""),
                     {"account_id":account_id,"slug":slug,"slug_key":slug,"display_name":display_name,
                      "settings_json":json.dumps(settings,ensure_ascii=False,separators=(",",":"))})
+                store_id = connection.execute(text("SELECT id FROM cloud_stores WHERE account_id=:account_id AND slug_key=:slug"),
+                    {"account_id": account_id, "slug": slug}).scalar_one()
+                queue_store_activation(connection, store_id, account_id)
         except IntegrityError:
             return jsonify(message="معرّف المتجر مستخدم لهذا الحساب. اختر معرّفاً آخر."), 409
         return jsonify(ok=True), 201
@@ -315,6 +336,21 @@ def create_app(test_config=None):
             connection.execute(text("UPDATE cloud_stores SET status=:status WHERE id=:store_id"),
                                {"status": store_status, "store_id": row.store_id})
         return jsonify(ok=True)
+
+    @app.post("/admin-api/platform/stores/<int:store_id>/activation-request")
+    def platform_request_activation(store_id):
+        _, error = require_platform_admin()
+        if error:
+            return error
+        with engine.begin() as connection:
+            store = connection.execute(text("SELECT account_id,status FROM cloud_stores WHERE id=:id"),
+                                       {"id": store_id}).mappings().first()
+            if not store:
+                return jsonify(message="المتجر غير موجود."), 404
+            if store["status"] == "active":
+                return jsonify(message="المتجر مفعّل مسبقاً."), 409
+            request_id = queue_store_activation(connection, store_id, store["account_id"])
+        return jsonify(ok=True, request_id=request_id), 201
 
     @app.post("/admin-api/platform/logout")
     def platform_admin_logout():
@@ -569,13 +605,7 @@ def create_app(test_config=None):
                     return "المتجر غير موجود.", 404
                 if store.status == "active":
                     return redirect(url_for("dashboard"))
-                plan = connection.execute(text(
-                    "SELECT requested_plan FROM cloud_accounts WHERE id=:account_id"
-                ), {"account_id": account["id"]}).scalar_one()
-                connection.execute(text("""INSERT INTO cloud_activation_requests
-                    (store_id, status, requested_plan, note) VALUES (:store_id, 'requested', :plan, :note)"""),
-                    {"store_id": store_id, "plan": plan, "note": ""})
-                connection.execute(text("UPDATE cloud_stores SET status='requested' WHERE id=:id"), {"id": store_id})
+                queue_store_activation(connection, store_id, account["id"])
         except IntegrityError:
             return redirect(url_for("dashboard"))
         return redirect(url_for("dashboard"))
@@ -742,6 +772,9 @@ def create_app(test_config=None):
                     {"account_id": account_id, "slug": slug, "slug_key": slug,
                      "display_name": display_name,
                      "settings_json": json.dumps(settings, ensure_ascii=False, separators=(",", ":"))})
+                store_id = connection.execute(text("SELECT id FROM cloud_stores WHERE account_id=:account_id AND slug_key=:slug"),
+                    {"account_id": account_id, "slug": slug}).scalar_one()
+                queue_store_activation(connection, store_id, account_id)
         except IntegrityError:
             return page("إضافة متجر", """<section class="card"><h1>معرّف المتجر مستخدم</h1>
                 <p>اختر معرّفاً آخر لهذا الحساب.</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>"""), 409

@@ -1,6 +1,6 @@
 {
-  "version": "1.66.0",
-  "step": 118,
-  "slug": "show-copy-open-store-link",
-  "description_ar": "عرض رابط المتجر ديناميكياً مع النسخ والفتح"
+  "version": "1.66.1",
+  "step": 119,
+  "slug": "auto-queue-store-activation",
+  "description_ar": "إرسال طلب التفعيل تلقائياً للمتجر المنشأ من الإدارة"
 }

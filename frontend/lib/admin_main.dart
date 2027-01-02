@@ -1193,6 +1193,32 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
     }
   }
 
+  Future<void> requestStoreActivation(Map<String, dynamic> store) async {
+    try {
+      await api(
+        '/stores/${store['id']}/activation-request',
+        method: 'POST',
+        body: const {},
+      );
+      await load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم إرسال المتجر إلى طلبات التفعيل')),
+        );
+      }
+    } catch (exception) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              exception.toString().replaceFirst('FormatException: ', ''),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> signOut() async {
     try {
       await api('/logout', method: 'POST', body: const {});
@@ -1279,6 +1305,30 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
               ),
               childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
               children: [
+                Builder(
+                  builder: (context) {
+                    final storeRequests = requests
+                        .where((request) => request['store_id'] == store['id'])
+                        .toList();
+                    if (storeRequests.isNotEmpty) {
+                      return Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'طلب التفعيل: ${storeRequests.first['status']}',
+                        ),
+                      );
+                    }
+                    if (store['status'] == 'active') return const SizedBox();
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed: () => requestStoreActivation(store),
+                        icon: const Icon(Icons.outgoing_mail),
+                        label: const Text('إرسال إلى طلبات التفعيل'),
+                      ),
+                    );
+                  },
+                ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: Text(
