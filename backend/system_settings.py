@@ -83,13 +83,13 @@ def validate_branding(value):
             raise ValueError('شفافية اللون يجب أن تكون بين 0 و100.')
     for key in ('logo', 'app_icon'):
         encoded = result[key]
-        if not isinstance(encoded, str) or len(encoded) > 2_000_000:
-            raise ValueError('الصورة أكبر من الحجم المسموح.')
+        if not isinstance(encoded, str):
+            raise ValueError('بيانات الصورة غير صالحة.')
         if encoded:
             try:
                 raw = base64.b64decode(encoded, validate=True)
                 with Image.open(io.BytesIO(raw)) as image:
-                    if image.format not in ('PNG', 'JPEG') or max(image.size) > 4096:
+                    if image.format not in ('PNG', 'JPEG'):
                         raise ValueError()
                     image.verify()
             except Exception as exc:

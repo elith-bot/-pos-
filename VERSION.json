@@ -1,6 +1,6 @@
 {
-  "version": "1.63.0",
-  "step": 115,
-  "slug": "cashier-hierarchy-offline-sync",
-  "description_ar": "ربط هرمي للكاشيرات وموافقة ومبيعات معلقة عند الانقطاع"
+  "version": "1.64.0",
+  "step": 116,
+  "slug": "business-logo-and-store-branding",
+  "description_ar": "شعار النشاط والهوية البصرية في الكاشير والمنيو وإنشاء المتجر"
 }

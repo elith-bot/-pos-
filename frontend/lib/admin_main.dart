@@ -1286,159 +1286,170 @@ class _CloudPlatformAdminState extends State<CloudPlatformAdmin> {
       builder: (pageContext) {
         _pageContext = pageContext;
         return Scaffold(
-      appBar: AppBar(
-        title: const Text('إدارة Moon POS'),
-        actions: [
-          IconButton(
-            tooltip: 'تحديث',
-            onPressed: load,
-            icon: const Icon(Icons.refresh),
-          ),
-          IconButton(
-            tooltip: 'تسجيل الخروج',
-            onPressed: signOut,
-            icon: const Icon(Icons.logout),
-          ),
-        ],
-      ),
-      body: loading
-          ? const Center(child: CircularProgressIndicator())
-          : error != null
-          ? Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(error!),
-                  FilledButton(
-                    onPressed: load,
-                    child: const Text('إعادة المحاولة'),
-                  ),
-                ],
+          appBar: AppBar(
+            title: const Text('إدارة Moon POS'),
+            actions: [
+              IconButton(
+                tooltip: 'تحديث',
+                onPressed: load,
+                icon: const Icon(Icons.refresh),
               ),
-            )
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1120),
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
+              IconButton(
+                tooltip: 'تسجيل الخروج',
+                onPressed: signOut,
+                icon: const Icon(Icons.logout),
+              ),
+            ],
+          ),
+          body: loading
+              ? const Center(child: CircularProgressIndicator())
+              : error != null
+              ? Center(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (selectedAccountId != null &&
-                          accounts
-                              .where((item) => item['id'] == selectedAccountId)
-                              .isNotEmpty)
-                        Expanded(
-                          child: SingleChildScrollView(
-                            child: accountDetails(
-                              accounts.firstWhere(
-                                (item) => item['id'] == selectedAccountId,
-                              ),
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            ChoiceChip(
-                              label: Text('الحسابات (${accounts.length})'),
-                              selected: section == 'accounts',
-                              onSelected: (_) => setState(() {
-                                section = 'accounts';
-                                selectedAccountId = null;
-                              }),
-                            ),
-                            ChoiceChip(
-                              label: Text('طلبات التفعيل (${requests.length})'),
-                              selected: section == 'requests',
-                              onSelected: (_) => setState(() {
-                                section = 'requests';
-                                selectedAccountId = null;
-                              }),
-                            ),
-                          ],
-                        ),
-                        if (section == 'accounts') ...[
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'الحسابات',
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.headlineSmall,
-                                ),
-                              ),
-                              FilledButton.icon(
-                                onPressed: createAccount,
-                                icon: const Icon(Icons.person_add_alt),
-                                label: const Text('إنشاء حساب'),
-                              ),
-                            ],
-                          ),
-                          Expanded(
-                            child: accounts.isEmpty
-                                ? const Center(child: Text('ماكو حسابات بعد.'))
-                                : ListView(
-                                    children: accounts
-                                        .map(accountCard)
-                                        .toList(),
-                                  ),
-                          ),
-                        ] else
-                          Expanded(
-                            child: requests.isEmpty
-                                ? const Center(
-                                    child: Text('ماكو طلبات تفعيل معلقة.'),
-                                  )
-                                : ListView(
-                                    children: requests
-                                        .map(
-                                          (item) => Card.outlined(
-                                            child: ListTile(
-                                              title: Text(
-                                                item['store_name'] as String? ??
-                                                    '',
-                                              ),
-                                              subtitle: Text(
-                                                '@${item['username']}/${item['slug']} · ${item['status']}',
-                                              ),
-                                              isThreeLine: true,
-                                              trailing: Wrap(
-                                                spacing: 4,
-                                                children: [
-                                                  TextButton(
-                                                    onPressed: () =>
-                                                        reviewActivation(
-                                                          item,
-                                                          'reject',
-                                                        ),
-                                                    child: const Text('رفض'),
-                                                  ),
-                                                  FilledButton(
-                                                    onPressed: () =>
-                                                        reviewActivation(
-                                                          item,
-                                                          'approve',
-                                                        ),
-                                                    child: const Text('تفعيل'),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
-                                  ),
-                          ),
-                      ],
+                      Text(error!),
+                      FilledButton(
+                        onPressed: load,
+                        child: const Text('إعادة المحاولة'),
+                      ),
                     ],
                   ),
+                )
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (selectedAccountId != null &&
+                              accounts
+                                  .where(
+                                    (item) => item['id'] == selectedAccountId,
+                                  )
+                                  .isNotEmpty)
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: accountDetails(
+                                  accounts.firstWhere(
+                                    (item) => item['id'] == selectedAccountId,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else ...[
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: Text('الحسابات (${accounts.length})'),
+                                  selected: section == 'accounts',
+                                  onSelected: (_) => setState(() {
+                                    section = 'accounts';
+                                    selectedAccountId = null;
+                                  }),
+                                ),
+                                ChoiceChip(
+                                  label: Text(
+                                    'طلبات التفعيل (${requests.length})',
+                                  ),
+                                  selected: section == 'requests',
+                                  onSelected: (_) => setState(() {
+                                    section = 'requests';
+                                    selectedAccountId = null;
+                                  }),
+                                ),
+                              ],
+                            ),
+                            if (section == 'accounts') ...[
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'الحسابات',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.headlineSmall,
+                                    ),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: createAccount,
+                                    icon: const Icon(Icons.person_add_alt),
+                                    label: const Text('إنشاء حساب'),
+                                  ),
+                                ],
+                              ),
+                              Expanded(
+                                child: accounts.isEmpty
+                                    ? const Center(
+                                        child: Text('ماكو حسابات بعد.'),
+                                      )
+                                    : ListView(
+                                        children: accounts
+                                            .map(accountCard)
+                                            .toList(),
+                                      ),
+                              ),
+                            ] else
+                              Expanded(
+                                child: requests.isEmpty
+                                    ? const Center(
+                                        child: Text('ماكو طلبات تفعيل معلقة.'),
+                                      )
+                                    : ListView(
+                                        children: requests
+                                            .map(
+                                              (item) => Card.outlined(
+                                                child: ListTile(
+                                                  title: Text(
+                                                    item['store_name']
+                                                            as String? ??
+                                                        '',
+                                                  ),
+                                                  subtitle: Text(
+                                                    '@${item['username']}/${item['slug']} · ${item['status']}',
+                                                  ),
+                                                  isThreeLine: true,
+                                                  trailing: Wrap(
+                                                    spacing: 4,
+                                                    children: [
+                                                      TextButton(
+                                                        onPressed: () =>
+                                                            reviewActivation(
+                                                              item,
+                                                              'reject',
+                                                            ),
+                                                        child: const Text(
+                                                          'رفض',
+                                                        ),
+                                                      ),
+                                                      FilledButton(
+                                                        onPressed: () =>
+                                                            reviewActivation(
+                                                              item,
+                                                              'approve',
+                                                            ),
+                                                        child: const Text(
+                                                          'تفعيل',
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
         );
       },
     ),
@@ -1891,6 +1902,7 @@ class _CustomerFormState extends State<CustomerForm> {
                     BrandingEditor(
                       value: branding,
                       onChanged: (v) => setState(() => branding = v),
+                      showLogoColorChoice: widget.storeMode,
                     ),
                   ]),
                   if (creating && widget.onlineAvailable)

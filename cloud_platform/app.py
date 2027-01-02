@@ -1,6 +1,8 @@
 """واجهة الحسابات والمتاجر الأولية لمنصة Moon POS السحابية."""
 
 import hmac
+import base64
+import io
 import json
 import os
 import re
@@ -11,6 +13,7 @@ from pathlib import Path
 from flask import Flask, jsonify, redirect, render_template_string, request, send_from_directory, session, url_for
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from PIL import Image
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from cloud_platform.database import create_database_engine, initialize_local_schema
@@ -22,11 +25,67 @@ EMAIL_RE = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+\Z")
 PHONE_RE = re.compile(r"\+?[0-9]{6,20}\Z")
 RESERVED_USERNAMES = {"admin", "api", "dashboard", "downloads", "login", "logout", "menu", "signup"}
 
+STORE_BRANDING_FIELDS = """
+<div class="field"><label>شعار النشاط</label><input type="file" accept="image/png,image/jpeg" data-brand-logo>
+<input type="hidden" name="branding_logo" data-brand-logo-value></div>
+<label class="small"><input class="brand-toggle" type="checkbox" name="branding_from_logo" data-brand-colors>
+اعتماد ألوان الشعار كهوية بصرية</label>
+<input type="hidden" name="branding_primary" data-brand-primary>
+<input type="hidden" name="branding_secondary" data-brand-secondary>
+<input type="hidden" name="branding_accent" data-brand-accent>
+<input type="hidden" name="branding_background" data-brand-background>
+<div data-brand-preview class="small muted"></div>
+"""
+
+STORE_BRANDING_SCRIPT = """<script>
+document.querySelectorAll('form[data-store-branding]').forEach(form=>{
+ const file=form.querySelector('[data-brand-logo]'), encoded=form.querySelector('[data-brand-logo-value]');
+ const toggle=form.querySelector('[data-brand-colors]'), preview=form.querySelector('[data-brand-preview]');
+ file.addEventListener('change',()=>{const chosen=file.files&&file.files[0];if(!chosen)return;
+  const reader=new FileReader();reader.onload=()=>{const url=String(reader.result||'');encoded.value=url.split(',')[1]||'';
+   preview.innerHTML='';const img=document.createElement('img');img.src=url;img.alt='معاينة الشعار';img.style='max-width:100px;max-height:72px;object-fit:contain';preview.append(img);
+   if(toggle.checked)palette(img);};reader.readAsDataURL(chosen);});
+ function palette(img){const canvas=document.createElement('canvas');canvas.width=48;canvas.height=48;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)return;
+  try{ctx.clearRect(0,0,48,48);ctx.drawImage(img,0,0,48,48);const pixels=ctx.getImageData(0,0,48,48).data,counts=new Map();
+   for(let i=0;i<pixels.length;i+=4){let [r,g,b,a]=pixels.slice(i,i+4);if(a<128||(r>235&&g>235&&b>235))continue;
+    r&=224;g&=224;b&=224;const key=(r<<16)|(g<<8)|b;counts.set(key,(counts.get(key)||0)+1);}
+   const colors=[...counts].sort((a,b)=>b[1]-a[1]).map(([n])=>'#'+n.toString(16).padStart(6,'0').toUpperCase());
+   ['primary','secondary','accent'].forEach((key,i)=>{if(colors.length)form.querySelector('[data-brand-'+key+']').value=colors[i%colors.length];});
+   form.querySelector('[data-brand-background]').value='#F1F5F9';
+  }catch(_){preview.textContent='تعذر استخراج ألوان الشعار.';}}
+ toggle.addEventListener('change',()=>{if(toggle.checked&&file.files&&file.files[0]){const img=preview.querySelector('img');if(img&&img.complete)palette(img);}});
+});
+</script>
+"""
+
+
+def store_branding_from_form(form):
+    logo = form.get("branding_logo", "").strip()
+    branding = {"primary": "#0EA5E9", "secondary": "#176E65", "accent": "#D6AB67",
+                "background": "#F1F5F9", "logo": logo}
+    if logo:
+        try:
+            raw = base64.b64decode(logo, validate=True)
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.format not in {"PNG", "JPEG"}:
+                    raise ValueError()
+                image.verify()
+        except Exception as error:
+            raise ValueError("اختر شعاراً صالحاً بصيغة PNG أو JPG.") from error
+    if form.get("branding_from_logo") == "on":
+        for key in ("primary", "secondary", "accent", "background"):
+            color = form.get(f"branding_{key}", "")
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("تعذر استخراج ألوان صالحة من الشعار.")
+            branding[key] = color.upper()
+    return {"branding": branding}
+
 PAGE = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ title }} | Moon POS</title>
 <style>
 :root{font-family:Tahoma,Arial,sans-serif;color:#132b2b;background:#f1f5f9}*{box-sizing:border-box}
-body{margin:0}.top{background:linear-gradient(120deg,#a5e8ef,#dff4f3);padding:20px max(24px,calc((100vw - 1120px)/2));display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #93c8c8}
+body{margin:0}.brand-toggle{width:auto;padding:0}.top{background:linear-gradient(120deg,#a5e8ef,#dff4f3);padding:20px max(24px,calc((100vw - 1120px)/2));display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #93c8c8}
 .brand{font-weight:800;font-size:23px;color:#176e65}.nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}a{color:#176e65;text-decoration:none;font-weight:700}.nav .auth-link{padding:10px 14px;border:1px solid #a7d1ce;border-radius:10px;background:#f7fcfc}.nav .auth-link.active{background:#176e65;color:#fff}.wrap{max-width:1120px;margin:38px auto;padding:0 20px}.card{background:white;border:1px solid #bdd7d7;border-radius:18px;padding:28px;box-shadow:0 12px 35px #1232;margin-bottom:20px}h1{margin:0 0 10px;font-size:30px}h2{font-size:21px}.muted{color:#526b6b;line-height:1.8}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}.row{padding:14px 0;border-bottom:1px solid #dce8e8}.field{margin:14px 0}label{display:block;font-weight:700;margin-bottom:7px}input,textarea,select{font:inherit;width:100%;padding:12px 14px;border:1px solid #aac4c4;border-radius:10px;background:#fff}textarea{min-height:90px}button,.button{font:inherit;border:0;border-radius:10px;background:#176e65;color:#fff;padding:12px 18px;cursor:pointer;font-weight:700;display:inline-block}.secondary{background:#eaf5f4;color:#176e65;border:1px solid #a7d1ce}.alert{background:#fff4df;border:1px solid #e2c382;padding:13px 16px;border-radius:10px;margin:14px 0}.pill{display:inline-block;border-radius:999px;background:#eef5f5;padding:5px 12px;font-size:13px}.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.inline{display:inline}.inline button{padding:8px 12px}.small{font-size:13px}.foot{margin-top:28px;color:#688080;font-size:13px}
 @media(max-width:650px){.top{align-items:flex-start;flex-direction:column}.wrap{margin-top:20px}.card{padding:20px}h1{font-size:25px}}
 </style></head><body><header class="top"><a class="brand" href="/">◐ Moon POS</a><nav class="nav">
@@ -37,7 +96,7 @@ body{margin:0}.top{background:linear-gradient(120deg,#a5e8ef,#dff4f3);padding:20
 {% endif %}
 {% if is_admin %}<a href="{{ url_for('admin_home') }}">إدارة المنصة</a>{% endif %}</nav></header>
 <main class="wrap">{% if message %}<div class="alert" role="status">{{ message }}</div>{% endif %}{{ body|safe }}
-<div class="foot">Moon POS — إدارة الحسابات والمتاجر السحابية</div></main></body></html>"""
+<div class="foot">Moon POS — إدارة الحسابات والمتاجر السحابية</div></main>{{ store_branding_script|safe }}</body></html>"""
 
 
 def create_app(test_config=None):
@@ -128,7 +187,7 @@ def create_app(test_config=None):
         return render_template_string(PAGE, title=title, body=body, message=message,
                                       user_id=user["id"] if user else None,
                                       is_admin=is_platform_admin(user["id"]) if user else False,
-                                      csrf=csrf_value())
+                                      csrf=csrf_value(), store_branding_script=STORE_BRANDING_SCRIPT)
 
     def require_platform_admin():
         user = current_user()
@@ -447,10 +506,11 @@ def create_app(test_config=None):
                          "under_review": "قيد المراجعة", "active": "فعال", "rejected": "مرفوض"}
         return page("حسابي ومتاجري", """<section class="card"><h1>حساب {{ account.display_name }}</h1>
         <p class="muted">رابط الحساب: <code>/{{ account.username }}/اسم-المتجر</code></p>
-        <h2>إضافة متجر</h2><form method="post" action="{{ url_for('create_store') }}">
+        <h2>إضافة متجر</h2><form data-store-branding method="post" action="{{ url_for('create_store') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf }}"><div class="grid">
         <div class="field"><label>اسم المتجر</label><input name="display_name" required maxlength="160"></div>
         <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
+        {{ branding_fields|safe }}
         <button>إضافة المتجر</button></form></section><section class="card"><h2>متاجري</h2>
         {% if stores %}{% for store in stores %}<div class="row"><strong>{{ store.display_name }}</strong>
         <span class="pill">{{ status_labels.get(store.status, store.status) }}</span><p class="muted">/{{ account.username }}/{{ store.slug }}/pos</p>
@@ -460,7 +520,7 @@ def create_app(test_config=None):
         {% else %}<span class="muted">طلب التفعيل {{ requests_by_store[store.id] }}</span>{% endif %}</div>{% endfor %}
         {% else %}<p class="muted">ما أضفت متاجر بعد.</p>{% endif %}</section>""",
                     account=account, stores=stores, requests_by_store=requests_by_store,
-                    status_labels=status_labels)
+                    status_labels=status_labels, branding_fields=STORE_BRANDING_FIELDS)
 
     @app.post("/stores")
     def create_store():
@@ -473,14 +533,18 @@ def create_app(test_config=None):
         if not STORE_SLUG_RE.fullmatch(slug) or not display_name or len(display_name) > 160:
             return page("إضافة متجر", """<section class="card"><h1>بيانات المتجر غير صالحة</h1><p>استخدم معرّفاً إنجليزياً من دون مسافات واسم عرض واضحاً.</p><a href="{{ url_for('dashboard') }}">رجوع للحساب</a></section>"""), 400
         try:
+            settings = store_branding_from_form(request.form)
             with engine.begin() as connection:
                 connection.execute(text("""INSERT INTO cloud_stores
-                    (account_id, slug, slug_key, display_name, status)
-                    VALUES (:account_id, :slug, :slug_key, :display_name, 'pending')"""),
+                    (account_id, slug, slug_key, display_name, settings_json, status)
+                    VALUES (:account_id, :slug, :slug_key, :display_name, :settings_json, 'pending')"""),
                     {"account_id": account["id"], "slug": slug, "slug_key": slug,
-                     "display_name": display_name})
+                     "display_name": display_name,
+                     "settings_json": json.dumps(settings, ensure_ascii=False, separators=(",", ":"))})
         except IntegrityError:
             return page("إضافة متجر", """<section class="card"><h1>معرّف المتجر مستخدم</h1><p>اختر معرّفاً آخر لهذا الحساب.</p><a href="{{ url_for('dashboard') }}">رجوع للحساب</a></section>"""), 409
+        except ValueError as error:
+            return page("إضافة متجر", """<section class="card"><h1>تعذر حفظ الشعار</h1><p>{{ reason }}</p><a href="{{ url_for('dashboard') }}">رجوع للحساب</a></section>""", reason=str(error)), 400
         return redirect(url_for("dashboard"))
 
     @app.post("/stores/<int:store_id>/activation-request")
@@ -611,12 +675,14 @@ def create_app(test_config=None):
         <h3>المتاجر</h3>{% for store in stores_by_account.get(account.id, []) %}<p>
         <strong>{{ store.display_name }}</strong> <span class="pill">{{ store.status }}</span>
         <code>/{{ account.username }}/{{ store.slug }}/pos</code></p>{% else %}<p class="muted">ماكو متاجر.</p>{% endfor %}
-        <form method="post" action="{{ url_for('admin_create_store', account_id=account.id) }}">
+        <form data-store-branding method="post" action="{{ url_for('admin_create_store', account_id=account.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf }}"><div class="grid">
         <div class="field"><label>اسم متجر جديد لهذا الحساب</label><input name="display_name" required maxlength="160"></div>
         <div class="field"><label>معرّف المتجر بالرابط</label><input name="slug" required maxlength="80" placeholder="moon-cafe"></div></div>
+        {{ branding_fields|safe }}
         <button class="secondary">إضافة متجر للحساب</button></form></div>{% else %}<p>ماكو حسابات.</p>{% endfor %}</section>""",
-                    accounts=accounts, stores_by_account=stores_by_account, requests_rows=requests_rows)
+                    accounts=accounts, stores_by_account=stores_by_account, requests_rows=requests_rows,
+                    branding_fields=STORE_BRANDING_FIELDS)
 
     @app.get("/admin/ui/<path:filename>")
     def admin_web_asset(filename):
@@ -656,19 +722,25 @@ def create_app(test_config=None):
                 <p>استخدم معرّفاً إنجليزياً من دون مسافات واسم عرض واضحاً.</p>
                 <a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>"""), 400
         try:
+            settings = store_branding_from_form(request.form)
             with engine.begin() as connection:
                 account_exists = connection.execute(text("SELECT 1 FROM cloud_accounts WHERE id=:id"),
                                                     {"id": account_id}).first()
                 if not account_exists:
                     return "الحساب غير موجود.", 404
                 connection.execute(text("""INSERT INTO cloud_stores
-                    (account_id,slug,slug_key,display_name,status)
-                    VALUES (:account_id,:slug,:slug_key,:display_name,'pending')"""),
+                    (account_id,slug,slug_key,display_name,settings_json,status)
+                    VALUES (:account_id,:slug,:slug_key,:display_name,:settings_json,'pending')"""),
                     {"account_id": account_id, "slug": slug, "slug_key": slug,
-                     "display_name": display_name})
+                     "display_name": display_name,
+                     "settings_json": json.dumps(settings, ensure_ascii=False, separators=(",", ":"))})
         except IntegrityError:
             return page("إضافة متجر", """<section class="card"><h1>معرّف المتجر مستخدم</h1>
                 <p>اختر معرّفاً آخر لهذا الحساب.</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>"""), 409
+        except ValueError as error:
+            return page("إضافة متجر", """<section class="card"><h1>تعذر حفظ الشعار</h1>
+                <p>{{ reason }}</p><a href="{{ url_for('admin_home') }}">رجوع للإدارة</a></section>""",
+                        reason=str(error)), 400
         return redirect(url_for("admin_home"))
 
     @app.post("/admin/activation/<int:request_id>/<decision>")
