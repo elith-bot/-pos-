@@ -56,6 +56,8 @@ class PermissionsService {
     'products.restock',
     'stock.history',
   ].any(has);
+  bool get canCreateTables => has('tables.create');
+  bool get canDeleteTables => has('tables.delete');
   bool get canManageExpenses => has('expenses.view') || has('fixed.view');
   bool get canManageEmployees =>
       has('employees.view') || has('hr.view') || has('roles.manage');

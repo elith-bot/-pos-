@@ -64,7 +64,9 @@ class _ProductQuantityDraft {
         ? '/api/inventory/materials'
         : '/api/inventory/products/${product!.id}';
     final data = await ApiService.businessRequest(path);
-    final materials = List<Map<String, dynamic>>.from(data['materials'] as List);
+    final materials = List<Map<String, dynamic>>.from(
+      data['materials'] as List,
+    );
     _originalRecipes = Map<String, dynamic>.from(data['recipes'] as Map? ?? {});
     _materialsLoaded = true;
     return materials;
@@ -73,20 +75,26 @@ class _ProductQuantityDraft {
   Map<String, String> recipeFor(VariantDraft? draft) =>
       recipes.putIfAbsent(draft, () {
         final key = draft == null ? '0' : '${draft.id}';
-        return (_originalRecipes[key] as Map? ?? {}).map((k, v) => MapEntry('$k', '$v'));
+        return (_originalRecipes[key] as Map? ?? {}).map(
+          (k, v) => MapEntry('$k', '$v'),
+        );
       });
 
   bool canSave(List<VariantDraft> measurements) =>
-      !recipeStock || _materialsLoaded && _portions(measurements).every((draft) {
-        final recipe = recipeFor(draft);
-        return recipe.isNotEmpty && recipe.values.every((text) {
-          final number = double.tryParse(text);
-          return number != null && number.isFinite && number > 0;
-        });
-      });
+      !recipeStock ||
+      _materialsLoaded &&
+          _portions(measurements).every((draft) {
+            final recipe = recipeFor(draft);
+            return recipe.isNotEmpty &&
+                recipe.values.every((text) {
+                  final number = double.tryParse(text);
+                  return number != null && number.isFinite && number > 0;
+                });
+          });
 
   Map<String, dynamic>? configForSave(List<VariantDraft> measurements) {
-    if (!recipeStock && product?.recipeStock != true &&
+    if (!recipeStock &&
+        product?.recipeStock != true &&
         needsPrep == (product?.needsPrep ?? false)) {
       return null;
     }
@@ -106,8 +114,11 @@ class _ProductQuantityDraft {
 }
 
 class _ProductRecipeFields extends StatefulWidget {
-  const _ProductRecipeFields({required this.quantity, required this.measurements,
-    required this.hasVariants});
+  const _ProductRecipeFields({
+    required this.quantity,
+    required this.measurements,
+    required this.hasVariants,
+  });
 
   final _ProductQuantityDraft quantity;
   final List<VariantDraft> measurements;
@@ -126,7 +137,8 @@ class _ProductRecipeFieldsState extends State<_ProductRecipeFields> {
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return TextButton.icon(
-            onPressed: () => setState(() => quantity.materials = quantity.loadMaterials()),
+            onPressed: () =>
+                setState(() => quantity.materials = quantity.loadMaterials()),
             icon: const Icon(Icons.refresh),
             label: const Text('تعذّر تحميل المواد الأولية. إعادة المحاولة'),
           );
@@ -156,7 +168,8 @@ class _ProductRecipeFieldsState extends State<_ProductRecipeFields> {
   }
 }
 
-Widget _productQuantityFields(BuildContext context, {
+Widget _productQuantityFields(
+  BuildContext context, {
   required _ProductQuantityDraft quantity,
   required bool canEditRecipe,
   required bool showStock,
@@ -321,7 +334,9 @@ class PosScreenState extends State<PosScreen> {
   Iterable<Map<String, dynamic>> get _saleGames =>
       _activeTable == null ? _directGames.values : _tableGames;
   int get _gameCheckoutAmount => _saleGames
-      .where((session) => session['running'] != true && session['paused'] != true)
+      .where(
+        (session) => session['running'] != true && session['paused'] != true,
+      )
       .fold(0, (amount, session) => amount + (session['amount'] as int));
   List<Map<String, dynamic>> _tables = [];
   bool _isLoadingTables = false;
@@ -349,7 +364,8 @@ class PosScreenState extends State<PosScreen> {
   String? _kitchenQueueError;
   bool _loadingKitchenQueue = false;
   bool get _showKitchenQueue =>
-      SystemSettingsService.kitchenEnabled && appPermissions.has('kitchen.send');
+      SystemSettingsService.kitchenEnabled &&
+      appPermissions.has('kitchen.send');
   Future<bool> _saveTail = Future.value(true);
   void _notice(String text) {
     if (mounted)
@@ -487,7 +503,8 @@ class PosScreenState extends State<PosScreen> {
       const enterGap = Duration(milliseconds: 500);
       final now = DateTime.now();
       if (_lastKeyPress != null &&
-          now.difference(_lastKeyPress!) > (isEnter ? enterGap : characterGap)) {
+          now.difference(_lastKeyPress!) >
+              (isEnter ? enterGap : characterGap)) {
         _barcodeBuffer = '';
       }
       _lastKeyPress = now;
@@ -539,7 +556,8 @@ class PosScreenState extends State<PosScreen> {
         _showVariantPickerDialog(product);
         return;
       }
-      double currentQty = _cart
+      double currentQty =
+          _cart
               .where(
                 (i) =>
                     i.product.id == product!.id &&
@@ -591,9 +609,11 @@ class PosScreenState extends State<PosScreen> {
     super.initState();
     if (widget.startOnTables) _selectedTabIndex = 1;
     _initializeCheckout();
-    unawaited(_loadProducts().then((_) => _refreshKitchenDraft(
-      restore: _pendingCheckout == null,
-    )));
+    unawaited(
+      _loadProducts().then(
+        (_) => _refreshKitchenDraft(restore: _pendingCheckout == null),
+      ),
+    );
     _loadTables();
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     ThemeService.themeModeNotifier.addListener(_onThemeChanged);
@@ -604,7 +624,8 @@ class PosScreenState extends State<PosScreen> {
     if (!mounted) return;
     setState(() {
       if (!SystemSettingsService.visible('games')) _showTableGames = false;
-      if (!SystemSettingsService.visible('tables') && _selectedTabIndex == 1) _selectedTabIndex = 0;
+      if (!SystemSettingsService.visible('tables') && _selectedTabIndex == 1)
+        _selectedTabIndex = 0;
       if (!_showKitchenQueue && _selectedTabIndex == _kitchenSection) {
         _kitchenQueueTimer?.cancel();
         _selectedTabIndex = 0;
@@ -624,12 +645,15 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _transferAccount() async {
-    if (_busy || _pendingCheckout != null || !appPermissions.has('tables.edit')) return;
+    if (_busy || _pendingCheckout != null || !appPermissions.has('tables.edit'))
+      return;
     final sourceId = _activeTable?['id'] as int?;
     _saveDebounce?.cancel();
     if (sourceId != null && !await _queueSave()) return;
     if (!mounted) return;
-    final sourceSnapshot = sourceId == null ? null : await ApiService.getTableOrder(sourceId);
+    final sourceSnapshot = sourceId == null
+        ? null
+        : await ApiService.getTableOrder(sourceId);
     if (!mounted) return;
     if (sourceId != null && sourceSnapshot == null) {
       _notice('تعذر تحميل الحساب.');
@@ -662,13 +686,17 @@ class PosScreenState extends State<PosScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   DropdownButtonFormField<int>(
-                    decoration: const InputDecoration(labelText: 'الطاولة أو الجهاز المستلم'),
+                    decoration: const InputDecoration(
+                      labelText: 'الطاولة أو الجهاز المستلم',
+                    ),
                     value: destinationId,
                     items: [
                       for (final t in destinations)
                         DropdownMenuItem<int>(
                           value: t['id'] as int,
-                          child: Text("${t['name']} • ${t['is_active'] == true ? 'مشغول، يندمج الحساب' : 'فارغ'}"),
+                          child: Text(
+                            "${t['name']} • ${t['is_active'] == true ? 'مشغول، يندمج الحساب' : 'فارغ'}",
+                          ),
                         ),
                     ],
                     onChanged: (value) => update(() => destinationId = value),
@@ -679,24 +707,36 @@ class PosScreenState extends State<PosScreen> {
                     value: partial,
                     onChanged: (value) => update(() {
                       partial = value;
-                      indices..clear()..addAll(List.generate(lines.length, (i) => i));
-                      gameIds..clear()..addAll(games.map((g) => g['id'] as int));
+                      indices
+                        ..clear()
+                        ..addAll(List.generate(lines.length, (i) => i));
+                      gameIds
+                        ..clear()
+                        ..addAll(games.map((g) => g['id'] as int));
                     }),
                   ),
                   if (partial) ...[
                     for (var i = 0; i < lines.length; i++)
                       CheckboxListTile(
-                        title: Text('${lines[i].displayName} × ${lines[i].quantity}'),
+                        title: Text(
+                          '${lines[i].displayName} × ${lines[i].quantity}',
+                        ),
                         value: indices.contains(i),
-                        onChanged: (v) => update(() => v == true ? indices.add(i) : indices.remove(i)),
+                        onChanged: (v) => update(
+                          () => v == true ? indices.add(i) : indices.remove(i),
+                        ),
                       ),
                     for (final game in games)
                       CheckboxListTile(
-                        title: Text('${game['name']} • ${game['minutes']} دقيقة'),
+                        title: Text(
+                          '${game['name']} • ${game['minutes']} دقيقة',
+                        ),
                         value: gameIds.contains(game['id']),
-                        onChanged: (v) => update(() => v == true
-                            ? gameIds.add(game['id'] as int)
-                            : gameIds.remove(game['id'] as int)),
+                        onChanged: (v) => update(
+                          () => v == true
+                              ? gameIds.add(game['id'] as int)
+                              : gameIds.remove(game['id'] as int),
+                        ),
                       ),
                   ],
                   const Text('إذا الوجهة بيها حساب، تنضاف العناصر إليه.'),
@@ -705,10 +745,15 @@ class PosScreenState extends State<PosScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('رجوع')),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('رجوع'),
+            ),
             FilledButton(
-              onPressed: destinationId == null || (indices.isEmpty && gameIds.isEmpty)
-                  ? null : () => Navigator.pop(dialogContext, true),
+              onPressed:
+                  destinationId == null || (indices.isEmpty && gameIds.isEmpty)
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
               child: const Text('تأكيد النقل'),
             ),
           ],
@@ -742,11 +787,14 @@ class PosScreenState extends State<PosScreen> {
       if (!mounted) return;
       if (sourceId == null) {
         final remaining = [
-          for (var i = 0; i < lines.length; i++) if (!indices.contains(i)) lines[i],
+          for (var i = 0; i < lines.length; i++)
+            if (!indices.contains(i)) lines[i],
         ];
         _cartNotifier.value = remaining;
         _globalDiscount = (result['remaining_discount'] as num).toDouble();
-        for (final id in gameIds) { _directGames.remove(id); }
+        for (final id in gameIds) {
+          _directGames.remove(id);
+        }
       } else {
         _activeTable = null;
         _cartNotifier.value = [];
@@ -770,7 +818,8 @@ class PosScreenState extends State<PosScreen> {
     }
     if (_busy) return;
     if (!await prepareToLeave()) return;
-    if (_activeTable == null && (_cart.isNotEmpty || _hasDirectDraft || _directGames.isNotEmpty)) {
+    if (_activeTable == null &&
+        (_cart.isNotEmpty || _hasDirectDraft || _directGames.isNotEmpty)) {
       _notice('أكمل أو امسح سلة البيع المباشر قبل فتح طاولة.');
       return;
     }
@@ -789,7 +838,9 @@ class PosScreenState extends State<PosScreen> {
     _globalDiscount = 0.0;
     _customTotalSellingPrice = null;
     _tableRevision = orderData['revision'] as String?;
-    _tableGames = List<Map<String, dynamic>>.from(orderData['game_sessions'] as List? ?? []);
+    _tableGames = List<Map<String, dynamic>>.from(
+      orderData['game_sessions'] as List? ?? [],
+    );
     _sentToKitchen = {};
     _kitchenStatus = null;
 
@@ -876,7 +927,13 @@ class PosScreenState extends State<PosScreen> {
       }
       setState(() {
         _sentToKitchen = sent;
-        _kitchenStatus = states.isEmpty ? null : 'طلب ${result['ticket_id']} • ${states.contains('queued') ? 'بانتظار التحضير' : states.contains('preparing') ? 'قيد التحضير' : 'جاهز'}';
+        _kitchenStatus = states.isEmpty
+            ? null
+            : 'طلب ${result['ticket_id']} • ${states.contains('queued')
+                  ? 'بانتظار التحضير'
+                  : states.contains('preparing')
+                  ? 'قيد التحضير'
+                  : 'جاهز'}';
         if (tableId == null) _hasDirectDraft = result['draft'] != null;
         if (restore &&
             tableId == null &&
@@ -922,7 +979,10 @@ class PosScreenState extends State<PosScreen> {
         final snapshot = jsonEncode(request);
         if (snapshot != _kitchenRequestSnapshot) {
           final random = Random.secure();
-          _kitchenRequestId = List.generate(4, (_) => random.nextInt(1 << 30).toRadixString(36).padLeft(6, '0')).join();
+          _kitchenRequestId = List.generate(
+            4,
+            (_) => random.nextInt(1 << 30).toRadixString(36).padLeft(6, '0'),
+          ).join();
           _kitchenRequestSnapshot = snapshot;
         }
         request['request_id'] = _kitchenRequestId;
@@ -1027,10 +1087,14 @@ class PosScreenState extends State<PosScreen> {
     if (_loadingKitchenQueue || !_showKitchenQueue) return;
     setState(() => _loadingKitchenQueue = true);
     try {
-      final result = await ApiService.businessRequest('/api/kitchen/checkout-queue');
+      final result = await ApiService.businessRequest(
+        '/api/kitchen/checkout-queue',
+      );
       if (!mounted) return;
       setState(() {
-        _kitchenQueue = List<Map<String, dynamic>>.from(result['orders'] as List);
+        _kitchenQueue = List<Map<String, dynamic>>.from(
+          result['orders'] as List,
+        );
         _kitchenQueueError = null;
       });
     } catch (error) {
@@ -1043,12 +1107,18 @@ class PosScreenState extends State<PosScreen> {
   Future<void> _finishKitchenOrder(int id, {bool dismiss = false}) async {
     if (_busy) return;
     if (!dismiss) {
-      await _queueCheckout({'kitchen_ticket_id': id, 'payment_method': 'نقداً'});
+      await _queueCheckout({
+        'kitchen_ticket_id': id,
+        'payment_method': 'نقداً',
+      });
       return;
     }
     setState(() => _busy = true);
     try {
-      await ApiService.businessRequest('/api/kitchen/checkout-queue/$id', method: 'DELETE');
+      await ApiService.businessRequest(
+        '/api/kitchen/checkout-queue/$id',
+        method: 'DELETE',
+      );
       _notice('تم إغلاق الطلب الملغى.');
       if (!mounted) return;
       await Future.wait([_loadKitchenQueue(), _loadProducts()]);
@@ -1074,8 +1144,12 @@ class PosScreenState extends State<PosScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
             children: [
-              Expanded(child: Text('طلبات المطبخ (${_kitchenQueue.length})',
-                style: const TextStyle(fontWeight: FontWeight.bold))),
+              Expanded(
+                child: Text(
+                  'طلبات المطبخ (${_kitchenQueue.length})',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
               IconButton(
                 tooltip: 'تحديث طلبات التحضير',
                 onPressed: _loadingKitchenQueue ? null : _loadKitchenQueue,
@@ -1084,15 +1158,25 @@ class PosScreenState extends State<PosScreen> {
             ],
           ),
         ),
-        if (_loadingKitchenQueue && _kitchenQueue.isEmpty) const LinearProgressIndicator(),
+        if (_loadingKitchenQueue && _kitchenQueue.isEmpty)
+          const LinearProgressIndicator(),
         if (_kitchenQueueError != null)
           Padding(
             padding: const EdgeInsets.all(12),
-            child: Text(_kitchenQueueError!, style: TextStyle(color: AppColors.danger)),
+            child: Text(
+              _kitchenQueueError!,
+              style: TextStyle(color: AppColors.danger),
+            ),
           ),
         Expanded(
           child: _kitchenQueue.isEmpty
-              ? Center(child: Text(_loadingKitchenQueue ? 'جاري تحميل الطلبات' : 'ماكو طلبات تحضير مفتوحة.'))
+              ? Center(
+                  child: Text(
+                    _loadingKitchenQueue
+                        ? 'جاري تحميل الطلبات'
+                        : 'ماكو طلبات تحضير مفتوحة.',
+                  ),
+                )
               : ListView(
                   padding: const EdgeInsets.all(12),
                   children: [
@@ -1104,28 +1188,55 @@ class PosScreenState extends State<PosScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('طلب ${order['id']} • ${order['label']}',
-                                style: const TextStyle(fontWeight: FontWeight.bold)),
-                              Text('${states[order['state']] ?? ''}${order['paid'] == true ? ' • مدفوع' : ''}'),
+                              Text(
+                                'طلب ${order['id']} • ${order['label']}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                '${states[order['state']] ?? ''}${order['paid'] == true ? ' • مدفوع' : ''}',
+                              ),
                               const SizedBox(height: 6),
                               for (final line in order['lines'] as List)
-                                Text('${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())} • ${states[line['state']] ?? ''}'),
+                                Text(
+                                  '${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())} • ${states[line['state']] ?? ''}',
+                                ),
                               for (final line in order['extras'] as List)
-                                Text('${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())}'),
-                              if (order['parked'] == true && order['paid'] != true) ...[
+                                Text(
+                                  '${line['title']} × ${_formatQty((line['quantity'] as num).toDouble())}',
+                                ),
+                              if (order['parked'] == true &&
+                                  order['paid'] != true) ...[
                                 if (order['payable'] == true)
                                   FilledButton.tonal(
-                                    onPressed: _busy || !appPermissions.has('sales.create') ||
-                                        order['state'] == 'queued' ? null : () => _finishKitchenOrder(order['id']),
-                                    child: Text('إكمال الحساب • ${_formatQty((order['total'] as num).toDouble())} د.ع'),
+                                    onPressed:
+                                        _busy ||
+                                            !appPermissions.has(
+                                              'sales.create',
+                                            ) ||
+                                            order['state'] == 'queued'
+                                        ? null
+                                        : () =>
+                                              _finishKitchenOrder(order['id']),
+                                    child: Text(
+                                      'إكمال الحساب • ${_formatQty((order['total'] as num).toDouble())} د.ع',
+                                    ),
                                   ),
                                 if (order['state'] == 'cancelled')
                                   TextButton(
-                                    onPressed: _busy ? null : () => _finishKitchenOrder(order['id'], dismiss: true),
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _finishKitchenOrder(
+                                            order['id'],
+                                            dismiss: true,
+                                          ),
                                     child: const Text('إغلاق الطلب الملغى'),
                                   ),
                               ],
-                              if (order['table_id'] != null || order['parked'] == false && order['paid'] != true)
+                              if (order['table_id'] != null ||
+                                  order['parked'] == false &&
+                                      order['paid'] != true)
                                 TextButton(
                                   onPressed: () async {
                                     if (order['table_id'] == null) {
@@ -1134,11 +1245,22 @@ class PosScreenState extends State<PosScreen> {
                                     } else {
                                       await _loadTables();
                                       if (!mounted) return;
-                                      final table = _tables.where((table) => table['id'] == order['table_id']).firstOrNull;
-                                      if (table != null) await _openTable(table);
+                                      final table = _tables
+                                          .where(
+                                            (table) =>
+                                                table['id'] ==
+                                                order['table_id'],
+                                          )
+                                          .firstOrNull;
+                                      if (table != null)
+                                        await _openTable(table);
                                     }
                                   },
-                                  child: Text(order['table_id'] == null ? 'فتح السلة المحفوظة' : 'فتح الطاولة'),
+                                  child: Text(
+                                    order['table_id'] == null
+                                        ? 'فتح السلة المحفوظة'
+                                        : 'فتح الطاولة',
+                                  ),
                                 ),
                             ],
                           ),
@@ -1153,7 +1275,9 @@ class PosScreenState extends State<PosScreen> {
 
   Widget _buildTableSections() {
     if (!appPermissions.has('sales.create')) return _buildTablesGrid();
-    final showGames = SystemSettingsService.visible('games') && appPermissions.has('games.view');
+    final showGames =
+        SystemSettingsService.visible('games') &&
+        appPermissions.has('games.view');
     if (!showGames) return _buildTablesGrid();
     return Column(
       children: [
@@ -1162,7 +1286,11 @@ class PosScreenState extends State<PosScreen> {
           child: SegmentedButton<bool>(
             segments: const [
               ButtonSegment(value: false, label: Text('طاولات المطعم')),
-              ButtonSegment(value: true, label: Text('الألعاب'), icon: Icon(Icons.sports_esports_outlined)),
+              ButtonSegment(
+                value: true,
+                label: Text('الألعاب'),
+                icon: Icon(Icons.sports_esports_outlined),
+              ),
             ],
             selected: {_showTableGames},
             onSelectionChanged: (selection) {
@@ -1175,12 +1303,14 @@ class PosScreenState extends State<PosScreen> {
           child: _showTableGames && _selectedTabIndex == 1
               ? TimedGamesScreen(
                   tables: _tables,
-                  onOpenStationTable: appPermissions.has('tables.edit') ? _openTable : null,
+                  onOpenStationTable: appPermissions.has('tables.edit')
+                      ? _openTable
+                      : null,
                   onAddToSale: _activeTable == null
                       ? (session) => setState(() {
-                            _directGames[session['id'] as int] = session;
-                            _selectedTabIndex = 2;
-                          })
+                          _directGames[session['id'] as int] = session;
+                          _selectedTabIndex = 2;
+                        })
                       : null,
                   onRemoveFromSale: _removeDirectGame,
                 )
@@ -1191,7 +1321,9 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Widget _buildTablesGrid() {
-    final diningTables = _tables.where((table) => table['game_station_id'] == null);
+    final diningTables = _tables.where(
+      (table) => table['game_station_id'] == null,
+    );
     final occupied = diningTables.where((t) => t['is_active'] == true).length;
     final visible = diningTables
         .where(
@@ -1224,7 +1356,7 @@ class PosScreenState extends State<PosScreen> {
                 onPressed: _loadTables,
                 icon: const Icon(Icons.refresh),
               ),
-              if (appPermissions.canManageProducts)
+              if (appPermissions.canCreateTables)
                 FilledButton.icon(
                   icon: const Icon(Icons.add),
                   label: const Text('إضافة طاولات'),
@@ -1326,7 +1458,7 @@ class PosScreenState extends State<PosScreen> {
                                         ),
                                       ),
                                       const Spacer(),
-                                      if (appPermissions.canManageProducts)
+                                      if (appPermissions.canDeleteTables)
                                         IconButton(
                                           tooltip: 'حذف الطاولة',
                                           icon: const Icon(
@@ -1479,8 +1611,12 @@ class PosScreenState extends State<PosScreen> {
     final prods = results[0] as List<ProductModel>;
     final catalog = results[1] as List<Map<String, dynamic>>;
     final categories = <String>{
-      ...catalog.map((row) => '${row['name'] ?? ''}'.trim()).where((name) => name.isNotEmpty),
-      ...prods.map((product) => product.category.trim()).where((name) => name.isNotEmpty),
+      ...catalog
+          .map((row) => '${row['name'] ?? ''}'.trim())
+          .where((name) => name.isNotEmpty),
+      ...prods
+          .map((product) => product.category.trim())
+          .where((name) => name.isNotEmpty),
     }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     if (mounted && request == _productLoad) {
       setState(() {
@@ -1622,10 +1758,15 @@ class PosScreenState extends State<PosScreen> {
       (groupedCards['${attribute.key}: ${attribute.value}'] ??= []).add(card);
     }
     for (final group in groupedCards.entries) {
-      cards.add(Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 8),
-        child: Text(group.key, style: const TextStyle(fontWeight: FontWeight.bold)),
-      ));
+      cards.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 8, bottom: 8),
+          child: Text(
+            group.key,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      );
       cards.addAll(group.value);
     }
     return cards;
@@ -1794,12 +1935,198 @@ class PosScreenState extends State<PosScreen> {
           onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
             child: const Text('حفظ'),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _showCatalogManagementDialog() async {
+    var rows = await ApiService.getCatalogCategories();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('إدارة فئات المنتجات'),
+          content: SizedBox(
+            width: 520,
+            child: rows.isEmpty
+                ? const Text('ماكو فئات إضافية حالياً.')
+                : SizedBox(
+                    height: 340,
+                    child: ListView.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) {
+                        final row = rows[index];
+                        final id = row['id'] as int;
+                        final name = '${row['name']}';
+                        Future<void> refreshRows() async {
+                          rows = await ApiService.getCatalogCategories();
+                          await _loadProducts();
+                          setDialogState(() {});
+                        }
+
+                        return ListTile(
+                          title: Text(name),
+                          subtitle: Text('ترتيب الظهور: ${index + 1}'),
+                          leading: Wrap(
+                            spacing: 0,
+                            children: [
+                              IconButton(
+                                tooltip: 'تحريك للأعلى',
+                                onPressed: index == 0
+                                    ? null
+                                    : () async {
+                                        final prior = rows[index - 1];
+                                        final ok1 =
+                                            await ApiService.updateCatalogCategory(
+                                              id,
+                                              sortOrder: index - 1,
+                                            );
+                                        final ok2 =
+                                            ok1 &&
+                                            await ApiService.updateCatalogCategory(
+                                              prior['id'] as int,
+                                              sortOrder: index,
+                                            );
+                                        if (ok2) {
+                                          await refreshRows();
+                                        } else {
+                                          _notice('تعذر حفظ ترتيب الفئات.');
+                                        }
+                                      },
+                                icon: const Icon(Icons.keyboard_arrow_up),
+                              ),
+                              IconButton(
+                                tooltip: 'تحريك للأسفل',
+                                onPressed: index == rows.length - 1
+                                    ? null
+                                    : () async {
+                                        final next = rows[index + 1];
+                                        final ok1 =
+                                            await ApiService.updateCatalogCategory(
+                                              id,
+                                              sortOrder: index + 1,
+                                            );
+                                        final ok2 =
+                                            ok1 &&
+                                            await ApiService.updateCatalogCategory(
+                                              next['id'] as int,
+                                              sortOrder: index,
+                                            );
+                                        if (ok2) {
+                                          await refreshRows();
+                                        } else {
+                                          _notice('تعذر حفظ ترتيب الفئات.');
+                                        }
+                                      },
+                                icon: const Icon(Icons.keyboard_arrow_down),
+                              ),
+                            ],
+                          ),
+                          trailing: Wrap(
+                            spacing: 0,
+                            children: [
+                              IconButton(
+                                tooltip: 'تعديل الفئة',
+                                onPressed: () async {
+                                  final updated = await _askCatalogName(
+                                    title: 'تعديل الفئة',
+                                    label: 'اسم الفئة',
+                                  );
+                                  if (updated == null || updated.isEmpty)
+                                    return;
+                                  if (await ApiService.updateCatalogCategory(
+                                    id,
+                                    name: updated,
+                                  )) {
+                                    await refreshRows();
+                                  } else {
+                                    _notice(ApiService.lastError);
+                                  }
+                                },
+                                icon: const Icon(Icons.edit_outlined),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف الفئة',
+                                onPressed: () async {
+                                  final confirmed = await showDialog<bool>(
+                                    context: context,
+                                    builder: (confirmContext) => AlertDialog(
+                                      title: const Text('حذف الفئة؟'),
+                                      content: Text(
+                                        'حذف «$name»؟ انقل منتجاتها إلى فئة ثانية أولاً إذا كانت مستخدمة.',
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(
+                                            confirmContext,
+                                            false,
+                                          ),
+                                          child: const Text('إلغاء'),
+                                        ),
+                                        FilledButton(
+                                          onPressed: () => Navigator.pop(
+                                            confirmContext,
+                                            true,
+                                          ),
+                                          child: const Text('حذف'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirmed != true) return;
+                                  if (await ApiService.deleteCatalogCategory(
+                                    id,
+                                  )) {
+                                    await refreshRows();
+                                  } else {
+                                    _notice(ApiService.lastError);
+                                  }
+                                },
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () async {
+                final name = await _askCatalogName(
+                  title: 'إنشاء فئة',
+                  label: 'اسم الفئة',
+                );
+                if (name == null || name.isEmpty) return;
+                if (await ApiService.createCatalogCategory(name) != null) {
+                  rows = await ApiService.getCatalogCategories();
+                  await _loadProducts();
+                  setDialogState(() {});
+                } else {
+                  _notice(ApiService.lastError);
+                }
+              },
+              child: const Text('إنشاء فئة'),
+            ),
+            FilledButton.tonal(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('تم'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2140,14 +2467,18 @@ class PosScreenState extends State<PosScreen> {
                     _ProductRecipeFields(
                       quantity: quantity,
                       hasVariants: hasVariants,
-                      measurements: _namedMeasurements(hasVariants, variantDrafts),
+                      measurements: _namedMeasurements(
+                        hasVariants,
+                        variantDrafts,
+                      ),
                     ),
                   if (canEditRecipe)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('يحتاج تحضير بالمطبخ'),
                       value: quantity.needsPrep,
-                      onChanged: (value) => setDialogState(() => quantity.needsPrep = value),
+                      onChanged: (value) =>
+                          setDialogState(() => quantity.needsPrep = value),
                     ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
@@ -2210,7 +2541,8 @@ class PosScreenState extends State<PosScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
+                  backgroundColor: AppColors.button,
+                  foregroundColor: AppColors.onButton,
                 ),
                 onPressed: creatingProduct
                     ? null
@@ -2671,14 +3003,18 @@ class PosScreenState extends State<PosScreen> {
                     _ProductRecipeFields(
                       quantity: quantity,
                       hasVariants: hasVariants,
-                      measurements: _namedMeasurements(hasVariants, variantDrafts),
+                      measurements: _namedMeasurements(
+                        hasVariants,
+                        variantDrafts,
+                      ),
                     ),
                   if (canEditRecipe)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('يحتاج تحضير بالمطبخ'),
                       value: quantity.needsPrep,
-                      onChanged: (value) => setDialogState(() => quantity.needsPrep = value),
+                      onChanged: (value) =>
+                          setDialogState(() => quantity.needsPrep = value),
                     ),
                   const SizedBox(height: 10),
                   ProductVariantsEditor(
@@ -2733,7 +3069,8 @@ class PosScreenState extends State<PosScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.button, foregroundColor: AppColors.onButton,
+                  backgroundColor: AppColors.button,
+                  foregroundColor: AppColors.onButton,
                 ),
                 onPressed: savingProduct
                     ? null
@@ -3054,11 +3391,18 @@ class PosScreenState extends State<PosScreen> {
     ProductVariantModel? selectedVariant,
     int initialCopies = 1,
   }) async {
-    final variant = selectedVariant ?? await _pickVariant(product, 'اختر القياس لطباعة الستيكر');
-    if (!mounted || (product.hasVariants && product.variants.isNotEmpty && variant == null)) return;
+    final variant =
+        selectedVariant ??
+        await _pickVariant(product, 'اختر القياس لطباعة الستيكر');
+    if (!mounted ||
+        (product.hasVariants && product.variants.isNotEmpty && variant == null))
+      return;
     final variantId = variant?.id;
     final printerData = await ApiService.getLabelPrinters();
-    final previewData = await ApiService.getStickerPreview(product.id, variantId: variantId);
+    final previewData = await ApiService.getStickerPreview(
+      product.id,
+      variantId: variantId,
+    );
     if (!mounted) return;
     if (previewData['status'] != 'success') {
       _notice(previewData['message']?.toString() ?? 'تعذّر عرض الستيكر.');
@@ -3121,21 +3465,30 @@ class PosScreenState extends State<PosScreen> {
                       border: OutlineInputBorder(),
                     ),
                     items: printers
-                        .map((printer) => DropdownMenuItem(
-                              value: printer,
-                              child: Text(printer, overflow: TextOverflow.ellipsis),
-                            ))
+                        .map(
+                          (printer) => DropdownMenuItem(
+                            value: printer,
+                            child: Text(
+                              printer,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
                         .toList(),
                     onChanged: printers.isEmpty
                         ? null
-                        : (value) => setDialogState(() => selectedPrinter = value),
+                        : (value) =>
+                              setDialogState(() => selectedPrinter = value),
                   ),
                   if (printers.isEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(
                         'لا توجد طابعة ويندوز متصلة حالياً. ثبّت تعريف الطابعة ثم أعد فتح النافذة.',
-                        style: TextStyle(color: AppColors.warning, fontSize: 12),
+                        style: TextStyle(
+                          color: AppColors.warning,
+                          fontSize: 12,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -3434,12 +3787,14 @@ class PosScreenState extends State<PosScreen> {
   }
 
   Future<String> _identifyCheckoutTarget(String scope) {
-    return _checkoutTarget ??= ApiService.getCheckoutTarget().then((target) {
-      if (ApiService.checkoutScope == scope) {
-        PendingCheckout.cacheTarget(scope, target);
-      }
-      return target;
-    }).whenComplete(() => _checkoutTarget = null);
+    return _checkoutTarget ??= ApiService.getCheckoutTarget()
+        .then((target) {
+          if (ApiService.checkoutScope == scope) {
+            PendingCheckout.cacheTarget(scope, target);
+          }
+          return target;
+        })
+        .whenComplete(() => _checkoutTarget = null);
   }
 
   void _scheduleCheckoutRetry() {
@@ -3452,7 +3807,9 @@ class PosScreenState extends State<PosScreen> {
 
   Future<void> _completeCheckout() async {
     if (_cart.isEmpty && _saleGames.isEmpty) return;
-    if (_saleGames.any((session) => session['running'] == true || session['paused'] == true)) {
+    if (_saleGames.any(
+      (session) => session['running'] == true || session['paused'] == true,
+    )) {
       _notice('أنه جلسات اللعب قبل تسديد الحساب.');
       return;
     }
@@ -3461,10 +3818,12 @@ class PosScreenState extends State<PosScreen> {
       'global_discount': _globalDiscount,
       'table_id': _activeTable?['id'],
       'items': _cart.map((item) => item.toJson()).toList(),
-      if (_saleGames.isNotEmpty) 'game_session_ids': _saleGames.map((session) => session['id']).toList(),
+      if (_saleGames.isNotEmpty)
+        'game_session_ids': _saleGames.map((session) => session['id']).toList(),
       if (_saleGames.isNotEmpty)
         'game_session_minutes': {
-          for (final session in _saleGames) '${session['id']}': session['minutes'],
+          for (final session in _saleGames)
+            '${session['id']}': session['minutes'],
         },
     });
   }
@@ -3486,7 +3845,9 @@ class PosScreenState extends State<PosScreen> {
         try {
           target = await _identifyCheckoutTarget(scope);
         } catch (_) {
-          _notice('اتصل بالكاشير الرئيسي أولاً حتى يقدر الجهاز يحفظ الطلبات عند الانقطاع.');
+          _notice(
+            'اتصل بالكاشير الرئيسي أولاً حتى يقدر الجهاز يحفظ الطلبات عند الانقطاع.',
+          );
           return;
         }
       }
@@ -3498,12 +3859,17 @@ class PosScreenState extends State<PosScreen> {
         await _saveTail;
         if (!mounted || ApiService.checkoutScope != scope) return;
         if (_tableRevision == null) {
-          _notice('تعذر تحديد نسخة طلب الطاولة. حدّث الاتصال ثم أعد فتح الطاولة.');
+          _notice(
+            'تعذر تحديد نسخة طلب الطاولة. حدّث الاتصال ثم أعد فتح الطاولة.',
+          );
           return;
         }
         body['table_revision'] = _tableRevision;
       }
-      final pending = PendingCheckout.create(scope, {...body, 'checkout_target': target});
+      final pending = PendingCheckout.create(scope, {
+        ...body,
+        'checkout_target': target,
+      });
       pending.save();
       setState(() {
         _pendingCheckout = pending;
@@ -3542,7 +3908,9 @@ class PosScreenState extends State<PosScreen> {
       return;
     }
     setState(() {
-      _tableGames = List<Map<String, dynamic>>.from(order['game_sessions'] as List? ?? []);
+      _tableGames = List<Map<String, dynamic>>.from(
+        order['game_sessions'] as List? ?? [],
+      );
     });
   }
 
@@ -3550,7 +3918,10 @@ class PosScreenState extends State<PosScreen> {
     setState(() => _directGames.remove(id));
   }
 
-  Future<void> _changeCartGame(Map<String, dynamic> session, {required bool remove}) async {
+  Future<void> _changeCartGame(
+    Map<String, dynamic> session, {
+    required bool remove,
+  }) async {
     final id = session['id'] as int;
     final tableId = _activeTable?['id'];
     int? minutes;
@@ -3561,8 +3932,14 @@ class PosScreenState extends State<PosScreen> {
           title: Text('إلغاء جلسة ${session['name']}؟'),
           content: const Text('تنشال الجلسة ومبلغها من الحساب.'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('إلغاء الجلسة')),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('رجوع'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('إلغاء الجلسة'),
+            ),
           ],
         ),
       );
@@ -3591,7 +3968,9 @@ class PosScreenState extends State<PosScreen> {
       } else if (remove) {
         _removeDirectGame(id);
       } else {
-        setState(() => _directGames[id] = response['session'] as Map<String, dynamic>);
+        setState(
+          () => _directGames[id] = response['session'] as Map<String, dynamic>,
+        );
       }
     } catch (error) {
       _notice(error.toString().replaceFirst('Exception: ', ''));
@@ -3608,7 +3987,10 @@ class PosScreenState extends State<PosScreen> {
       builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: Dialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 20,
+          ),
           child: SizedBox(
             width: 760,
             height: 520,
@@ -3632,8 +4014,8 @@ class PosScreenState extends State<PosScreen> {
                     onTableChanged: table == null ? null : _refreshTableGames,
                     onAddToSale: table == null
                         ? (session) => setState(() {
-                              _directGames[session['id'] as int] = session;
-                            })
+                            _directGames[session['id'] as int] = session;
+                          })
                         : null,
                     onRemoveFromSale: _removeDirectGame,
                   ),
@@ -3651,9 +4033,11 @@ class PosScreenState extends State<PosScreen> {
 
   Future<void> _submitPendingCheckout({bool manual = false}) async {
     var pending = _pendingCheckout;
-    if (pending == null || _sendingCheckout ||
+    if (pending == null ||
+        _sendingCheckout ||
         pending.scope != ApiService.checkoutScope ||
-        (!manual && pending.review != null)) return;
+        (!manual && pending.review != null))
+      return;
     if (pending.review != null) {
       final retry = PendingCheckout(pending.key, pending.scope, pending.body);
       try {
@@ -3682,13 +4066,18 @@ class PosScreenState extends State<PosScreen> {
         _scheduleCheckoutRetry();
         _notice('تم إكمال البيع وتحديث المخزون بنجاح');
         if (result.sale case final sale?) {
-          unawaited(showDialog<void>(
-            context: context,
-            builder: (_) => SaleReceiptDialog(sale: sale, afterCheckout: true),
-          ));
+          unawaited(
+            showDialog<void>(
+              context: context,
+              builder: (_) =>
+                  SaleReceiptDialog(sale: sale, afterCheckout: true),
+            ),
+          );
         }
         await Future.wait([
-          _loadProducts(), _loadTables(), if (_showKitchenQueue) _loadKitchenQueue(),
+          _loadProducts(),
+          _loadTables(),
+          if (_showKitchenQueue) _loadKitchenQueue(),
         ]);
       } else if (result.review) {
         final review = checkout.forReview(result.message);
@@ -3704,7 +4093,10 @@ class PosScreenState extends State<PosScreen> {
       }
     } catch (_) {
       if (mounted) {
-        setState(() => _checkoutMessage = 'تعذر الحصول على تأكيد السيرفر. ستتم إعادة المحاولة.');
+        setState(
+          () => _checkoutMessage =
+              'تعذر الحصول على تأكيد السيرفر. ستتم إعادة المحاولة.',
+        );
       }
     } finally {
       if (mounted) setState(() => _sendingCheckout = false);
@@ -3718,15 +4110,26 @@ class PosScreenState extends State<PosScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('إزالة الطلب المرفوض؟'),
-        content: const Text('ستُزال مسودة البيع من قائمة الانتظار على هذا الجهاز.'),
+        content: const Text(
+          'ستُزال مسودة البيع من قائمة الانتظار على هذا الجهاز.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('رجوع')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('إزالة')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('رجوع'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('إزالة'),
+          ),
         ],
       ),
     );
-    if (confirmed != true || !mounted || _sendingCheckout ||
-        _pendingCheckout != pending) return;
+    if (confirmed != true ||
+        !mounted ||
+        _sendingCheckout ||
+        _pendingCheckout != pending)
+      return;
     try {
       pending.remove();
       setState(() {
@@ -3753,20 +4156,32 @@ class PosScreenState extends State<PosScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(pending.review == null ? 'بيع بانتظار التأكيد' : 'بيع يحتاج مراجعة',
-              style: const TextStyle(fontWeight: FontWeight.bold)),
-            if (summary.isNotEmpty) Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
-            if ((pending.review ?? _checkoutMessage) case final message?) Text(message),
+            Text(
+              pending.review == null
+                  ? 'بيع بانتظار التأكيد'
+                  : 'بيع يحتاج مراجعة',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            if (summary.isNotEmpty)
+              Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if ((pending.review ?? _checkoutMessage) case final message?)
+              Text(message),
             Wrap(
               children: [
                 TextButton.icon(
-                  onPressed: _sendingCheckout ? null : () => _submitPendingCheckout(manual: true),
+                  onPressed: _sendingCheckout
+                      ? null
+                      : () => _submitPendingCheckout(manual: true),
                   icon: const Icon(Icons.refresh),
-                  label: Text(_sendingCheckout ? 'جارٍ الاتصال' : 'إعادة المحاولة'),
+                  label: Text(
+                    _sendingCheckout ? 'جارٍ الاتصال' : 'إعادة المحاولة',
+                  ),
                 ),
                 if (pending.review != null)
                   TextButton(
-                    onPressed: _sendingCheckout ? null : _removeRejectedCheckout,
+                    onPressed: _sendingCheckout
+                        ? null
+                        : _removeRejectedCheckout,
                     child: const Text('إزالة الطلب المرفوض'),
                   ),
               ],
@@ -3776,7 +4191,6 @@ class PosScreenState extends State<PosScreen> {
       ),
     );
   }
-
 
   Widget? _buildProductImage(String imageUrl) {
     final source = imageUrl.trim();
@@ -3844,7 +4258,8 @@ class PosScreenState extends State<PosScreen> {
         showPurchase: appPermissions.canViewPurchasePrice,
         showProfit: appPermissions.canViewProfit,
         showMenuOption: appPermissions.has('menu.manage'),
-        showRecipe: appPermissions.has('inventory.recipes') &&
+        showRecipe:
+            appPermissions.has('inventory.recipes') &&
             SystemSettingsService.visible('inventory'),
         image: _buildProductImage(product.imageUrl),
       ),
@@ -3872,290 +4287,323 @@ class PosScreenState extends State<PosScreen> {
         if (hasOptions) {
           _showVariantPickerDialog(product);
         } else {
-          _updateProductQuantity(product, (quantity + step).clamp(0, product.stockQuantity));
+          _updateProductQuantity(
+            product,
+            (quantity + step).clamp(0, product.stockQuantity),
+          );
         }
       }
-      return BrandHover(builder: (hovered) => MouseRegion(
-        cursor: canAdd ? SystemMouseCursors.click : MouseCursor.defer,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: canAdd ? addProduct : null,
-          child: Container(
-        key: ValueKey('product-${product.id}'),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: hovered || quantity > 0 ? AppColors.selectedSurface : AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: hovered || quantity > 0 ? AppColors.accent : AppColors.border,
-            width: 2,
-          ),
-        ),
-        child: _photoCardContent(
-          product,
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
+
+      return BrandHover(
+        builder: (hovered) => MouseRegion(
+          cursor: canAdd ? SystemMouseCursors.click : MouseCursor.defer,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: canAdd ? addProduct : null,
+            child: Container(
+              key: ValueKey('product-${product.id}'),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: hovered || quantity > 0
+                    ? AppColors.selectedSurface
+                    : AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: hovered || quantity > 0
+                      ? AppColors.accent
+                      : AppColors.border,
+                  width: 2,
+                ),
+              ),
+              child: _photoCardContent(
+                product,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          product.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                product.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                product.category,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          product.category,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 12,
-                          ),
+                        PopupMenuButton<String>(
+                          tooltip: 'خيارات المنتج',
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.more_vert, size: 20),
+                          onSelected: (action) {
+                            switch (action) {
+                              case 'details':
+                                _showProductDetails(product);
+                              case 'edit':
+                                _showEditProductDialog(product);
+                              case 'restock':
+                                _showRestockDialog(product);
+                              case 'recipe':
+                                _editExistingRecipe(product);
+                              case 'history':
+                                _showRestockHistoryDialog(product);
+                              case 'print_labels':
+                                _showStickerPrintDialog(product);
+                              case 'delete':
+                                _confirmDeleteProduct(product);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: 'details',
+                              child: Text('تفاصيل المنتج'),
+                            ),
+                            if (appPermissions.has('products.edit'))
+                              const PopupMenuItem(
+                                value: 'edit',
+                                child: Text('تعديل المنتج'),
+                              ),
+                            if (appPermissions.has('inventory.recipes') &&
+                                SystemSettingsService.visible('inventory'))
+                              const PopupMenuItem(
+                                value: 'recipe',
+                                child: Text('الوصفة والتحضير'),
+                              ),
+                            if (!product.recipeStock &&
+                                appPermissions.has('products.restock'))
+                              const PopupMenuItem(
+                                value: 'restock',
+                                child: Text('توريد المخزون'),
+                              ),
+                            if (appPermissions.has('stock.history'))
+                              const PopupMenuItem(
+                                value: 'history',
+                                child: Text('سجل التوريد'),
+                              ),
+                            if (appPermissions.has('products.print_labels'))
+                              const PopupMenuItem(
+                                value: 'print_labels',
+                                child: Text('طباعة ستيكرات الباركود'),
+                              ),
+                            if (appPermissions.has('products.delete'))
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('حذف المنتج'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: 'خيارات المنتج',
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(Icons.more_vert, size: 20),
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'details':
-                          _showProductDetails(product);
-                        case 'edit':
-                          _showEditProductDialog(product);
-                        case 'restock':
-                          _showRestockDialog(product);
-                        case 'recipe':
-                          _editExistingRecipe(product);
-                        case 'history':
-                          _showRestockHistoryDialog(product);
-                        case 'print_labels':
-                          _showStickerPrintDialog(product);
-                        case 'delete':
-                          _confirmDeleteProduct(product);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(
-                        value: 'details',
-                        child: Text('تفاصيل المنتج'),
-                      ),
-                      if (appPermissions.has('products.edit'))
-                        const PopupMenuItem(
-                          value: 'edit',
-                          child: Text('تعديل المنتج'),
-                        ),
-                      if (appPermissions.has('inventory.recipes') &&
-                          SystemSettingsService.visible('inventory'))
-                        const PopupMenuItem(
-                          value: 'recipe',
-                          child: Text('الوصفة والتحضير'),
-                        ),
-                      if (!product.recipeStock &&
-                          appPermissions.has('products.restock'))
-                        const PopupMenuItem(
-                          value: 'restock',
-                          child: Text('توريد المخزون'),
-                        ),
-                      if (appPermissions.has('stock.history'))
-                        const PopupMenuItem(
-                          value: 'history',
-                          child: Text('سجل التوريد'),
-                        ),
-                      if (appPermissions.has('products.print_labels'))
-                        const PopupMenuItem(
-                          value: 'print_labels',
-                          child: Text('طباعة ستيكرات الباركود'),
-                        ),
-                      if (appPermissions.has('products.delete'))
-                        const PopupMenuItem(
-                          value: 'delete',
-                          child: Text('حذف المنتج'),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (!product.hasVariants ||
-                  product.variants.isEmpty ||
-                  product.sharedPrices ||
-                  product.sharedStock)
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 4,
-                  children: [
+                    const SizedBox(height: 10),
                     if (!product.hasVariants ||
                         product.variants.isEmpty ||
-                        product.sharedPrices)
+                        product.sharedPrices ||
+                        product.sharedStock)
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: [
+                          if (!product.hasVariants ||
+                              product.variants.isEmpty ||
+                              product.sharedPrices)
+                            Text(
+                              '${product.sellingPrice.toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''}',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 18,
+                              ),
+                            ),
+                          if (!product.hasVariants ||
+                              product.variants.isEmpty ||
+                              product.sharedStock)
+                            Text(
+                              'المخزون: ${_formatQty(product.stockQuantity)}${product.isWeight ? ' غم' : ''}',
+                              style: TextStyle(
+                                color: product.stockQuantity > 5
+                                    ? AppColors.stockHighText
+                                    : AppColors.stockLowText,
+                                fontSize: 13,
+                              ),
+                            ),
+                        ],
+                      ),
+                    if (product.hasVariants && product.variants.isNotEmpty) ...[
+                      const SizedBox(height: 8),
                       Text(
-                        '${product.sellingPrice.toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''}',
+                        'القياسات والخيارات',
                         style: TextStyle(
                           color: AppColors.textPrimary,
                           fontWeight: FontWeight.bold,
-                          fontSize: 18,
+                          fontSize: 12,
                         ),
                       ),
-                    if (!product.hasVariants ||
-                        product.variants.isEmpty ||
-                        product.sharedStock)
-                      Text(
-                        'المخزون: ${_formatQty(product.stockQuantity)}${product.isWeight ? ' غم' : ''}',
-                        style: TextStyle(
-                          color: product.stockQuantity > 5
-                              ? AppColors.stockHighText
-                              : AppColors.stockLowText,
-                          fontSize: 13,
+                      ...product.variants.map(
+                        (variant) => Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Wrap(
+                            spacing: 6,
+                            children: [
+                              Text(
+                                variant.name,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                '${(product.sharedPrices ? product.sellingPrice : variant.sellingPrice).toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''} • المخزون: ${_formatQty(product.sharedStock ? product.stockQuantity : variant.stockQuantity)}${product.isWeight ? ' غم' : ''}',
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                  ],
-                ),
-              if (product.hasVariants && product.variants.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text('القياسات والخيارات', style: TextStyle(
-                  color: AppColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 12,
-                )),
-                ...product.variants.map(
-                  (variant) => Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Wrap(
-                      spacing: 6,
-                      children: [
-                        Text(variant.name, style: TextStyle(
-                          color: AppColors.textPrimary, fontWeight: FontWeight.w700, fontSize: 12,
-                        )),
-                        Text(
-                          '${(product.sharedPrices ? product.sellingPrice : variant.sellingPrice).toStringAsFixed(0)} د.ع${product.isWeight ? ' / ${product.weightUnitGrams} غم' : ''} • المخزون: ${_formatQty(product.sharedStock ? product.stockQuantity : variant.stockQuantity)}${product.isWeight ? ' غم' : ''}',
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-              if ((!product.hasVariants || product.sharedPrices) &&
-                  (appPermissions.canViewPurchasePrice ||
-                      appPermissions.canViewProfit))
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Wrap(
-                    spacing: 12,
-                    runSpacing: 4,
-                    children: [
-                      if (appPermissions.canViewPurchasePrice)
-                        Text(
-                          'شراء: ${product.purchasePrice.toStringAsFixed(0)}',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 12,
-                          ),
-                        ),
-                      if (appPermissions.canViewProfit)
-                        Text(
-                          'ربح الوحدة: ${product.unitProfit.toStringAsFixed(0)}',
-                          style: TextStyle(
-                            color: AppColors.stockHighText,
-                            fontSize: 12,
-                          ),
-                        ),
                     ],
-                  ),
-                ),
-              const SizedBox(height: 16),
-              if (product.hasVariants && product.variants.isNotEmpty)
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: canAdd ? addProduct : null,
-                    icon: const Icon(Icons.grid_view_rounded),
-                    label: Text('فتح المجموعة (${product.variants.length})'),
-                  ),
-                )
-              else ...[
-                Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'تقليل الكمية',
-                      onPressed: quantity > 0
-                          ? () =>
-                                _updateProductQuantity(product, quantity - step)
-                          : null,
-                      icon: const Icon(Icons.remove_circle_outline),
-                    ),
-                    Expanded(
-                      child: TextField(
-                        key: ValueKey('quantity-${product.id}'),
-                        controller: controller,
-                        textAlign: TextAlign.center,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
+                    if ((!product.hasVariants || product.sharedPrices) &&
+                        (appPermissions.canViewPurchasePrice ||
+                            appPermissions.canViewProfit))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            if (appPermissions.canViewPurchasePrice)
+                              Text(
+                                'شراء: ${product.purchasePrice.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            if (appPermissions.canViewProfit)
+                              Text(
+                                'ربح الوحدة: ${product.unitProfit.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  color: AppColors.stockHighText,
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
                         ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          labelText: product.isWeight ? 'الوزن (غم)' : 'الكمية',
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
+                      ),
+                    const SizedBox(height: 16),
+                    if (product.hasVariants && product.variants.isNotEmpty)
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: canAdd ? addProduct : null,
+                          icon: const Icon(Icons.grid_view_rounded),
+                          label: Text(
+                            'فتح المجموعة (${product.variants.length})',
                           ),
                         ),
-                        onChanged: (value) {
-                          final number = double.tryParse(value);
-                          if (number != null)
-                            _updateProductQuantity(product, number);
-                        },
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'زيادة الكمية',
-                      onPressed: quantity >= product.stockQuantity
-                          ? null
-                          : () => _updateProductQuantity(
-                              product,
-                              (quantity + step).clamp(0, product.stockQuantity),
+                      )
+                    else ...[
+                      Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'تقليل الكمية',
+                            onPressed: quantity > 0
+                                ? () => _updateProductQuantity(
+                                    product,
+                                    quantity - step,
+                                  )
+                                : null,
+                            icon: const Icon(Icons.remove_circle_outline),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              key: ValueKey('quantity-${product.id}'),
+                              controller: controller,
+                              textAlign: TextAlign.center,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                labelText: product.isWeight
+                                    ? 'الوزن (غم)'
+                                    : 'الكمية',
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onChanged: (value) {
+                                final number = double.tryParse(value);
+                                if (number != null)
+                                  _updateProductQuantity(product, number);
+                              },
                             ),
-                      icon: Icon(
-                        Icons.add_circle_outline,
-                        color: AppColors.primaryLight,
+                          ),
+                          IconButton(
+                            tooltip: 'زيادة الكمية',
+                            onPressed: quantity >= product.stockQuantity
+                                ? null
+                                : () => _updateProductQuantity(
+                                    product,
+                                    (quantity + step).clamp(
+                                      0,
+                                      product.stockQuantity,
+                                    ),
+                                  ),
+                            icon: Icon(
+                              Icons.add_circle_outline,
+                              color: AppColors.primaryLight,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          key: ValueKey('add-product-${product.id}'),
+                          onPressed: canAdd ? addProduct : null,
+                          icon: const Icon(Icons.add_shopping_cart, size: 18),
+                          label: Text(
+                            product.stockQuantity <= 0
+                                ? 'نفد المخزون'
+                                : quantity >= product.stockQuantity
+                                ? 'الكمية المتاحة بالسلة'
+                                : 'إضافة للسلة',
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    key: ValueKey('add-product-${product.id}'),
-                    onPressed: canAdd ? addProduct : null,
-                    icon: const Icon(Icons.add_shopping_cart, size: 18),
-                    label: Text(
-                      product.stockQuantity <= 0
-                          ? 'نفد المخزون'
-                          : quantity >= product.stockQuantity
-                          ? 'الكمية المتاحة بالسلة'
-                          : 'إضافة للسلة',
-                    ),
-                  ),
-                ),
-              ],
-            ],
+              ),
+            ),
           ),
         ),
-          ),
-        ),
-      ));
+      );
     },
   );
 
@@ -4187,7 +4635,8 @@ class PosScreenState extends State<PosScreen> {
                   );
                 },
                 decoration: InputDecoration(
-                  hintText: 'ابحث بالاسم أو القياس أو الفئة أو السعر أو الباركود',
+                  hintText:
+                      'ابحث بالاسم أو القياس أو الفئة أو السعر أو الباركود',
                   prefixIcon: const Icon(Icons.search),
                   filled: true,
                   fillColor: AppColors.background,
@@ -4201,6 +4650,14 @@ class PosScreenState extends State<PosScreen> {
             if (toolbarActions.isNotEmpty) ...[
               const SizedBox(width: 8),
               ...toolbarActions,
+            ],
+            if (appPermissions.has('catalog.manage')) ...[
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'إدارة الفئات وترتيبها',
+                onPressed: _showCatalogManagementDialog,
+                icon: const Icon(Icons.category_outlined),
+              ),
             ],
             if (appPermissions.canManageProducts) ...[
               const SizedBox(width: 8),
@@ -4231,7 +4688,8 @@ class PosScreenState extends State<PosScreen> {
             return ChoiceChip(
               label: Text(category),
               selected: selected,
-              onSelected: (_) => setState(() => _selectedProductCategory = category),
+              onSelected: (_) =>
+                  setState(() => _selectedProductCategory = category),
               selectedColor: AppColors.accent,
               backgroundColor: AppColors.surface,
               labelStyle: TextStyle(
@@ -4246,10 +4704,18 @@ class PosScreenState extends State<PosScreen> {
       Expanded(
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory).isEmpty
+            : _products
+                  .where(
+                    (product) =>
+                        _selectedProductCategory == 'الكل' ||
+                        product.category == _selectedProductCategory,
+                  )
+                  .isEmpty
             ? _emptyState(
                 Icons.inventory_2_outlined,
-                _selectedProductCategory == 'الكل' ? 'لا توجد منتجات مطابقة حالياً' : 'لا توجد منتجات في فئة $_selectedProductCategory',
+                _selectedProductCategory == 'الكل'
+                    ? 'لا توجد منتجات مطابقة حالياً'
+                    : 'لا توجد منتجات في فئة $_selectedProductCategory',
               )
             : LayoutBuilder(
                 builder: (context, constraints) {
@@ -4262,13 +4728,25 @@ class PosScreenState extends State<PosScreen> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                     child: ProductMasonry(
                       columns: columns,
-                      spans: _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory)
+                      spans: _products
+                          .where(
+                            (product) =>
+                                _selectedProductCategory == 'الكل' ||
+                                product.category == _selectedProductCategory,
+                          )
                           .map(
                             (p) =>
                                 _buildProductImage(p.imageUrl) == null ? 1 : 2,
                           )
                           .toList(),
-                      children: _products.where((product) => _selectedProductCategory == 'الكل' || product.category == _selectedProductCategory).map(_buildProductCard).toList(),
+                      children: _products
+                          .where(
+                            (product) =>
+                                _selectedProductCategory == 'الكل' ||
+                                product.category == _selectedProductCategory,
+                          )
+                          .map(_buildProductCard)
+                          .toList(),
                     ),
                   );
                 },
@@ -4386,21 +4864,36 @@ class PosScreenState extends State<PosScreen> {
                         for (final session in _saleGames)
                           SliverToBoxAdapter(
                             child: ListTile(
-                              leading: const Icon(Icons.sports_esports_outlined),
+                              leading: const Icon(
+                                Icons.sports_esports_outlined,
+                              ),
                               title: Text('${session['name']}'),
-                              subtitle: Text(session['paused'] == true
-                                  ? 'متوقفة مؤقتاً'
-                                  : session['running'] == true
-                                  ? 'الوقت مستمر'
-                                  : '${session['minutes']} دقيقة • ${session['amount']} د.ع'),
-                              trailing: session['running'] != true && session['paused'] != true
+                              subtitle: Text(
+                                session['paused'] == true
+                                    ? 'متوقفة مؤقتاً'
+                                    : session['running'] == true
+                                    ? 'الوقت مستمر'
+                                    : '${session['minutes']} دقيقة • ${session['amount']} د.ع',
+                              ),
+                              trailing:
+                                  session['running'] != true &&
+                                      session['paused'] != true
                                   ? PopupMenuButton<bool>(
                                       tooltip: 'خيارات جلسة اللعب',
                                       enabled: !_busy,
-                                      onSelected: (remove) => _changeCartGame(session, remove: remove),
+                                      onSelected: (remove) => _changeCartGame(
+                                        session,
+                                        remove: remove,
+                                      ),
                                       itemBuilder: (_) => const [
-                                        PopupMenuItem(value: false, child: Text('تعديل مدة اللعب')),
-                                        PopupMenuItem(value: true, child: Text('إزالة الجلسة من السلة')),
+                                        PopupMenuItem(
+                                          value: false,
+                                          child: Text('تعديل مدة اللعب'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: true,
+                                          child: Text('إزالة الجلسة من السلة'),
+                                        ),
                                       ],
                                     )
                                   : null,
@@ -4490,8 +4983,11 @@ class PosScreenState extends State<PosScreen> {
                     label: const Text('تحديث جلسات الطاولة'),
                   ),
                 if (_kitchenStatus != null)
-                  TextButton.icon(onPressed: _busy ? null : () => _refreshKitchenDraft(),
-                    icon: const Icon(Icons.refresh, size: 16), label: Text(_kitchenStatus!)),
+                  TextButton.icon(
+                    onPressed: _busy ? null : () => _refreshKitchenDraft(),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: Text(_kitchenStatus!),
+                  ),
                 if (SystemSettingsService.kitchenEnabled &&
                     appPermissions.has('kitchen.send') &&
                     _cart.any(
@@ -4509,7 +5005,8 @@ class PosScreenState extends State<PosScreen> {
                 FilledButton.icon(
                   key: const ValueKey('checkout'),
                   onPressed:
-                      (_cart.isEmpty && _saleGames.isEmpty) || !appPermissions.has('sales.create')
+                      (_cart.isEmpty && _saleGames.isEmpty) ||
+                          !appPermissions.has('sales.create')
                       ? null
                       : _completeCheckout,
                   icon: const Icon(Icons.check_circle_outline),
@@ -4529,72 +5026,70 @@ class PosScreenState extends State<PosScreen> {
     },
   );
 
-  Widget _sectionTabs(bool compact) =>
-      ValueListenableBuilder<List<CartItemModel>>(
-        valueListenable: _cartNotifier,
-        builder: (context, cart, _) => _panel(
-          Padding(
-            padding: const EdgeInsets.all(4),
-            child: Row(
-              children: [
-                for (final section in [
-                  (0, Icons.grid_view_rounded, 'المنتجات'),
-                  if (SystemSettingsService.visible('tables') && appPermissions.has('tables.view'))
-                    (1, Icons.table_restaurant_outlined, 'الطاولات'),
-                  if (_showKitchenQueue)
-                    (_kitchenSection, Icons.soup_kitchen_outlined, 'قيد التحضير'),
-                  if (compact)
-                    (2, Icons.shopping_bag_outlined, 'السلة (${cart.length})'),
-                ])
-                  Expanded(
-                    child: TextButton(
-                      key: ValueKey('pos-section-${section.$1}'),
-                      onPressed: () => _selectSection(section.$1),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 12,
-                        ),
-                        backgroundColor:
-                            (_selectedTabIndex == section.$1 ||
-                                !compact &&
-                                    _selectedTabIndex == 2 &&
-                                    section.$1 == 0)
-                            ? AppColors.primaryLight.withValues(alpha: .10)
-                            : Colors.transparent,
-                        foregroundColor: AppColors.textPrimary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            section.$2,
-                            size: 18,
-                            color: AppColors.primaryLight,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              section.$3,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+  Widget _sectionTabs(
+    bool compact,
+  ) => ValueListenableBuilder<List<CartItemModel>>(
+    valueListenable: _cartNotifier,
+    builder: (context, cart, _) => _panel(
+      Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          children: [
+            for (final section in [
+              (0, Icons.grid_view_rounded, 'المنتجات'),
+              if (SystemSettingsService.visible('tables') &&
+                  appPermissions.has('tables.view'))
+                (1, Icons.table_restaurant_outlined, 'الطاولات'),
+              if (_showKitchenQueue)
+                (_kitchenSection, Icons.soup_kitchen_outlined, 'قيد التحضير'),
+              if (compact)
+                (2, Icons.shopping_bag_outlined, 'السلة (${cart.length})'),
+            ])
+              Expanded(
+                child: TextButton(
+                  key: ValueKey('pos-section-${section.$1}'),
+                  onPressed: () => _selectSection(section.$1),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 12,
+                    ),
+                    backgroundColor:
+                        (_selectedTabIndex == section.$1 ||
+                            !compact &&
+                                _selectedTabIndex == 2 &&
+                                section.$1 == 0)
+                        ? AppColors.primaryLight.withValues(alpha: .10)
+                        : Colors.transparent,
+                    foregroundColor: AppColors.textPrimary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-              ],
-            ),
-          ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(section.$2, size: 18, color: AppColors.primaryLight),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          section.$3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Directionality(
@@ -4606,15 +5101,22 @@ class PosScreenState extends State<PosScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             // Preserve the cart appearance of a Windows display at 150% scaling.
-            final cartScale = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
-                ? _cartReferencePixelRatio / MediaQuery.devicePixelRatioOf(context)
+            final cartScale =
+                !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+                ? _cartReferencePixelRatio /
+                      MediaQuery.devicePixelRatioOf(context)
                 : 1.0;
             final cartWidth = _cartDesignWidth * cartScale;
-            final compact = constraints.maxWidth <
-                cartWidth + _minimumProductsWidth + 2 * _widePagePadding + _columnGap;
-            final actionsInProductToolbar = !compact &&
-                (_selectedTabIndex == 0 || _selectedTabIndex == 2);
-            final receiptButton = _lastReceiptScope == ApiService.checkoutScope &&
+            final compact =
+                constraints.maxWidth <
+                cartWidth +
+                    _minimumProductsWidth +
+                    2 * _widePagePadding +
+                    _columnGap;
+            final actionsInProductToolbar =
+                !compact && (_selectedTabIndex == 0 || _selectedTabIndex == 2);
+            final receiptButton =
+                _lastReceiptScope == ApiService.checkoutScope &&
                     _lastReceipt != null
                 ? TextButton.icon(
                     icon: const Icon(Icons.receipt_long_outlined),
@@ -4625,8 +5127,10 @@ class PosScreenState extends State<PosScreen> {
                     ),
                   )
                 : null;
-            final gameButton = SystemSettingsService.visible('games') &&
-                    appPermissions.has('games.view') && appPermissions.has('sales.create') &&
+            final gameButton =
+                SystemSettingsService.visible('games') &&
+                    appPermissions.has('games.view') &&
+                    appPermissions.has('sales.create') &&
                     (_activeTable == null || appPermissions.has('tables.edit'))
                 ? TextButton.icon(
                     onPressed: _busy ? null : _showGamePicker,
@@ -4640,7 +5144,10 @@ class PosScreenState extends State<PosScreen> {
                   padding: compact
                       ? const EdgeInsets.all(10)
                       : const EdgeInsets.fromLTRB(
-                          _widePagePadding, 10, _widePagePadding, _widePagePadding,
+                          _widePagePadding,
+                          10,
+                          _widePagePadding,
+                          _widePagePadding,
                         ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -4658,7 +5165,8 @@ class PosScreenState extends State<PosScreen> {
                                 ),
                               ),
                             ),
-                            if (!actionsInProductToolbar && receiptButton != null)
+                            if (!actionsInProductToolbar &&
+                                receiptButton != null)
                               receiptButton,
                           ],
                         ),
@@ -4670,7 +5178,9 @@ class PosScreenState extends State<PosScreen> {
                           child: receiptButton,
                         ),
                       if (_pendingCheckout != null) _buildPendingCheckout(),
-                      if (compact && _activeTable == null && gameButton != null &&
+                      if (compact &&
+                          _activeTable == null &&
+                          gameButton != null &&
                           (_selectedTabIndex == 0 || _selectedTabIndex == 2))
                         Align(
                           alignment: AlignmentDirectional.centerStart,
@@ -4706,24 +5216,33 @@ class PosScreenState extends State<PosScreen> {
                                           ),
                                         ),
                                       ),
-                                      if (!compact && !actionsInProductToolbar &&
+                                      if (!compact &&
+                                          !actionsInProductToolbar &&
                                           gameButton != null)
                                         gameButton,
-                                      if (!compact && appPermissions.has('tables.edit'))
+                                      if (!compact &&
+                                          appPermissions.has('tables.edit'))
                                         TextButton.icon(
-                                          onPressed: _busy ? null : _transferAccount,
-                                          icon: const Icon(Icons.swap_horiz, size: 18),
+                                          onPressed: _busy
+                                              ? null
+                                              : _transferAccount,
+                                          icon: const Icon(
+                                            Icons.swap_horiz,
+                                            size: 18,
+                                          ),
                                           label: const Text('نقل الحساب'),
                                         ),
                                       TextButton.icon(
                                         onPressed: _returnToTables,
-                                        icon: const Icon(Icons.arrow_back, size: 18),
+                                        icon: const Icon(
+                                          Icons.arrow_back,
+                                          size: 18,
+                                        ),
                                         label: const Text('حفظ ورجوع'),
                                       ),
                                     ],
                                   ),
-                                  if (compact && gameButton != null)
-                                    gameButton,
+                                  if (compact && gameButton != null) gameButton,
                                 ],
                               ),
                             ),
@@ -4739,7 +5258,8 @@ class PosScreenState extends State<PosScreen> {
                                   _panel(_buildProductsArea()),
                                   _panel(_buildTableSections()),
                                   _buildCartPanel(cartWidth, cartScale),
-                                  if (_showKitchenQueue) _panel(_buildKitchenQueue()),
+                                  if (_showKitchenQueue)
+                                    _panel(_buildKitchenQueue()),
                                 ],
                               )
                             : Row(
@@ -4748,25 +5268,34 @@ class PosScreenState extends State<PosScreen> {
                                   Expanded(
                                     child: _panel(
                                       IndexedStack(
-                                        index: _selectedTabIndex == _kitchenSection && _showKitchenQueue
+                                        index:
+                                            _selectedTabIndex ==
+                                                    _kitchenSection &&
+                                                _showKitchenQueue
                                             ? 2
-                                            : _selectedTabIndex == 1 ? 1 : 0,
+                                            : _selectedTabIndex == 1
+                                            ? 1
+                                            : 0,
                                         children: [
                                           _buildProductsArea(
                                             toolbarActions: [
                                               if (actionsInProductToolbar) ...[
-                                                if (receiptButton != null) receiptButton,
-                                                if (gameButton != null) gameButton,
+                                                if (receiptButton != null)
+                                                  receiptButton,
+                                                if (gameButton != null)
+                                                  gameButton,
                                               ],
                                             ],
                                           ),
                                           _buildTableSections(),
-                                          if (_showKitchenQueue) _buildKitchenQueue(),
+                                          if (_showKitchenQueue)
+                                            _buildKitchenQueue(),
                                         ],
                                       ),
                                     ),
                                   ),
-                                  if (_selectedTabIndex != 1 || !_showTableGames) ...[
+                                  if (_selectedTabIndex != 1 ||
+                                      !_showTableGames) ...[
                                     const SizedBox(width: _columnGap),
                                     _buildCartPanel(cartWidth, cartScale),
                                   ],
@@ -5263,7 +5792,7 @@ class CartItemWidget extends StatefulWidget {
   final CartItemModel item;
   final VoidCallback onUpdate;
   final void Function(ProductModel, double, {ProductVariantModel? variant})
-      onUpdateQuantity;
+  onUpdateQuantity;
 
   const CartItemWidget({
     Key? key,

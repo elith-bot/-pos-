@@ -450,16 +450,22 @@ class ApiService {
 
   static Future<List<Map<String, dynamic>>> getVariantTypes() async {
     try {
-      final response = await _get(Uri.parse('$baseUrl/api/catalog/variant-types'));
+      final response = await _get(
+        Uri.parse('$baseUrl/api/catalog/variant-types'),
+      );
       if (response.statusCode == 200) {
         final data = jsonDecode(utf8.decode(response.bodyBytes));
-        return List<Map<String, dynamic>>.from(data['variant_types'] ?? const []);
+        return List<Map<String, dynamic>>.from(
+          data['variant_types'] ?? const [],
+        );
       }
     } catch (_) {}
     return [];
   }
 
-  static Future<Map<String, dynamic>?> createCatalogCategory(String name) async {
+  static Future<Map<String, dynamic>?> createCatalogCategory(
+    String name,
+  ) async {
     try {
       final response = await _post(
         Uri.parse('$baseUrl/api/catalog/categories'),
@@ -473,6 +479,35 @@ class ApiService {
       }
     } catch (_) {}
     return null;
+  }
+
+  static Future<bool> updateCatalogCategory(
+    int id, {
+    String? name,
+    int? sortOrder,
+  }) async {
+    try {
+      final response = await _put(
+        Uri.parse('$baseUrl/api/catalog/categories/$id'),
+        headers: {'Content-Type': 'application/json; charset=UTF-8'},
+        body: jsonEncode({
+          if (name != null) 'name': name,
+          if (sortOrder != null) 'sort_order': sortOrder,
+        }),
+      );
+      return response.statusCode == 200;
+    } catch (_) {}
+    return false;
+  }
+
+  static Future<bool> deleteCatalogCategory(int id) async {
+    try {
+      final response = await _delete(
+        Uri.parse('$baseUrl/api/catalog/categories/$id'),
+      );
+      return response.statusCode == 200;
+    } catch (_) {}
+    return false;
   }
 
   static Future<Map<String, dynamic>?> createVariantType(
@@ -513,9 +548,9 @@ class ApiService {
     final uri = Uri.parse('$baseUrl/api/products/$productId/sticker-preview');
     try {
       final response = await _get(
-        variantId == null ? uri : uri.replace(queryParameters: {
-          'variant_id': '$variantId',
-        }),
+        variantId == null
+            ? uri
+            : uri.replace(queryParameters: {'variant_id': '$variantId'}),
       );
       if (response.statusCode == 200) {
         return Map<String, dynamic>.from(
@@ -615,7 +650,8 @@ class ApiService {
         body: json.encode(body),
       );
       if (response.statusCode == 200) {
-        return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        return jsonDecode(utf8.decode(response.bodyBytes))
+            as Map<String, dynamic>;
       }
     } catch (_) {
       return null;
@@ -637,9 +673,10 @@ class ApiService {
     throw StateError('تعذر تحديد الكاشير الرئيسي.');
   }
 
-  static Future<({bool confirmed, bool review, String message, Map<String, dynamic>? sale})> submitCheckout(
-    Map<String, dynamic> body,
-  ) async {
+  static Future<
+    ({bool confirmed, bool review, String message, Map<String, dynamic>? sale})
+  >
+  submitCheckout(Map<String, dynamic> body) async {
     final response = await _post(
       Uri.parse('$baseUrl/api/sales'),
       headers: {'Content-Type': 'application/json; charset=UTF-8'},
@@ -649,18 +686,26 @@ class ApiService {
     if (result is! Map<String, dynamic>) {
       throw const FormatException('Invalid checkout response');
     }
-    final confirmed = (response.statusCode == 200 || response.statusCode == 201) &&
-        result['status'] == 'success' && result['sale'] is Map;
-    final sale = confirmed ? Map<String, dynamic>.from(result['sale'] as Map) : null;
-    if (sale?['created_at'] case final String timestamp when timestamp.isNotEmpty) {
+    final confirmed =
+        (response.statusCode == 200 || response.statusCode == 201) &&
+        result['status'] == 'success' &&
+        result['sale'] is Map;
+    final sale = confirmed
+        ? Map<String, dynamic>.from(result['sale'] as Map)
+        : null;
+    if (sale?['created_at'] case final String timestamp
+        when timestamp.isNotEmpty) {
       final time = DateTime.tryParse('${timestamp}Z')?.toLocal();
       if (time != null) sale!['created_at'] = time.toString().substring(0, 19);
     }
     return (
       confirmed: confirmed,
       sale: sale,
-      review: response.statusCode == 400 && result['checkout_result'] == 'review',
-      message: result['message'] as String? ?? 'الطلب بانتظار تأكيد الكاشير الرئيسي.',
+      review:
+          response.statusCode == 400 && result['checkout_result'] == 'review',
+      message:
+          result['message'] as String? ??
+          'الطلب بانتظار تأكيد الكاشير الرئيسي.',
     );
   }
 

@@ -1,6 +1,6 @@
 {
-  "version": "1.61.0",
-  "step": 111,
-  "slug": "cloud-pos-store-isolation",
-  "description_ar": "تشغيل POS والمنيو السحابيين بعزل بيانات كل متجر"
+  "version": "1.62.0",
+  "step": 112,
+  "slug": "platform-catalog-table-fixes",
+  "description_ar": "إصلاح جلسات المنصة وإدارة الفئات والطاولات"
 }

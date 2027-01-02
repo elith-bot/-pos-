@@ -342,14 +342,21 @@ def create_app(test_config=None):
         return page("المنصة", """<section class="card"><h1>منصة Moon POS</h1>
         <p class="muted">حساب واحد لإدارة متاجرك. كل متجر له رابط كاشير ومنيو مستقل.</p>
         <div class="actions"><a class="button" href="{{ url_for('signup') }}">إنشاء حساب</a>
-        <a class="button secondary" href="{{ url_for('login') }}">تسجيل الدخول</a></div></section>""")
+        <a class="button secondary" href="{{ url_for('login') }}">تسجيل الدخول</a></div>
+        {% if user_id %}<p class="alert">يوجد حساب مسجّل في هذا المتصفح حالياً. افتح وجهته أو سجّل الخروج أولاً لتبديل الحساب.</p>
+        <div class="actions"><a class="button secondary" href="{{ url_for('dashboard') if not is_admin else url_for('admin_home') }}">فتح {{ 'إدارة المنصة' if is_admin else 'حسابي ومتاجري' }}</a>
+        <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">تسجيل الخروج</button></form></div>{% endif %}</section>""")
 
     @app.route("/signup", methods=["GET", "POST"])
     def signup():
         signed_in_user = current_user()
         if signed_in_user:
             destination = "admin_home" if is_platform_admin(signed_in_user["id"]) else "dashboard"
-            return redirect(url_for(destination))
+            return page("الحساب مسجّل", """<section class="card"><h1>يوجد حساب مسجّل بهذا المتصفح</h1>
+            <p class="muted">لم يبدأ إنشاء حساب جديد لأن الجلسة الحالية ما زالت فعّالة.</p><div class="actions">
+            <a class="button" href="{{ destination }}">فتح الحساب الحالي</a>
+            <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">تسجيل الخروج والتبديل</button></form></div></section>""",
+                        destination=url_for(destination))
         if request.method == "GET":
             return page("إنشاء حساب", """<section class="card"><h1>إنشاء حساب زبون</h1>
             <p class="muted">بعد إنشاء الحساب، أضف متاجرك واطلب تفعيل كل متجر.</p>
@@ -388,7 +395,11 @@ def create_app(test_config=None):
         signed_in_user = current_user()
         if signed_in_user:
             destination = "admin_home" if is_platform_admin(signed_in_user["id"]) else "dashboard"
-            return redirect(url_for(destination))
+            return page("الحساب مسجّل", """<section class="card"><h1>أنت مسجّل الدخول بالفعل</h1>
+            <p class="muted">المتصفح يحتفظ بجلسة {{ 'أدمن المنصة' if is_admin else 'الزبون' }}. لذلك لم نطلب كلمة المرور مرة ثانية.</p>
+            <div class="actions"><a class="button" href="{{ destination }}">فتح {{ 'إدارة المنصة' if is_admin else 'حسابي ومتاجري' }}</a>
+            <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf }}"><button class="secondary">تسجيل الخروج ثم الدخول بحساب آخر</button></form></div></section>""",
+                        destination=url_for(destination))
         if request.method == "GET":
             return page("تسجيل الدخول", """<section class="card"><h1>تسجيل الدخول</h1>
             <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf }}">
@@ -396,7 +407,8 @@ def create_app(test_config=None):
             <div class="field"><label>كلمة المرور</label><input type="password" name="password" required autocomplete="current-password"></div>
             <button>دخول</button></form></section>""")
         login_key = request.form.get("login", "").strip().lower()
-        login_key = re.sub(r"[\s()-]", "", login_key) if "@" not in login_key else login_key
+        if "@" not in login_key and re.fullmatch(r"\+?[0-9\s()-]+", login_key):
+            login_key = re.sub(r"[\s()-]", "", login_key)
         password = request.form.get("password", "")
         with engine.connect() as connection:
             row = connection.execute(text("""SELECT id, password_hash FROM cloud_users

@@ -60,9 +60,19 @@ def create_app(test_config=None):
     with app.app_context():
         try:
             db.create_all()
+            category_order_migrated = False
+            try:
+                db.session.execute(db.text('ALTER TABLE product_categories ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0'))
+                db.session.commit()
+                category_order_migrated = True
+            except Exception:
+                db.session.rollback()
+            if category_order_migrated:
+                db.session.execute(db.text('UPDATE product_categories SET sort_order = id'))
+                db.session.commit()
             ensure_game_tables()
             if ProductCategory.query.count() == 0:
-                db.session.add_all(ProductCategory(name=name) for name in ['مشروبات', 'حلويات', 'سناكس', 'ملابس', 'أحذية'])
+                db.session.add_all(ProductCategory(name=name, sort_order=index) for index, name in enumerate(['مشروبات', 'حلويات', 'سناكس', 'ملابس', 'أحذية']))
             if VariantType.query.count() == 0:
                 db.session.add_all([
                     VariantType(name='القياس', values_json=json.dumps(['S', 'M', 'L', 'XL', 'XXL'], ensure_ascii=False)),
@@ -386,7 +396,7 @@ def create_app(test_config=None):
     @app.route('/api/catalog/categories', methods=['GET', 'POST'])
     def catalog_categories():
         if request.method == 'GET':
-            rows = ProductCategory.query.order_by(ProductCategory.name).all()
+            rows = ProductCategory.query.order_by(ProductCategory.sort_order, ProductCategory.id).all()
             return jsonify({'status': 'success', 'categories': [row.to_dict() for row in rows]})
         try:
             name = _catalog_name(request.get_json())
@@ -394,7 +404,8 @@ def create_app(test_config=None):
                 raise ValueError('فئة «عام» موجودة تلقائياً ولا تحتاج إلى إنشاء.')
             if ProductCategory.query.filter_by(name=name).first():
                 raise ValueError('هذه الفئة موجودة مسبقاً.')
-            row = ProductCategory(name=name)
+            max_order = db.session.query(db.func.max(ProductCategory.sort_order)).scalar() or 0
+            row = ProductCategory(name=name, sort_order=max_order + 1)
             db.session.add(row)
             db.session.commit()
             return jsonify({'status': 'success', 'category': row.to_dict()}), 201
@@ -414,14 +425,21 @@ def create_app(test_config=None):
             db.session.commit()
             return jsonify({'status': 'success', 'message': 'تم حذف الفئة.'})
         try:
-            name = _catalog_name(request.get_json())
-            if name == 'عام':
-                raise ValueError('فئة «عام» محفوظة تلقائياً.')
-            duplicate = ProductCategory.query.filter_by(name=name).first()
-            if duplicate and duplicate.id != row.id:
-                raise ValueError('هذه الفئة موجودة مسبقاً.')
-            Product.query.filter_by(category=row.name).update({'category': name})
-            row.name = name
+            data = request.get_json() or {}
+            if 'name' in data:
+                name = _catalog_name(data)
+                if name == 'عام':
+                    raise ValueError('فئة «عام» محفوظة تلقائياً.')
+                duplicate = ProductCategory.query.filter_by(name=name).first()
+                if duplicate and duplicate.id != row.id:
+                    raise ValueError('هذه الفئة موجودة مسبقاً.')
+                Product.query.filter_by(category=row.name).update({'category': name})
+                row.name = name
+            if 'sort_order' in data:
+                try:
+                    row.sort_order = max(0, int(data['sort_order']))
+                except (TypeError, ValueError):
+                    raise ValueError('ترتيب الفئة غير صالح.')
             db.session.commit()
             return jsonify({'status': 'success', 'category': row.to_dict()})
         except ValueError as error:
