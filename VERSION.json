@@ -1,6 +1,6 @@
 {
-  "version": "1.59.0",
-  "step": 105,
-  "slug": "local-cloud-portals",
-  "description_ar": "تشغيل بوابات المنصة والزبائن محلياً وإدارة المتاجر"
+  "version": "1.59.1",
+  "step": 106,
+  "slug": "fix-cloud-admin-queries",
+  "description_ar": "إصلاح استعلامات لوحة أدمن المنصة المحلية"
 }
