@@ -35,6 +35,5 @@ COPY backend /app/backend
 COPY --from=web-build /app/web/cloud-admin-web /app/release-build/flutter-admin/cloud-admin-web
 COPY --from=web-build /app/web/store-pos-web /app/release-build/flutter-admin/store-pos-web
 
-VOLUME ["/data"]
 EXPOSE 8080
 CMD ["python", "-m", "cloud_platform", "serve"]

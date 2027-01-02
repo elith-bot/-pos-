@@ -1,6 +1,6 @@
 {
-  "version": "1.66.4",
-  "step": 122,
-  "slug": "fix-tenant-login-owner-phone",
-  "description_ar": "إصلاح تهيئة الكاشير واعتماد هاتف المالك لتسجيل الدخول"
+  "version": "1.66.5",
+  "step": 123,
+  "slug": "deploy-railway-cloud-production",
+  "description_ar": "نشر منصة Moon POS على Railway مع قاعدة MySQL وتخزين دائم"
 }
