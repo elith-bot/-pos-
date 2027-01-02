@@ -14,6 +14,7 @@ from timed_games import GameStation, GameTable, GameSession
 from kitchen import lock_cart, current_ticket
 from system_settings import get_settings
 from security import failure
+from role_access import has_permission
 from transactions import normalized_items, table_order_revision
 from menu_page import MENU_HTML
 
@@ -35,11 +36,26 @@ class MenuOrder(db.Model):
     state = db.Column(db.String(20), nullable=False, default='pending')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    def payload(self):
+    def payload(self, include_prices=True):
         table = db.session.get(Table, self.table_id)
-        return dict(id=self.id, table_id=self.table_id, table_name=table.name if table else '',
-                    items=json.loads(self.items), games=json.loads(self.games), state=self.state,
-                    created_at=self.created_at.isoformat())
+        items = json.loads(self.items)
+        games = json.loads(self.games)
+        if not include_prices:
+            for item in items:
+                item.pop('unit_selling_price', None)
+                item.pop('total', None)
+            for game in games:
+                game.pop('total', None)
+        return dict(
+            id=self.id,
+            table_id=self.table_id,
+            table_number=table.table_number if table else None,
+            table_name=(table.name or f'طاولة {table.table_number}') if table else 'طاولة غير موجودة',
+            items=items,
+            games=games,
+            state=self.state,
+            created_at=(self.created_at.isoformat() + 'Z') if self.created_at else None,
+        )
 
 
 def menu_settings():
@@ -156,6 +172,8 @@ def install_menu(app):
                 snapshots.append(dict(product_id=p.id, variant_id=v.id if v else None,
                                       quantity=qty, unit_selling_price=price, discount=0,
                                       name=f'{p.name} ({v.name})' if v else p.name,
+                                      is_weight=bool(p.is_weight),
+                                      weight_unit_grams=p.weight_unit_grams if p.is_weight else None,
                                       total=round(price * effective, 2)))
             games = data.get('games', [])
             if not isinstance(games, list) or len(games) > 20 or (games and
@@ -210,7 +228,9 @@ def install_menu(app):
     @app.route('/api/menu/orders', methods=['GET', 'POST'])
     def menu_staff_orders():
         if request.method == 'GET':
-            return jsonify(orders=[o.payload() for o in MenuOrder.query.filter_by(state='pending')
+            include_prices = has_permission('sales.create') or has_permission('sales.view_all')
+            return jsonify(orders=[o.payload(include_prices=include_prices)
+                                  for o in MenuOrder.query.filter_by(state='pending')
                                   .order_by(MenuOrder.id).all()])
         data = request.get_json() or {}
         try:

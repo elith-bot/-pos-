@@ -107,7 +107,8 @@ footer{border-top:1px solid var(--line);padding-block:18px;color:var(--muted);fo
  --surface:color-mix(in srgb,var(--brand-primary) 8%,var(--brand-background));
  --line:color-mix(in srgb,var(--brand-secondary) 35%,var(--brand-background));--ink:#17202a;--muted:#475569;--teal:var(--brand-secondary);
  --gold:var(--brand-accent);--on-secondary:#fff;--on-accent:#000;--on-primary:#000}
-.top,.hero{background:var(--brand-primary)!important;color:var(--on-primary)}
+.top{background:var(--brand-secondary)!important;color:var(--on-secondary)}
+.hero{background:var(--brand-primary)!important;color:var(--on-primary)}
 .hero-copy p,.brand small,.location,.eyebrow,.mark{color:var(--on-primary)}
 .mark,.location{border-color:currentColor}
 .primary,.mobile-cart{background:var(--brand-secondary);color:var(--on-secondary)}

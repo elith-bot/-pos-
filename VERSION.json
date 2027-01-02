@@ -1,6 +1,6 @@
 {
-  "version": "1.56.2",
-  "step": 102,
-  "slug": "mobile-menu-cart-fix",
-  "description_ar": "تحسين فئات المنيو وسلة الطلب على الهاتف"
+  "version": "1.57.0",
+  "step": 103,
+  "slug": "menu-order-details",
+  "description_ar": "تمييز رأس المنيو وإكمال تفاصيل مراجعة الطلبات"
 }
