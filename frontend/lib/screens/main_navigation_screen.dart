@@ -35,22 +35,32 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   final Set<int> _visited = {};
   int _selected = 0;
   bool _navigating = false;
-  final _notifications = ValueNotifier<(List<PosNotification>, String?)>(([], null));
+  final _notifications = ValueNotifier<(List<PosNotification>, String?)>((
+    [],
+    null,
+  ));
   Future<void>? _notificationRefresh;
   Timer? _notificationTimer;
+  bool _notificationsInitialized = false;
   late final List<(String, IconData, Widget)> _pages;
   String _landingPage = 'none';
   @override
   void initState() {
     super.initState();
-    final descriptors = ApiService.roleCatalog.isNotEmpty
-        ? ApiService.roleCatalog
-        : ApiService.currentUser?.availableRoles ?? <Map<String, dynamic>>[];
-    _landingPage = '${descriptors.where((r) => r['id'] == ApiService.currentUser?.role).firstOrNull?['default_page'] ?? _roleLandingFallback()}';
+    // Session validation/login supplies the current persisted role settings.
+    final descriptors = ApiService.currentUser?.availableRoles.isNotEmpty == true
+        ? ApiService.currentUser!.availableRoles
+        : ApiService.roleCatalog;
+    _landingPage =
+        '${descriptors.where((r) => r['id'] == ApiService.currentUser?.role).firstOrNull?['default_page'] ?? _roleLandingFallback()}';
     _pages = [
       if (appPermissions.has('products.view') ||
           appPermissions.has('tables.view'))
-        ('المبيعات والطاولات', Icons.point_of_sale, PosScreen(key: _posKey, startOnTables: _landingPage == 'tables')),
+        (
+          'المبيعات والطاولات',
+          Icons.point_of_sale,
+          PosScreen(key: _posKey, startOnTables: _landingPage == 'tables'),
+        ),
       if (appPermissions.has('inventory.view') ||
           appPermissions.has('kitchen.view'))
         (
@@ -68,14 +78,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         ('الإحصائيات', Icons.bar_chart, const AnalyticsScreen()),
       if (appPermissions.canManageEmployees)
         ('الموظفون', Icons.badge_outlined, const EmployeesScreen()),
-      if (appPermissions.has('menu.manage') || appPermissions.has('menu.orders'))
-        ('المنيو الإلكتروني', Icons.menu_book_outlined, const MenuManagementScreen()),
+      if (appPermissions.has('menu.manage') ||
+          appPermissions.has('menu.orders'))
+        (
+          'المنيو الإلكتروني',
+          Icons.menu_book_outlined,
+          const MenuManagementScreen(),
+        ),
       if (appPermissions.canManageSettings)
         ('الإعدادات', Icons.settings_outlined, const SettingsScreen()),
     ];
-    final landingIndex = _pages.indexWhere((page) =>
-        _tabKey(page.$3) == _landingPage ||
-        (_landingPage == 'tables' && page.$3 is PosScreen));
+    final landingIndex = _pages.indexWhere(
+      (page) =>
+          _tabKey(page.$3) == _landingPage ||
+          (_landingPage == 'tables' && page.$3 is PosScreen),
+    );
     _selected = landingIndex >= 0 ? landingIndex : 0;
     if (_pages.isNotEmpty) _visited.add(_selected);
     ThemeService.themeModeNotifier.addListener(_themeChanged);
@@ -83,7 +100,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ApiService.onLicenseRequired = _licenseRequired;
     SystemSettingsService.revision.addListener(_settingsChanged);
     SystemSettingsService.refresh().catchError((_) {});
-    if (appPermissions.has('sales.create')) {
+    if (appPermissions.has('sales.create') ||
+        appPermissions.has('menu.orders')) {
       unawaited(_refreshNotifications());
       _notificationTimer = Timer.periodic(
         const Duration(seconds: 5),
@@ -113,8 +131,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<int> get _visible => [
     for (var i = 0; i < _pages.length; i++)
       if (SystemSettingsService.visible(_tabKey(_pages[i].$3)) &&
-          (_pages[i].$3 is! InventoryKitchenScreen || appPermissions.has('inventory.view') ||
-              SystemSettingsService.kitchenEnabled)) i,
+          (_pages[i].$3 is! InventoryKitchenScreen ||
+              appPermissions.has('inventory.view') ||
+              SystemSettingsService.kitchenEnabled))
+        i,
   ];
   void _settingsChanged() {
     if (!mounted) return;
@@ -174,18 +194,64 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   Future<void> _loadNotifications() async {
     try {
-      final result = await ApiService.businessRequest('/api/sales/games/notifications');
-      if (!mounted) return;
-      _notifications.value = (
-        [
-          for (final item in result['notifications'] as List)
+      final previousMenuIds = _notifications.value.$1
+          .where((item) => item.type == 'menu_order')
+          .map((item) => item.id)
+          .toSet();
+      final next = <PosNotification>[];
+      if (appPermissions.has('sales.create')) {
+        final games = await ApiService.businessRequest(
+          '/api/sales/games/notifications',
+        );
+        next.addAll([
+          for (final item in games['notifications'] as List)
             PosNotification.fromJson(item as Map<String, dynamic>),
-        ],
-        null,
-      );
+        ]);
+      }
+      if (appPermissions.has('menu.orders')) {
+        final menu = await ApiService.businessRequest(
+          '/api/menu/notifications',
+        );
+        next.addAll([
+          for (final item in menu['notifications'] as List)
+            PosNotification.fromJson(item as Map<String, dynamic>),
+        ]);
+      }
+      next.sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+      if (!mounted) return;
+      _notifications.value = (next, null);
+      if (_notificationsInitialized) {
+        final newOrders = next.where(
+          (item) =>
+              item.type == 'menu_order' &&
+              !item.read &&
+              !previousMenuIds.contains(item.id),
+        );
+        final newest = newOrders.firstOrNull;
+        if (newest != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('وصل طلب من المنيو • ${newest.tableName}'),
+              action: SnackBarAction(
+                label: 'عرض',
+                onPressed: () {
+                  final menuIndex = _pages.indexWhere(
+                    (page) => page.$3 is MenuManagementScreen,
+                  );
+                  if (menuIndex >= 0) unawaited(_select(menuIndex));
+                },
+              ),
+            ),
+          );
+        }
+      }
+      _notificationsInitialized = true;
     } catch (_) {
       if (mounted) {
-        _notifications.value = (_notifications.value.$1, 'تعذر تحديث الإشعارات');
+        _notifications.value = (
+          _notifications.value.$1,
+          'تعذر تحديث الإشعارات',
+        );
       }
     }
   }
@@ -204,10 +270,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (!mounted || notification == null) return;
     if (!notification.read) {
       try {
-        await ApiService.businessRequest(
-          '/api/sales/games/notifications/${notification.id}/read',
-          method: 'POST',
-        );
+        final readPath = notification.type == 'menu_order'
+            ? '/api/menu/notifications/${notification.id}/read'
+            : '/api/sales/games/notifications/${notification.id}/read';
+        await ApiService.businessRequest(readPath, method: 'POST');
         await _notificationRefresh;
         if (mounted) unawaited(_refreshNotifications());
       } catch (_) {
@@ -218,7 +284,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         }
       }
     }
-    if (!mounted || notification.type != 'game_time_expired') return;
+    if (!mounted) return;
+    if (notification.type == 'menu_order') {
+      final menuIndex = _pages.indexWhere(
+        (page) => page.$3 is MenuManagementScreen,
+      );
+      if (menuIndex >= 0) await _select(menuIndex);
+      return;
+    }
+    if (notification.type != 'game_time_expired') return;
     final tables = await ApiService.getTables();
     if (!mounted) return;
     await Navigator.push<void>(
@@ -228,7 +302,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           textDirection: TextDirection.rtl,
           child: Scaffold(
             appBar: AppBar(title: Text('ألعاب • ${notification.stationName}')),
-            body: TimedGamesScreen(tables: tables, stationId: notification.stationId),
+            body: TimedGamesScreen(
+              tables: tables,
+              stationId: notification.stationId,
+            ),
           ),
         ),
       ),
@@ -334,15 +411,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
             actions: [
               if (appPermissions.canManageSettings)
-              IconButton(
-                tooltip: 'الدعم الفني والصيانة',
-                icon: const Icon(Icons.headset_mic_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const SupportScreen()),
+                IconButton(
+                  tooltip: 'الدعم الفني والصيانة',
+                  icon: const Icon(Icons.headset_mic_outlined),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SupportScreen()),
+                  ),
                 ),
-              ),
-              if (_pages.isNotEmpty && (appPermissions.has('exports.cart') || appPermissions.has('exports.orders') || appPermissions.has('exports.reports')))
+              if (_pages.isNotEmpty &&
+                  (appPermissions.has('exports.cart') ||
+                      appPermissions.has('exports.orders') ||
+                      appPermissions.has('exports.reports')))
                 IconButton(
                   tooltip: 'الملفات المصدّرة',
                   icon: const Icon(Icons.folder_open_outlined),
@@ -351,14 +431,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                     MaterialPageRoute(builder: (_) => const ExportsScreen()),
                   ),
                 ),
-              if (_pages.isNotEmpty) IconButton(
-                tooltip: 'عقدي وشروط العمل',
-                icon: const Icon(Icons.description_outlined),
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const MyContractScreen()),
+              if (_pages.isNotEmpty)
+                IconButton(
+                  tooltip: 'عقدي وشروط العمل',
+                  icon: const Icon(Icons.description_outlined),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const MyContractScreen()),
+                  ),
                 ),
-              ),
               IconButton(
                 tooltip: 'تبديل المظهر',
                 onPressed: ThemeService.toggleTheme,
@@ -373,13 +454,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 onPressed: _logout,
                 icon: const Icon(Icons.logout),
               ),
-              if (appPermissions.has('sales.create'))
+              if (appPermissions.has('sales.create') ||
+                  appPermissions.has('menu.orders'))
                 ValueListenableBuilder(
                   valueListenable: _notifications,
                   builder: (context, feed, _) {
                     final count = feed.$1.where((item) => !item.read).length;
                     return IconButton(
-                      tooltip: count == 0 ? 'الإشعارات' : 'الإشعارات • $count غير مقروءة',
+                      tooltip: count == 0
+                          ? 'الإشعارات'
+                          : 'الإشعارات • $count غير مقروءة',
                       onPressed: _showNotifications,
                       icon: Badge.count(
                         count: count,
@@ -452,19 +536,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   ),
                 )
               : IndexedStack(
-            index: _selected,
-            children: [
-              for (var i = 0; i < _pages.length; i++)
-                TickerMode(
-                  enabled: i == _selected,
-                  child: _visited.contains(i)
-                      ? (_pages[i].$3 is AnalyticsScreen
-                            ? AnalyticsScreen(isActive: i == _selected)
-                            : _pages[i].$3)
-                      : const SizedBox.shrink(),
+                  index: _selected,
+                  children: [
+                    for (var i = 0; i < _pages.length; i++)
+                      TickerMode(
+                        enabled: i == _selected,
+                        child: _visited.contains(i)
+                            ? (_pages[i].$3 is AnalyticsScreen
+                                  ? AnalyticsScreen(isActive: i == _selected)
+                                  : _pages[i].$3)
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         );
       },
     ),

@@ -102,6 +102,7 @@ class ApiService {
         currentUser = UserModel.fromJson(
           jsonDecode(utf8.decode(r.bodyBytes))['user'],
         );
+        roleCatalog = [];
         return currentUser;
       }
     } catch (_) {}
@@ -114,6 +115,7 @@ class ApiService {
     } catch (_) {}
     authToken = null;
     currentUser = null;
+    roleCatalog = [];
   }
 
   static Future<bool> resetEmployeePassword(int id, String password) async {
@@ -169,6 +171,7 @@ class ApiService {
       if (response.statusCode == 200 && data['user'] != null) {
         currentUser = UserModel.fromJson(data['user']);
         authToken = data['token'];
+        roleCatalog = [];
       }
       return data;
     } catch (e) {

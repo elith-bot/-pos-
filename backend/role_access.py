@@ -98,6 +98,7 @@ def normalize_permissions(values):
 
 ENDPOINTS = {
  'menu_management':'menu.manage', 'menu_staff_orders':'menu.orders',
+ 'menu_order_notifications':'menu.orders', 'read_menu_order_notification':'menu.orders',
  'inventory_materials':'inventory.view', 'inventory_add_material':'inventory.manage', 'inventory_supply':'inventory.supply', 'inventory_receipts':'inventory.supply', 'inventory_movements':'inventory.view', 'inventory_product':'inventory.recipes',
  'kitchen_send':'kitchen.send', 'kitchen_draft':'kitchen.send', 'kitchen_clear_draft':'kitchen.send', 'kitchen_orders':'kitchen.view',
  'kitchen_checkout_queue':'kitchen.send', 'kitchen_dismiss_cancelled':'kitchen.send',

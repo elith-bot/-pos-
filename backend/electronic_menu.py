@@ -58,6 +58,13 @@ class MenuOrder(db.Model):
         )
 
 
+class MenuOrderNotificationRead(db.Model):
+    __tablename__ = 'menu_order_notification_reads'
+
+    order_id = db.Column(db.Integer, db.ForeignKey('menu_order.id'), primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), primary_key=True)
+
+
 def menu_settings():
     return db.session.get(MenuSettings, 1) or MenuSettings(
         id=1, enabled=True, games=False, hidden_products='[]', public_origin='')
@@ -282,3 +289,37 @@ def install_menu(app):
         except (ValueError, TypeError, IntegrityError, OperationalError) as error:
             db.session.rollback()
             return failure(str(error) if isinstance(error, ValueError) else 'تعذر تحديث الطلب.', 409)
+
+    @app.get('/api/menu/notifications')
+    def menu_order_notifications():
+        reads = db.session.query(MenuOrderNotificationRead.order_id).filter_by(
+            user_id=g.current_user.id).all()
+        read_ids = {order_id for order_id, in reads}
+        notifications = []
+        for order in MenuOrder.query.filter_by(state='pending').order_by(
+                MenuOrder.created_at.desc(), MenuOrder.id.desc()).all():
+            table = db.session.get(Table, order.table_id)
+            notifications.append(dict(
+                id=order.id,
+                type='menu_order',
+                table_name=(table.name or f'طاولة {table.table_number}') if table else 'طاولة غير موجودة',
+                table_number=table.table_number if table else None,
+                timestamp=order.created_at.isoformat() + 'Z' if order.created_at else None,
+                read=order.id in read_ids,
+            ))
+        return jsonify(notifications=notifications)
+
+    @app.post('/api/menu/notifications/<int:order_id>/read')
+    def read_menu_order_notification(order_id):
+        if db.session.get(MenuOrder, order_id) is None:
+            return failure('الإشعار غير موجود.', 404)
+        key = (order_id, g.current_user.id)
+        if db.session.get(MenuOrderNotificationRead, key) is None:
+            try:
+                db.session.add(MenuOrderNotificationRead(order_id=key[0], user_id=key[1]))
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                if db.session.get(MenuOrderNotificationRead, key) is None:
+                    raise
+        return jsonify(status='success')

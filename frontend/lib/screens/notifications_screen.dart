@@ -8,18 +8,25 @@ class PosNotification {
     required this.stationId,
     required this.occurredAt,
     required this.read,
+    this.tableName,
+    this.tableNumber,
   });
 
   factory PosNotification.fromJson(Map<String, dynamic> json) =>
       PosNotification(
         id: json['id'] as int,
         type: json['type'] as String,
-        stationName: json['station_name'] as String,
+        stationName: json['station_name'] as String? ?? '',
         stationId: json['station_id'] as int?,
-        occurredAt: DateTime.fromMillisecondsSinceEpoch(
-          (json['timestamp'] as int) * 1000,
-        ),
+        occurredAt: json['timestamp'] is int
+            ? DateTime.fromMillisecondsSinceEpoch(
+                (json['timestamp'] as int) * 1000,
+              )
+            : DateTime.tryParse('${json['timestamp'] ?? ''}')?.toLocal() ??
+                  DateTime.now(),
         read: json['read'] == true,
+        tableName: json['table_name'] as String?,
+        tableNumber: json['table_number'] as int?,
       );
 
   final int id;
@@ -28,11 +35,20 @@ class PosNotification {
   final int? stationId;
   final DateTime occurredAt;
   final bool read;
+  final String? tableName;
+  final int? tableNumber;
 
   String get title => switch (type) {
     'game_time_expired' => 'انتهى وقت اللعب',
+    'menu_order' => 'طلب جديد من المنيو',
     _ => 'إشعار',
   };
+
+  String get description => type == 'menu_order'
+      ? (tableNumber == null
+            ? tableName ?? 'طلب من المنيو'
+            : 'طاولة $tableNumber • ${tableName ?? ''}')
+      : stationName;
 }
 
 class NotificationsScreen extends StatelessWidget {
@@ -87,7 +103,11 @@ class NotificationsScreen extends StatelessWidget {
                   child: ListTile(
                     leading: Badge(
                       isLabelVisible: !notification.read,
-                      child: const Icon(Icons.timer_outlined),
+                      child: Icon(
+                        notification.type == 'menu_order'
+                            ? Icons.receipt_long_outlined
+                            : Icons.timer_outlined,
+                      ),
                     ),
                     title: Text(
                       notification.title,
@@ -96,7 +116,7 @@ class NotificationsScreen extends StatelessWidget {
                       ),
                     ),
                     subtitle: Text(
-                      '${notification.stationName} • '
+                      '${notification.description} • '
                       '${dates.formatShortDate(notification.occurredAt)} '
                       '${dates.formatTimeOfDay(TimeOfDay.fromDateTime(notification.occurredAt))}',
                     ),
