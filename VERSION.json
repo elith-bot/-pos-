@@ -1,6 +1,6 @@
 {
-  "version": "1.66.1",
-  "step": 119,
-  "slug": "auto-queue-store-activation",
-  "description_ar": "إرسال طلب التفعيل تلقائياً للمتجر المنشأ من الإدارة"
+  "version": "1.66.2",
+  "step": 120,
+  "slug": "rebuild-activation-web-admin",
+  "description_ar": "إعادة بناء واجهات الويب بعد إصلاح طلب التفعيل"
 }
