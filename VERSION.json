@@ -1,6 +1,6 @@
 {
-  "version": "1.59.2",
-  "step": 107,
-  "slug": "account-auth-labels",
-  "description_ar": "إظهار خياري التسجيل والدخول وتبسيط اسم المستخدم"
+  "version": "1.59.3",
+  "step": 108,
+  "slug": "preserve-cloud-session",
+  "description_ar": "منع استبدال جلسة البوابة وإتاحة تسجيل الخروج من صفحة المنع"
 }
